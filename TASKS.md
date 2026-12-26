@@ -239,8 +239,8 @@ For every task here, compare with Govi's source and the demo video at the same w
 
 ### T20 Colours, themes and fonts
 Depends on: T11. Features: F07, F08
-- [ ] T20.1 Port the interface colour formula and test it against Govi's values
-- [ ] T20.2 Add the 9 presets exactly
+- [x] T20.1 Port the interface colour formula and test it against Govi's values
+- [x] T20.2 Add the 9 presets exactly
 - [ ] T20.3 Pack the iTerm2 themes into one compressed file, loaded on demand
 - [ ] T20.4 Test contrast on every theme
 - [ ] T20.5 Bundle Geist and JetBrains Mono; list installed monospace fonts
