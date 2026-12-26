@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saving of windows, workspaces and layouts within a second, with three older versions.
+  The app does not use it yet.
 - Settings file with a version, safe writing and recovery. No screen for it yet.
 - Split layouts: split, close, resize, equalize, zoom, undo, focus by direction and docking,
   as rules without a window.

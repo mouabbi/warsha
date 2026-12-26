@@ -1,0 +1,86 @@
+//! What is open: windows, their workspaces and the panes in them. This is what comes back at the
+//! next start.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::Document;
+use crate::layout::{Layout, PaneId};
+
+/// The file is `workspaces\open.json` (SPEC.md, section 9).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenWindows {
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Window {
+    pub workspaces: Vec<Workspace>,
+    /// The place in `workspaces` of the one shown.
+    pub active: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Workspace {
+    /// The name given by the user.
+    pub name: Option<String>,
+    pub layout: Layout,
+    pub focus: Option<PaneId>,
+    pub panes: BTreeMap<PaneId, Pane>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pane {
+    /// The name given by the user.
+    pub name: Option<String>,
+    /// The last known folder. It may no longer exist.
+    pub folder: Option<String>,
+}
+
+impl OpenWindows {
+    /// A number that no pane has.
+    pub fn next_pane(&self) -> PaneId {
+        let workspaces = self.windows.iter().flat_map(|w| &w.workspaces);
+        let last = workspaces.flat_map(|w| w.layout.panes()).max();
+        PaneId(last.map_or(1, |p| p.0.saturating_add(1)))
+    }
+}
+
+impl Document for OpenWindows {
+    const VERSION: u32 = 1;
+
+    fn tidy(&mut self) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for window in &mut self.windows {
+            for workspace in &mut window.workspaces {
+                let panes = workspace.layout.panes();
+                if let Some(twice) = panes.iter().find(|p| !seen.insert(**p)) {
+                    return Err(format!("pane {} is in two workspaces", twice.0));
+                }
+                workspace.panes.retain(|pane, _| panes.contains(pane));
+                for pane in &panes {
+                    workspace.panes.entry(*pane).or_default();
+                }
+                let focus = workspace.focus.filter(|pane| panes.contains(pane));
+                workspace.focus = focus.or(panes.first().copied());
+            }
+            // What is shown changes when workspaces in front of it disappear.
+            let shown = window.active;
+            let empty_before = window
+                .workspaces
+                .iter()
+                .take(shown)
+                .filter(|w| w.layout.is_empty())
+                .count();
+            window.workspaces.retain(|w| !w.layout.is_empty());
+            window.active = (shown - empty_before).min(window.workspaces.len().saturating_sub(1));
+        }
+        self.windows.retain(|w| !w.workspaces.is_empty());
+        Ok(())
+    }
+}
