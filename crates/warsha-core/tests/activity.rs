@@ -335,6 +335,7 @@ fn moving_titles_are_work() {
 #[test]
 fn titles_of_a_shell_are_no_work() {
     let mut pane = Pane::shell();
+    pane.send(Signal::CommandStart);
     pane.send(Signal::CommandEnd);
     for title in ["a", "b", "c", "⠋"] {
         assert_eq!(pane.send(Signal::Title(title)), Idle);
@@ -352,13 +353,18 @@ fn a_bell_asks_once_until_it_is_seen() {
     pane.wait(5.0);
     assert_eq!(pane.send(Signal::Bell), NeedsInput);
     pane.send(Signal::Bell);
+    assert_eq!(pane.news(), [NeedsInput]);
     pane.send(Signal::Notification);
     assert_eq!(
         pane.send(Signal::ProgressEnd),
         NeedsInput,
         "no second message for the end"
     );
-    assert_eq!(pane.news(), [NeedsInput]);
+    assert_eq!(
+        pane.news(),
+        [NeedsInput],
+        "a notification has a text of its own"
+    );
     assert_eq!(pane.look(true), Idle);
     pane.look(false);
     pane.wait(1.0);
@@ -371,6 +377,93 @@ fn a_bell_asks_once_until_it_is_seen() {
         pane.activity.changed() < Some(pane.now),
         "it waits since the first"
     );
+}
+
+#[test]
+fn work_times_belong_to_the_work() {
+    let mut pane = Pane::agent();
+    pane.report(Working);
+    pane.wait(10.0);
+    pane.report(Done);
+    pane.wait(60.0);
+    pane.report(NeedsInput);
+    pane.wait(100.0);
+    pane.report(Working);
+    assert_eq!(pane.work(), (Some(170), None), "the earlier work was done");
+    pane.wait(5.0);
+    pane.send(Signal::CommandEnd);
+    assert_eq!(
+        pane.work(),
+        (Some(170), Some(175)),
+        "nothing works without its program"
+    );
+
+    let mut pane = Pane::agent();
+    let id = Some("start");
+    pane.send(Signal::Report {
+        id,
+        state: NeedsInput,
+    });
+    pane.wait(2.0);
+    pane.report(Working);
+    assert_eq!(
+        pane.work(),
+        (Some(2), None),
+        "a question can come before any work"
+    );
+    pane.wait(2.0);
+    pane.report(Idle);
+    pane.wait(2.0);
+    pane.send(Signal::CommandEnd);
+    assert_eq!(pane.work(), (Some(2), Some(4)));
+}
+
+#[test]
+fn other_signs_count_again_when_nobody_reports() {
+    // A shell that tells nothing: the program can be gone.
+    let mut pane = Pane::shell();
+    pane.report(Working);
+    assert_eq!(pane.send(Signal::Bell), Working);
+    assert_eq!(pane.send(Signal::Clear { id: None }), Idle);
+    assert_eq!(pane.send(Signal::Bell), NeedsInput);
+    // Only a part had a question.
+    let mut pane = Pane::agent();
+    let id = Some("trust");
+    pane.send(Signal::Report {
+        id,
+        state: NeedsInput,
+    });
+    assert_eq!(pane.send(Signal::Clear { id }), Idle);
+    assert_eq!(pane.send(Signal::Progress), Working);
+}
+
+#[test]
+fn a_shell_can_tell_about_prompts_only() {
+    let mut pane = Pane::shell();
+    pane.send(Signal::CommandEnd);
+    assert_eq!(pane.send(Signal::Title("⠋")), Working);
+    pane.wait(5.0);
+    assert_eq!(
+        pane.send(Signal::CommandEnd),
+        Done,
+        "a prompt is the end of it"
+    );
+    assert_eq!(pane.wait(5.0), Done);
+    assert_eq!(
+        pane.send(Signal::Title("⠋")),
+        Working,
+        "the same title is new work"
+    );
+}
+
+#[test]
+fn a_reset_forgets_the_spinner() {
+    let mut pane = Pane::agent();
+    pane.send(Signal::Title("⠋"));
+    assert_eq!(pane.send(Signal::Reset), Idle);
+    assert_eq!(pane.activity.tick(pane.now), None);
+    assert_eq!(pane.activity.state(), Idle);
+    assert_eq!(pane.send(Signal::Title("⠋")), Working);
 }
 
 fn state() -> impl Strategy<Value = State> {
@@ -427,6 +520,7 @@ proptest! {
             // A pane that stays as it is needs no work from the app.
             if !pane.activity.needs_tick() {
                 prop_assert_eq!(pane.wait(100.0), state);
+                prop_assert_eq!((pane.activity.tick(pane.now), pane.activity.state()), (None, state));
             }
         }
     }

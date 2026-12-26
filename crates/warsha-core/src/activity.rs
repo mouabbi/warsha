@@ -57,7 +57,8 @@ pub enum Signal<'a> {
     Title(&'a str),
     /// The shell started a command.
     CommandStart,
-    /// The command or the pane's own program ended, or a new prompt is there.
+    /// The command or the pane's own program ended, or a new prompt is there. Without it, a
+    /// program that reports and then dies stays as it was: watch the process where possible.
     CommandEnd,
     /// A full reset of the terminal.
     Reset,
@@ -66,7 +67,7 @@ pub enum Signal<'a> {
 #[derive(Debug, Default)]
 pub struct Activity {
     looking: bool,
-    /// `None` while nobody told: many shells do not.
+    /// `None` while no start was told: many shells do not, or tell about prompts only.
     running: Option<bool>,
     title: String,
 
@@ -75,6 +76,8 @@ pub struct Activity {
     /// The user has seen `reported`.
     seen: bool,
     root: Option<State>,
+    /// The root did report, so its silence later is meant.
+    root_spoke: bool,
     /// The records below the root that need input, the one updated last at the end.
     waiting: Vec<String>,
 
@@ -164,7 +167,6 @@ impl Activity {
                 *this = Self {
                     looking: this.looking,
                     running: this.running,
-                    title: std::mem::take(&mut this.title),
                     changed: this.changed,
                     ..Self::default()
                 };
@@ -197,7 +199,8 @@ impl Activity {
                 this.infer(now)
             }
             Signal::Notification | Signal::Bell => {
-                let is_new = !this.looking && !this.attention;
+                // Each notification has its own text, but one bell is like another.
+                let is_new = !this.looking && (!this.attention || signal == Signal::Notification);
                 this.attention |= !this.looking;
                 let ended = this.infer(now);
                 if is_new {
@@ -226,6 +229,7 @@ impl Activity {
     fn record(&mut self, id: Option<&str>, state: Option<State>) {
         let Some(id) = id else {
             self.root = state;
+            self.root_spoke |= state.is_some();
             if state.is_none() {
                 self.waiting.clear();
             }
@@ -254,6 +258,14 @@ impl Activity {
             None if !self.waiting.is_empty() => State::NeedsInput,
             // Reports about parts only do not tell what the program does.
             None if self.reported.is_none() => return None,
+            // It takes its reports back. Unless its end will be told, it can be gone.
+            None if !self.root_spoke || self.running.is_none() => {
+                self.stop_work(now);
+                (self.reported, self.root_spoke) = (None, false);
+                self.title.clear();
+                self.title_changes.clear();
+                return None;
+            }
             None => State::Idle,
         };
         let before = self.reported.replace(state);
@@ -264,11 +276,16 @@ impl Activity {
             // Also when it was seen: the same state again is nothing new.
             return None;
         }
-        if state == State::Working && before != Some(State::NeedsInput) {
+        // An answer to a question goes on with the same work.
+        let goes_on =
+            before == Some(State::NeedsInput) && self.started.is_some() && self.ended.is_none();
+        if state == State::Working && !goes_on {
             (self.started, self.ended) = (Some(now), None);
         }
-        if matches!(state, State::Done | State::Error) {
-            self.ended = Some(now);
+        match state {
+            State::Done | State::Error => self.ended = Some(now),
+            State::Idle => self.stop_work(now),
+            State::Working | State::NeedsInput => {}
         }
         self.seen = self.looking;
         (state.wants_attention() && !self.looking).then_some(state)
@@ -277,17 +294,25 @@ impl Activity {
     /// The program is gone. What it finished stays until it is seen; its work and its questions
     /// do not.
     fn end(&mut self, now: Instant) -> Option<State> {
-        self.running = Some(false);
+        self.running = self.running.and(Some(false));
         let last = self.state();
         if self.reported.take().is_some() {
+            self.stop_work(now);
             self.finished = last == State::Done;
             self.failed = last == State::Error;
         }
-        self.root = None;
+        (self.root, self.root_spoke) = (None, false);
         self.waiting.clear();
         self.progress = None;
+        self.title.clear();
         self.title_changes.clear();
         self.infer(now)
+    }
+
+    fn stop_work(&mut self, now: Instant) {
+        if self.started.is_some() {
+            self.ended.get_or_insert(now);
+        }
     }
 
     fn forget_inferred(&mut self) {
