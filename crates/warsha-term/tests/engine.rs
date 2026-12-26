@@ -253,7 +253,7 @@ fn the_cursor_is_where_text_goes_on() {
     assert_eq!(cursor("ab\r\nc"), at(CursorKind::Block, 1, 1));
     assert_eq!(cursor("ab\x1b[5 q"), at(CursorKind::Beam, 0, 2));
     assert_eq!(cursor("ab\x1b[4 q"), at(CursorKind::Underline, 0, 2));
-    assert_eq!(cursor("ab\x1b[?25l"), None);
+    assert_eq!(cursor("ab\x1b[?25l"), at(CursorKind::Hidden, 0, 2));
     assert_eq!(
         cursor("漢\x1b[1;2H").map(|cursor| (cursor.col, cursor.cells)),
         Some((0, 2))

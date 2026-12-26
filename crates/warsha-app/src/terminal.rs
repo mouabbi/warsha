@@ -9,8 +9,8 @@ use std::time::Instant;
 use gpui_kit::{
     App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, NoAction,
-    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled, Task, UTF16Selection,
-    Window, div,
+    ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
+    UTF16Selection, Window, div,
 };
 use warsha_core::theme::PRESETS;
 use warsha_session::local::{self, Event, Local, Program};
@@ -23,6 +23,8 @@ use element::{Grid, TerminalElement};
 
 /// Lines kept above the screen.
 const HISTORY: usize = 10_000;
+/// How much output is read at once.
+const PIECE: usize = 4096;
 const CONTEXT: &str = "Terminal";
 
 /// The component library uses these keys to move between fields and to copy. Here they belong to
@@ -111,20 +113,25 @@ impl Terminal {
                 Event::Output(_) => measure::output(),
                 Event::Ended(_) => measure::ended(),
             }
-            let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
-            let was_held = engine.held_until().is_some();
-            let happened = match event {
-                Event::Output(bytes) => engine.feed(bytes),
+            let text;
+            let output = match event {
+                Event::Output(bytes) => bytes,
                 Event::Ended(Some(code)) => {
-                    engine.feed(ended(&format!("ended with code {code}")).as_bytes())
+                    text = ended(&format!("ended with code {code}"));
+                    text.as_bytes()
                 }
-                Event::Ended(None) => engine.feed(ended("ended").as_bytes()),
+                Event::Ended(None) => {
+                    text = ended("ended");
+                    text.as_bytes()
+                }
             };
-            // A picture that is not complete is not worth drawing.
-            if !(was_held && engine.held_until().is_some()) {
-                let _ = wake.try_send(());
-            }
-            replies(happened)
+            // In pieces, so that keys and pictures do not wait for all of it.
+            let pieces = output.chunks(PIECE);
+            replies(
+                pieces
+                    .flat_map(|piece| read(&engine, &wake, piece))
+                    .collect(),
+            )
         });
         match started {
             Ok(local) => self.local = Some(local),
@@ -177,13 +184,28 @@ impl Terminal {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
         let pressed = Instant::now();
         if event.prefer_character_input {
             return;
         }
-        let Some(bytes) = self.encode(&event.keystroke, cx) else {
+        let (key, mods) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        // Windows closes the window and opens its menu with these.
+        if mods.alt && !mods.control && matches!(key, "f4" | "space") {
+            return;
+        }
+        let is_paste = (key == "v" && mods.control && !mods.alt)
+            || (key == "insert" && mods.shift && !mods.control && !mods.alt);
+        if is_paste {
+            cx.stop_propagation();
+            return self.paste(window, cx);
+        }
+        // This will copy (T14). Until then it must not end the program, as Ctrl+C does.
+        if key == "c" && mods.control && mods.shift {
+            return cx.stop_propagation();
+        }
+        let Some(bytes) = self.encode(&event.keystroke) else {
             return;
         };
         cx.stop_propagation();
@@ -191,20 +213,42 @@ impl Terminal {
         measure::key(pressed);
     }
 
-    fn encode(&self, stroke: &Keystroke, cx: &App) -> Option<Vec<u8>> {
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let is_marked = self.engine().mode().contains(keys::Mode::BRACKETED_PASTE);
+        if is_marked || !text.contains(['\r', '\n']) {
+            let bytes = keys::paste(&text, self.engine().mode());
+            return self.type_in(bytes, cx);
+        }
+        let lines = text.lines().count();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Paste text with line breaks?",
+            Some(&format!(
+                "It has {lines} line(s). This program can run each one at once."
+            )),
+            &["Paste", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(0)) {
+                let _ = this.update(cx, |this, cx| {
+                    let bytes = keys::paste(&text, this.engine().mode());
+                    this.type_in(bytes, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn encode(&self, stroke: &Keystroke) -> Option<Vec<u8>> {
         let mods = stroke.modifiers;
         if mods.platform {
             return None;
         }
         let mode = self.engine().mode();
-        let is_paste = (stroke.key == "v" && mods.control && !mods.alt)
-            || (stroke.key == "insert" && mods.shift && !mods.control && !mods.alt);
-        if is_paste
-            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-            && !text.is_empty()
-        {
-            return Some(keys::paste(&text, mode));
-        }
         let key = match Key::named(&stroke.key)? {
             Key::Char(_) if !mods.control && !mods.alt => return None,
             // Alt+Shift+A is a large letter.
@@ -219,8 +263,9 @@ impl Terminal {
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.wheel += match event.delta {
-            // In the user's own number of lines. With Shift, Windows means sideways.
-            ScrollDelta::Lines(lines) => lines.y + lines.x,
+            // In the user's own number of lines. With Shift, Windows turns them sideways.
+            ScrollDelta::Lines(lines) if event.modifiers.shift => lines.y + lines.x,
+            ScrollDelta::Lines(lines) => lines.y,
             ScrollDelta::Pixels(pixels) => pixels.y / self.grid.cell_height(),
         };
         let lines = self.wheel.trunc();
@@ -338,6 +383,19 @@ impl EntityInputHandler for Terminal {
     ) -> Option<usize> {
         None
     }
+}
+
+fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) -> Vec<Happened> {
+    let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = engine.held_until();
+    let happened = engine.feed(piece);
+    // A picture that is not complete is not worth drawing. Another time means that one was
+    // completed and the next one began.
+    let now = engine.held_until();
+    if now.is_none() || now != before {
+        let _ = wake.try_send(());
+    }
+    happened
 }
 
 /// The answers of the terminal. Status, titles and the bell get their place with the interface.

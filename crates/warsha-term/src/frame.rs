@@ -187,6 +187,8 @@ pub enum CursorKind {
     HollowBlock,
     Underline,
     Beam,
+    /// Nothing to draw, but an input method still writes here.
+    Hidden,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,7 +205,7 @@ pub struct Cursor {
 pub struct Frame {
     pub background: Rgb,
     pub rows: Vec<Arc<Row>>,
-    /// `None` when it is hidden or scrolled away.
+    /// `None` when it is scrolled away.
     pub cursor: Option<Cursor>,
 }
 
@@ -255,15 +257,13 @@ impl Painter {
 /// Read from the grid: the engine's own `renderable_content` fails when the second half of a wide
 /// character is alone in the first column.
 fn cursor<T>(term: &Term<T>, palette: &Palette) -> Option<Cursor> {
-    if !term.mode().contains(TermMode::SHOW_CURSOR) {
-        return None;
-    }
     let kind = match term.cursor_style().shape {
+        _ if !term.mode().contains(TermMode::SHOW_CURSOR) => CursorKind::Hidden,
         CursorShape::Block => CursorKind::Block,
         CursorShape::HollowBlock => CursorKind::HollowBlock,
         CursorShape::Underline => CursorKind::Underline,
         CursorShape::Beam => CursorKind::Beam,
-        CursorShape::Hidden => return None,
+        CursorShape::Hidden => CursorKind::Hidden,
     };
     let point = term.grid().cursor.point;
     let row = usize::try_from(point.line.0 + term.grid().display_offset() as i32).ok()?;
