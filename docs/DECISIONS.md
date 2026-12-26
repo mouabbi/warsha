@@ -38,3 +38,4 @@ the maintainer.
 | 2026-12-26 | OSC 9 with a ConEmu number | Never shown as a message, even when incomplete, such as `9;4` | Govi shows incomplete ones; on Windows they are commands, not texts |
 | 2026-12-26 | Undo of a layout | Undo never ends a program by itself: it returns the old layout, and the app asks before it closes a pane that is missing there. 50 steps are kept | Govi ends such a program after 5 s, but SPEC goal 4 says nothing important is lost |
 | 2026-12-26 | Narrow splits | Dragging a divider with less than 240 px for both sides gives each half | Govi has no rule for this, and its result depends on the order of its limits |
+| 2026-12-26 | Pasted paths | A path that a shell cannot take safely is refused with a message: one with control characters, and in cmd one with two `%` | cmd replaces `%NAME%` even between quotes |
