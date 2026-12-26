@@ -1,7 +1,7 @@
 //! Rules of the app that need no window: layouts, projects, status, restore, settings and themes.
 
-/// The product name. Windows, folders and messages take it from here, so that a rename is one
-/// change.
+/// The product name shown to users. Everything the running app shows or creates takes it from
+/// here. Crate names, the program file and the documents are separate.
 pub const APP_NAME: &str = "Warsha";
 
 #[cfg(test)]

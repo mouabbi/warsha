@@ -22,5 +22,5 @@ deny:
 # Build the release program and check its size against limit P1
 [windows]
 size:
-    cargo build --release --locked -p warsha-app
+    cargo build --release --locked -p warsha-app --target-dir target
     ./scripts/size.ps1

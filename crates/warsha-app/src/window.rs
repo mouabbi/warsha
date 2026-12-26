@@ -1,8 +1,8 @@
 //! An empty window, enough to measure the size of the program with GPUI inside.
 
 use gpui_kit::{
-    App, AppContext, Context, IntoElement, Render, Styled, TaskExt, TitlebarOptions, Window,
-    WindowOptions, div, white,
+    App, AppContext, Context, IntoElement, Render, Styled, TitlebarOptions, Window, WindowOptions,
+    div, white,
 };
 use warsha_core::APP_NAME;
 
@@ -26,8 +26,15 @@ pub fn run() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| EmptyWindow))
-                .detach_and_log_err(cx);
+            let window = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| EmptyWindow));
+            cx.spawn(async move |_| {
+                // Without a window nothing would ever end the program.
+                if let Err(error) = window.await {
+                    eprintln!("{APP_NAME} could not open its window: {error}");
+                    std::process::exit(1);
+                }
+            })
+            .detach();
             cx.activate(true);
         });
 }
