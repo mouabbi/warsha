@@ -8,6 +8,8 @@
   keys, wheel and pasted text as input. No window uses it yet.
 - Local shells through Microsoft's newer console host, which is now part of the download.
   No window uses them yet.
+- Rules for the status of a pane: working, needs input, done and error. No window uses them yet.
+- Runs Git with a time limit, an output limit and cancel. No window uses it yet.
 - Rules for remote hosts and the list of hosts in `~/.ssh/config`. No window uses them yet.
 - Saving of windows, workspaces and layouts within a second, with three older versions.
   The app does not use it yet.

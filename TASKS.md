@@ -438,7 +438,7 @@ Depends on: T10, T30. Features: F42, F43
 
 ### T52 Git service
 Depends on: T27
-- [ ] T52.1 Run Git with an argument list, time limit, output limit and cancel
+- [x] T52.1 Run Git with an argument list, time limit, output limit and cancel
 - [ ] T52.2 Read status, diff, branches and worktrees from machine-readable output
 - [ ] T52.3 Watch files and refresh only visible repositories
 - [ ] T52.4 Read remote repositories through the host connection
