@@ -307,3 +307,42 @@ fn what_cannot_start_is_an_error() {
     odd.environment.insert("A=B".into(), "c".into());
     assert_eq!(start(&odd), Some(InvalidInput));
 }
+
+#[test]
+fn arguments_of_a_batch_file_cannot_become_commands() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let batch = folder.path().join("my agent.CMD");
+    std::fs::write(&batch, "@echo got %1 %2\r\n").expect("a file");
+    // Also without its extension, and with the dots that Windows ignores.
+    for name in ["my agent.CMD", "my agent", "my agent.CMD. ."] {
+        let name = folder.path().join(name);
+        let name = name.to_str().expect("a name");
+        for evil in ["A&calc", "%PATH%", "a\"b", "a\nb", "a|b", "!a!"] {
+            let error = Local::start(&program(name, &[evil]), SIZE, |_| Vec::new()).err();
+            let kind = error.map(|error| error.kind());
+            assert_eq!(
+                kind,
+                Some(std::io::ErrorKind::InvalidInput),
+                "{name} {evil}"
+            );
+        }
+        let mut terminal = Terminal::start(&program(name, &["one", "two words"]));
+        assert_eq!(terminal.wait_for_end(), Some(0));
+        assert!(
+            terminal.seen.contains("got one \"two words\""),
+            "{:?}",
+            terminal.seen
+        );
+    }
+}
+
+#[test]
+fn sizes_after_the_end_do_no_harm() {
+    let mut terminal = Terminal::cmd(&["/c", "exit 3"]);
+    let local = terminal.local.as_ref().expect("it runs");
+    for cols in 20..200 {
+        local.resize(Size { cols, rows: 9 });
+    }
+    assert_eq!(terminal.wait_for_end(), Some(3));
+    terminal.local.as_ref().expect("still there").resize(SIZE);
+}
