@@ -1,0 +1,22 @@
+# Long random tests. A workspace of its own, because cargo-fuzz needs a nightly compiler.
+[workspace]
+
+[package]
+name = "warsha-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+warsha-term = { path = "../crates/warsha-term" }
+
+[[bin]]
+name = "status_reader"
+path = "targets/status_reader.rs"
+test = false
+doc = false
+bench = false

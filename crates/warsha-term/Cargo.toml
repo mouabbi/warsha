@@ -13,3 +13,8 @@ workspace = true
 
 [dependencies]
 alacritty_terminal.workspace = true
+base64.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
