@@ -49,7 +49,7 @@ jobs:
           find . -type f | head -50
       - name: Record a session
         run: |
-          program=$(find "$PWD/hc" -type f \( -name hc -o -name hc.exe \) | head -1)
+          program=$(find "$PWD/hc" -type f \( -name herdr-core -o -name herdr-core.exe \) | head -1)
           [ "$RUNNER_OS" = Windows ] && program=$(cygpath -w "$program")
           python scripts/record-hc.py "$program" "${{ matrix.os }}.bin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
