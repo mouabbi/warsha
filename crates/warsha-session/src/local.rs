@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
@@ -114,15 +114,53 @@ impl Drop for Local {
     }
 }
 
+/// What `cmd` does not take as plain text, partly also inside quotes.
+const BATCH_SIGNS: [char; 10] = ['"', '&', '|', '<', '>', '^', '%', '!', '\r', '\n'];
+
+fn is_batch(path: &Path) -> bool {
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    // Windows drops dots and spaces at the end of a name.
+    let extension = extension.trim_end_matches([' ', '.']);
+    extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+}
+
+/// The file of a program. Windows would look into the current folder too, where a repository could
+/// have put another one with the same name.
+fn find(name: &str) -> Option<PathBuf> {
+    let file = |path: PathBuf| {
+        let with = |extension: &str| {
+            let mut path = path.clone().into_os_string();
+            path.push(extension);
+            PathBuf::from(path)
+        };
+        ["", ".exe", ".com", ".cmd", ".bat"]
+            .into_iter()
+            // Beside `claude.cmd`, npm puts `claude` for other systems.
+            .filter(|extension| !extension.is_empty() || path.extension().is_some())
+            .map(with)
+            .find(|path| path.is_file())
+    };
+    let name = name.trim_end_matches([' ', '.']);
+    if name.contains(['/', '\\', ':']) {
+        return file(std::path::absolute(name).ok()?);
+    }
+    let folders = std::env::var_os("PATH")?;
+    std::env::split_paths(&folders)
+        .filter(|folder| folder.is_absolute())
+        .find_map(|folder| file(folder.join(name)))
+}
+
 /// Everything Windows would misread is refused here.
 fn options(program: &Program) -> io::Result<Options> {
     let refuse = |why: String| Err(io::Error::new(io::ErrorKind::InvalidInput, why));
-    let folder = std::env::current_exe()?.with_file_name("conpty.dll");
-    if !folder.is_file() {
-        return refuse(format!(
-            "{} is missing. Install the app again.",
-            folder.display()
-        ));
+    for name in ["conpty.dll", "OpenConsole.exe"] {
+        let file = std::env::current_exe()?.with_file_name(name);
+        if !file.is_file() {
+            return refuse(format!(
+                "{} is missing. Install the app again.",
+                file.display()
+            ));
+        }
     }
     let name = &program.program;
     let texts = program
@@ -139,6 +177,21 @@ fn options(program: &Program) -> io::Result<Options> {
     if name.is_empty() || name.contains('"') {
         return refuse(format!("“{name}” is not a program."));
     }
+    let Some(path) = find(name) else {
+        let why = format!("“{name}” was not found.");
+        return Err(io::Error::new(io::ErrorKind::NotFound, why));
+    };
+    if is_batch(&path)
+        && let Some(argument) = program
+            .arguments
+            .iter()
+            .find(|text| text.contains(BATCH_SIGNS))
+    {
+        // Windows gives these files to `cmd`, which reads the arguments as commands again.
+        return refuse(format!(
+            "“{name}” is a batch file and cannot get “{argument}” unchanged."
+        ));
+    }
     if program
         .environment
         .keys()
@@ -154,7 +207,10 @@ fn options(program: &Program) -> io::Result<Options> {
     }
     Ok(Options {
         // Without quotes, Windows tries `C:\Program.exe` first for a path in `C:\Program Files`.
-        shell: Some(Shell::new(format!("\"{name}\""), program.arguments.clone())),
+        shell: Some(Shell::new(
+            format!("\"{}\"", path.display()),
+            program.arguments.clone(),
+        )),
         working_directory: program.folder.clone(),
         drain_on_exit: true,
         env: program.environment.clone(),
@@ -199,7 +255,9 @@ fn exchange(
         loop {
             match orders.try_recv() {
                 Ok(Order::Input(bytes)) => input.extend(bytes),
-                Ok(Order::Resize(size)) => pty.on_resize(size.into()),
+                // The library ends the app when a console refuses, and one that is gone does.
+                Ok(Order::Resize(size)) if ended.is_none() => pty.on_resize(size.into()),
+                Ok(Order::Resize(_)) => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return None,
             }
