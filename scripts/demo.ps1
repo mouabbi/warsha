@@ -3,9 +3,9 @@
 $e = [char]27
 $text = @(
     "$e[1mWarsha$e[m  $e[3mitalic$e[m  $e[4munderline$e[m  $e[9mstrike$e[m  $e[7minverse$e[m  $e[2mdim$e[m",
-    ((30..37 + 90..97 | ForEach-Object { "$e[${_}m##" }) -join '') + "$e[m",
-    ((40..47 + 100..107 | ForEach-Object { "$e[${_}m  " }) -join '') + "$e[m",
-    ((0..63 | ForEach-Object { "$e[48;2;$($_ * 4);80;$(255 - $_ * 4)m " }) -join '') + "$e[m",
+    (((30..37 + 90..97 | ForEach-Object { "$e[${_}m##" }) -join '') + "$e[m"),
+    (((40..47 + 100..107 | ForEach-Object { "$e[${_}m  " }) -join '') + "$e[m"),
+    (((0..63 | ForEach-Object { "$e[48;2;$($_ * 4);80;$(255 - $_ * 4)m " }) -join '') + "$e[m"),
     "\u256d\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u256e  |12345678|",
     "\u2502 \u6f22\u5b57 \u2502 \u00e9\u00e0\u00fc\u2502  |\u6f22\u5b57\u6f22\u5b57|",
     "\u251c\u2500\u2500\u2500\u2500\u2500\u2500\u253c\u2500\u2500\u2500\u2500\u2524  |\ud83d\udc4d\ud83d\ude80\ud83c\udf89\ud83d\udc4d|",

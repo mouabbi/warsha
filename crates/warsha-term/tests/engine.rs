@@ -141,8 +141,10 @@ fn colors_and_styles_are_read() {
     assert_eq!(of("38;5;110").color, 0x87afd7);
     assert_eq!(of("38;5;255").color, 0xeeeeee);
     assert_eq!(of("38;2;1;2;3").color, 0x010203);
-    assert_eq!(of("2").color, 0x9e9e9e, "dim is two thirds");
-    assert_eq!(of("2;38;2;3;30;255").color, 0x0214aa);
+    assert_eq!(of("2").color, 0xa4a4a4, "dim is nearer to the background");
+    assert_eq!(of("2;38;2;3;30;255").color, 0x0719af);
+    // On a light background, weaker means lighter.
+    assert_eq!(of("2;38;2;0;0;0;48;2;255;255;255").color, 0x555555);
     let style = of("1;3;9");
     assert!(style.bold && style.italic && style.strikeout);
     let lines = ["4", "4:2", "4:3", "4:4", "4:5"].map(|code| of(code).underline);

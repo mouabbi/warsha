@@ -49,8 +49,10 @@ impl Palette {
             232..256 => (number as u32 - 232) * 0x0a0a0a + 0x080808,
             _ if number == NamedColor::Background as usize => self.background,
             _ if number == NamedColor::Cursor as usize => self.cursor,
-            DIM_BLACK..=DIM_WHITE => dim(self.number(own, number - DIM_BLACK)?),
-            _ if number == NamedColor::DimForeground as usize => dim(self.foreground),
+            DIM_BLACK..=DIM_WHITE => dim(self.number(own, number - DIM_BLACK)?, self.background),
+            _ if number == NamedColor::DimForeground as usize => {
+                dim(self.foreground, self.background)
+            }
             _ => self.foreground,
         })
     }
@@ -65,11 +67,11 @@ impl Palette {
     }
 }
 
-/// Two thirds of the light.
-fn dim(color: Rgb) -> Rgb {
-    let [_, r, g, b] = color.to_be_bytes();
-    let part = |value: u8| (u16::from(value) * 2 / 3) as u8;
-    u32::from_be_bytes([0, part(r), part(g), part(b)])
+/// Two thirds of the colour and one of what is behind it, so that it is weaker on white too.
+fn dim(color: Rgb, behind: Rgb) -> Rgb {
+    let (color, behind) = (color.to_be_bytes(), behind.to_be_bytes());
+    let part = |at: usize| ((u16::from(color[at]) * 2 + u16::from(behind[at])) / 3) as u8;
+    u32::from_be_bytes([0, part(1), part(2), part(3)])
 }
 
 /// A rectangle behind the text.
@@ -237,7 +239,7 @@ fn paint_row(cells: &GridRow<Cell>, cols: usize, own: &Colors, palette: &Palette
         let flags = cell.flags;
         let (mut front, mut back) = (palette.color(own, cell.fg), palette.color(own, cell.bg));
         if flags.contains(Flags::DIM) && !is_dim_already(cell.fg) {
-            front = dim(front);
+            front = dim(front, back);
         }
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut front, &mut back);
