@@ -335,10 +335,10 @@ fn colors_are_answered_as_they_were_when_asked() {
     let answer = |color: &str| Happened::Reply(format!("\x1b]11;rgb:{color}\x07").into());
     assert_eq!(reply, [answer("1010/1010/1010"), answer("ffff/0000/0000")]);
     engine.resize(Size {
-        cols: 2000,
-        rows: 1000,
-        cell_width: 40,
-        cell_height: 80,
+        cols: 1000,
+        rows: 500,
+        cell_width: 80,
+        cell_height: 160,
     });
     assert_eq!(
         engine.feed(b"\x1b[14t"),
@@ -410,7 +410,7 @@ fn sizes_are_kept_within_limits() {
     engine.feed(b"hello world");
     for (cols, rows) in [(0, 0), (u16::MAX, u16::MAX), (1, 1), (5, 2), (20, 3)] {
         let used = engine.resize(size(cols, rows));
-        assert!(used.cols >= 2 && used.rows >= 1 && used.cols <= 2000 && used.rows <= 1000);
+        assert!(used.cols >= 2 && used.rows >= 1 && used.cols <= 1000 && used.rows <= 500);
         assert_eq!(engine.frame().rows.len(), usize::from(used.rows));
     }
     assert_eq!(text(&engine.frame()).concat(), "hello world");
@@ -514,4 +514,50 @@ fn modes_are_told() {
             .contains(Mode::BRACKETED_PASTE | Mode::APP_CURSOR | Mode::SGR_MOUSE)
     );
     assert!(engine.mode().intersects(Mode::MOUSE_MODE));
+}
+
+#[test]
+fn output_after_a_long_dropped_sequence_is_shown() {
+    // Each length puts the end of the sequence at another place in the pieces.
+    for length in 12_270..12_300 {
+        let mut terminal = engine(200, 5);
+        terminal.feed(format!("\x1b]52;c;{}", "a".repeat(length)).as_bytes());
+        terminal.feed(b"\x1b\\copied ok");
+        assert_eq!(
+            terminal.frame().rows[0].runs[0].text,
+            "copied ok",
+            "{length}"
+        );
+
+        let mut terminal = engine(200, 5);
+        terminal.feed(format!("\x1b]52;c;{}\x1b\\copied ok", "a".repeat(length)).as_bytes());
+        assert_eq!(
+            terminal.frame().rows[0].runs[0].text,
+            "copied ok",
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn moving_by_many_tabs_is_quick() {
+    let mut engine = engine(200, 5);
+    engine.feed(b"\x1b[3g\x1b[999C");
+    let began = std::time::Instant::now();
+    engine.feed(&b"\x1b[65535Z\x1b[999C\x1b[65535I".repeat(500));
+    // It took minutes. This leaves a slow machine enough time.
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_repeated_letter_fills_the_widest_line() {
+    let size = Size {
+        cols: 1000,
+        rows: 3,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut engine = Engine::new(size, 0, palette());
+    engine.feed(b"-\x1b[999b");
+    assert_eq!(engine.frame().rows[0].runs[0].cells, 1000);
 }

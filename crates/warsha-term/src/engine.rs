@@ -36,11 +36,12 @@ pub struct Size {
 }
 
 impl Size {
-    /// Within what the engine and Windows can handle.
+    /// Within what the engine and Windows can handle. More than an 8K screen has, but not so much
+    /// that clearing it often takes seconds.
     pub fn clamped(self) -> Self {
         Self {
-            cols: self.cols.clamp(2, 2000),
-            rows: self.rows.clamp(1, 1000),
+            cols: self.cols.clamp(2, 1000),
+            rows: self.rows.clamp(1, 500),
             ..self
         }
     }
@@ -111,7 +112,7 @@ impl Engine {
             parser: Processor::new(),
             cut: Vec::new(),
             status: StatusReader::new(),
-            budget: Budget::default(),
+            budget: Budget::new(size),
             events,
             size,
             palette,
@@ -141,6 +142,12 @@ impl Engine {
         // The engine would keep all of an endless sequence.
         if was_skipping && self.status.is_skipping() {
             self.cut.clear();
+            // It can be the start of the end, `ESC \`, whose other half comes next.
+            if bytes.last() == Some(&0x1b) {
+                let (parser, mut guard) = self.guarded();
+                parser.advance(&mut guard, b"\x1b");
+                self.collect(happened);
+            }
             return;
         }
         // vte 0.15 loses the letter after a character that comes in two pieces, so give it
