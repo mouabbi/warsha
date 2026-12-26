@@ -2,8 +2,10 @@
 
 pub mod document;
 pub mod layout;
+pub mod saver;
 pub mod settings;
 pub mod theme;
+pub mod workspace;
 
 /// The product name shown to users. Everything the running app shows or creates takes it from
 /// here. Crate names, the program file and the documents are separate.

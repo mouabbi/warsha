@@ -5,6 +5,7 @@
 
 mod dock;
 mod history;
+mod saved;
 mod tree;
 
 pub use dock::DropZone;
@@ -17,7 +18,9 @@ pub const MIN_PANE: f64 = 120.0;
 /// Far more than a screen can show. It limits how deep the tree gets, and so the stack it needs.
 pub const MAX_PANES: usize = 500;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct PaneId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +32,8 @@ pub enum Side {
 }
 
 /// The direction in which a split places its two parts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// Side by side.
     Horizontal,
