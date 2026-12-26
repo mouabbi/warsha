@@ -37,7 +37,7 @@ pub enum Body {
     AutomaticInput(Vec<u8>),
     /// The size of the grid from this place in the stream on, and whether we decide it.
     SizeControl { cols: u16, rows: u16, leads: bool },
-    /// A kind from a newer hc. Ignore it, as hc does.
+    /// A kind from a newer hc, or a payload that is too short. Ignore it, as hc does.
     Unknown(u8),
 }
 
@@ -46,15 +46,12 @@ pub enum Body {
 pub enum WireError {
     /// A frame or line longer than [`MAX_PAYLOAD`].
     TooLong,
-    /// A frame of this kind with a payload that is too short.
-    Malformed(u8),
 }
 
 impl std::fmt::Display for WireError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooLong => write!(f, "hc sent a message of more than 16 MiB"),
-            Self::Malformed(kind) => write!(f, "hc sent an incomplete frame of kind {kind}"),
         }
     }
 }
@@ -100,33 +97,31 @@ fn size(cols: u16, rows: u16) -> [u8; 4] {
 }
 
 impl Body {
-    fn read(kind: u8, payload: &[u8]) -> Result<Self, WireError> {
-        let malformed = WireError::Malformed(kind);
+    fn read(kind: u8, payload: &[u8]) -> Self {
         // Longer payloads are accepted, as a newer hc may add to them.
-        Ok(match kind {
-            0 => Self::Data(payload.to_vec()),
-            1 => Self::Credit(u32::from_le_bytes(*payload.first_chunk().ok_or(malformed)?)),
-            2 => Self::Close(payload.to_vec()),
-            3 => {
-                let &[a, b, c, d] = payload.first_chunk().ok_or(malformed)?;
-                Self::Resize {
-                    cols: u16::from_le_bytes([a, b]),
-                    rows: u16::from_le_bytes([c, d]),
-                }
-            }
-            4 => Self::Focus(*payload.first().ok_or(malformed)? != 0),
-            5 => Self::Facts(payload.to_vec()),
-            6 => Self::AutomaticInput(payload.to_vec()),
-            7 => {
-                let &[a, b, c, d, flags] = payload.first_chunk().ok_or(malformed)?;
-                Self::SizeControl {
+        let known = match kind {
+            0 => Some(Self::Data(payload.to_vec())),
+            1 => payload
+                .first_chunk()
+                .map(|bytes| Self::Credit(u32::from_le_bytes(*bytes))),
+            2 => Some(Self::Close(payload.to_vec())),
+            3 => payload.first_chunk().map(|&[a, b, c, d]| Self::Resize {
+                cols: u16::from_le_bytes([a, b]),
+                rows: u16::from_le_bytes([c, d]),
+            }),
+            4 => payload.first().map(|focused| Self::Focus(*focused != 0)),
+            5 => Some(Self::Facts(payload.to_vec())),
+            6 => Some(Self::AutomaticInput(payload.to_vec())),
+            7 => payload
+                .first_chunk()
+                .map(|&[a, b, c, d, flags]| Self::SizeControl {
                     cols: u16::from_le_bytes([a, b]),
                     rows: u16::from_le_bytes([c, d]),
                     leads: flags & 1 != 0,
-                }
-            }
-            _ => Self::Unknown(kind),
-        })
+                }),
+            _ => None,
+        };
+        known.unwrap_or(Self::Unknown(kind))
     }
 }
 
@@ -188,7 +183,7 @@ impl Reader {
         let Some(payload) = rest.get(..length) else {
             return Ok(None);
         };
-        let body = Body::read(kind, payload)?;
+        let body = Body::read(kind, payload);
         self.start += HEADER + length;
         Ok(Some(Frame {
             channel: u32::from_le_bytes([a, b, c, d]),
@@ -200,5 +195,24 @@ impl Reader {
     /// it means that something was cut.
     pub fn has_rest(&self) -> bool {
         self.start < self.bytes.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_bytes_are_given_back() {
+        let mut frame = Vec::new();
+        Frame::new(1, Body::Data(vec![0; 1000]))
+            .write(&mut frame)
+            .unwrap();
+        let mut reader = Reader::default();
+        for _ in 0..1000 {
+            reader.push(&frame);
+            assert!(reader.frame().unwrap().is_some());
+        }
+        assert!(reader.bytes.len() <= 2 * frame.len());
     }
 }
