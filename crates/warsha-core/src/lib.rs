@@ -4,6 +4,7 @@ pub mod activity;
 pub mod document;
 pub mod hosts;
 pub mod layout;
+pub mod paths;
 pub mod saver;
 pub mod settings;
 pub mod theme;

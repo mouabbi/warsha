@@ -7208,6 +7208,7 @@ version = "0.0.0"
 name = "warsha-core"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "glob",
  "proptest",
  "serde",
