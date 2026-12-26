@@ -10,3 +10,7 @@ Ghostty contributors.
 
 The full licence text of each is added here with the first ported code.
 Bundled fonts, themes and icons are listed here when they are added.
+
+Rust packages used by the program keep their own licences; `cargo deny list`
+prints them. The Windows program includes, through gpui-kit, icons from
+Lucide (ISC License): https://lucide.dev
