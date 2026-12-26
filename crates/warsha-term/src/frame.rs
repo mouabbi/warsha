@@ -20,6 +20,8 @@ pub struct Palette {
     pub background: Rgb,
     pub cursor: Rgb,
     pub ansi: [Rgb; 16],
+    /// Move these colours when they are nearly the same as what is behind the text.
+    pub keep_readable: bool,
 }
 
 impl Palette {
@@ -72,6 +74,65 @@ fn dim(color: Rgb, behind: Rgb) -> Rgb {
     let (color, behind) = (color.to_be_bytes(), behind.to_be_bytes());
     let part = |at: usize| ((u16::from(color[at]) * 2 + u16::from(behind[at])) / 3) as u8;
     u32::from_be_bytes([0, part(1), part(2), part(3)])
+}
+
+/// Bright white on white cannot be read, and PowerShell writes numbers like that. Large text needs
+/// this contrast by the web's rules, and the colours of our themes have it already.
+const LEAST_CONTRAST: f32 = 3.0;
+
+/// The same colour, moved to black or white until it can be read.
+fn readable(color: Rgb, behind: Rgb) -> Rgb {
+    let light = luminance(behind);
+    let contrast = |color: Rgb| {
+        let other = luminance(color);
+        (light.max(other) + 0.05) / (light.min(other) + 0.05)
+    };
+    if contrast(color) >= LEAST_CONTRAST {
+        return color;
+    }
+    let pole = if contrast(0) > contrast(0xffffff) {
+        0u32
+    } else {
+        0xffffff
+    };
+    let (from, to) = (color.to_be_bytes(), pole.to_be_bytes());
+    let mixed = |step: u16| {
+        let part =
+            |at: usize| ((u16::from(from[at]) * (16 - step) + u16::from(to[at]) * step) / 16) as u8;
+        u32::from_be_bytes([0, part(1), part(2), part(3)])
+    };
+    let found = (1..16)
+        .map(mixed)
+        .find(|color| contrast(*color) >= LEAST_CONTRAST);
+    found.unwrap_or(pole)
+}
+
+/// How light a colour is for the eye, from 0 to 1.
+fn luminance(color: Rgb) -> f32 {
+    let [_, r, g, b] = color.to_be_bytes();
+    let part = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+}
+
+/// The colours that the theme gives. Others are exact, and the program knows what it does.
+fn is_of_theme(color: Color) -> bool {
+    match color {
+        Color::Named(_) => true,
+        Color::Indexed(number) => number < 16,
+        Color::Spec(_) => false,
+    }
+}
+
+/// Lines, blocks and the slanted ends of status bars are drawings.
+fn is_drawing(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{259f}' | '\u{e0b0}'..='\u{e0d7}')
 }
 
 /// A rectangle behind the text.
@@ -234,6 +295,7 @@ fn paint_row(cells: &GridRow<Cell>, cols: usize, own: &Colors, palette: &Palette
     // The cell after the last run, if plain text can go on there.
     let mut open_until = None;
     let default_background = palette.color(own, Color::Named(NamedColor::Background));
+    let mut last_readable = ((0, 0xffffff), 0);
     for col in 0..cols {
         let cell = &cells[Column(col)];
         let flags = cell.flags;
@@ -241,8 +303,23 @@ fn paint_row(cells: &GridRow<Cell>, cols: usize, own: &Colors, palette: &Palette
         if flags.contains(Flags::DIM) && !is_dim_already(cell.fg) {
             front = dim(front, back);
         }
+        let mut source = cell.fg;
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut front, &mut back);
+            source = cell.bg;
+        }
+        // The same colour on purpose hides text.
+        if palette.keep_readable
+            && is_of_theme(source)
+            && cell.fg != cell.bg
+            && cell.c != ' '
+            && !is_drawing(cell.c)
+        {
+            let pair = (front, back);
+            if last_readable.0 != pair {
+                last_readable = (pair, readable(front, back));
+            }
+            front = last_readable.1;
         }
         let col = col as u16;
         if back != default_background {

@@ -15,6 +15,7 @@ fn palette() -> Palette {
         background: BACK,
         cursor: 0xff8800,
         ansi: std::array::from_fn(|n| n as u32 * 0x111111),
+        keep_readable: false,
     }
 }
 
@@ -562,4 +563,30 @@ fn a_repeated_letter_fills_the_widest_line() {
     let mut engine = Engine::new(size, 0, palette());
     engine.feed(b"-\x1b[999b");
     assert_eq!(engine.frame().rows[0].runs[0].cells, 1000);
+}
+
+#[test]
+fn colors_of_the_theme_can_be_read() {
+    let light = Palette {
+        foreground: 0x292929,
+        background: 0xffffff,
+        cursor: 0,
+        ansi: std::array::from_fn(|number| if number == 15 { 0xffffff } else { 0x416db0 }),
+        keep_readable: true,
+    };
+    let color = |output: &str| {
+        let mut engine = Engine::new(size(20, 3), 0, light.clone());
+        engine.feed(output.as_bytes());
+        engine.frame().rows[0].runs[0].style.color
+    };
+    assert_eq!(color("\x1b[97m60"), 0x8f8f8f, "bright white on white");
+    assert_eq!(color("\x1b[97;7mx"), 0x8f8f8f, "inverse");
+    // Good colours, exact colours, drawings and hidden text stay.
+    assert_eq!(color("x"), 0x292929);
+    assert_eq!(color("\x1b[34mx"), 0x416db0);
+    assert_eq!(color("\x1b[97;44mx"), 0xffffff);
+    assert_eq!(color("\x1b[38;2;255;255;255mx"), 0xffffff);
+    assert_eq!(color("\x1b[38;5;231mx"), 0xffffff);
+    assert_eq!(color("\x1b[97m█"), 0xffffff);
+    assert_eq!(color("\x1b[97;107mx"), 0xffffff);
 }

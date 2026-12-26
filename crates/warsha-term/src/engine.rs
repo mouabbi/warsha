@@ -369,6 +369,7 @@ mod tests {
             background: 2,
             cursor: 3,
             ansi: [4; 16],
+            keep_readable: false,
         }
     }
 
