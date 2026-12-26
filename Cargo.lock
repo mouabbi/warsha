@@ -7216,6 +7216,9 @@ dependencies = [
 [[package]]
 name = "warsha-services"
 version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "warsha-session"
