@@ -29,6 +29,7 @@ impl Terminal {
                 Event::Output(bytes) => Ok(bytes.to_vec()),
                 Event::Ended(code) => Err(code),
             });
+            Vec::new()
         });
         let local = Some(local.expect("the program starts"));
         Self {
@@ -265,7 +266,7 @@ fn dropping_it_ends_the_program() {
 #[test]
 fn what_cannot_start_is_an_error() {
     let start = |program: &Program| {
-        Local::start(program, SIZE, |_| {})
+        Local::start(program, SIZE, |_| Vec::new())
             .err()
             .map(|error| error.kind())
     };

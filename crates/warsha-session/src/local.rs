@@ -70,10 +70,11 @@ pub struct Local {
 
 impl Local {
     /// `on_event` runs on a thread of its own. While it works, the program waits with its output.
+    /// It returns what the terminal answers to this output, or nothing.
     pub fn start(
         program: &Program,
         size: Size,
-        on_event: impl FnMut(Event<'_>) + Send + 'static,
+        on_event: impl FnMut(Event<'_>) -> Vec<u8> + Send + 'static,
     ) -> io::Result<Self> {
         let pty = tty::new(&options(program)?, size.into(), 0)?;
         let poller = Arc::new(Poller::new()?);
@@ -165,7 +166,7 @@ fn drive(
     mut pty: Pty,
     poller: &Arc<Poller>,
     orders: &Receiver<Order>,
-    mut on_event: impl FnMut(Event<'_>),
+    mut on_event: impl FnMut(Event<'_>) -> Vec<u8>,
 ) {
     // Safety: `pty` stays until the end of this function, which takes it out of the poller first.
     let registered = unsafe { pty.register(poller, polling::Event::all(0), PollMode::Level) };
@@ -187,7 +188,7 @@ fn exchange(
     pty: &mut Pty,
     poller: &Poller,
     orders: &Receiver<Order>,
-    on_event: &mut impl FnMut(Event<'_>),
+    on_event: &mut impl FnMut(Event<'_>) -> Vec<u8>,
 ) -> Option<Option<i32>> {
     let mut events = polling::Events::new();
     let mut buffer = vec![0; 64 * 1024];
@@ -210,15 +211,17 @@ fn exchange(
                 Ok(count) => drop(input.drain(..count)),
             }
         }
-        let mut is_empty = false;
+        let (mut is_idle, mut has_answer) = (false, false);
         for _ in 0..READS_IN_A_ROW {
             match pty.reader().read(&mut buffer) {
                 Ok(0) | Err(_) => {
-                    is_empty = true;
+                    is_idle = true;
                     break;
                 }
                 Ok(count) => {
-                    on_event(Event::Output(&buffer[..count]));
+                    let answer = on_event(Event::Output(&buffer[..count]));
+                    has_answer |= !answer.is_empty();
+                    input.extend(answer);
                     last_output = Instant::now();
                 }
             }
@@ -236,7 +239,7 @@ fn exchange(
             }
             wait = Some(LAST_OUTPUT);
         }
-        if is_empty {
+        if is_idle && !has_answer {
             events.clear();
             if poller.wait(&mut events, wait).is_err() {
                 return Some(None);
