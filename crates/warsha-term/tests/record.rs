@@ -16,6 +16,7 @@ fn notes(output: &str) -> Vec<String> {
         background: 0xffffff,
         cursor: 0,
         ansi: [0; 16],
+        keep_readable: false,
     };
     let happened = Engine::new(size, 0, palette).feed(output.as_bytes());
     happened.iter().filter_map(note).collect()
