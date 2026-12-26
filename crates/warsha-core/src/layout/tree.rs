@@ -190,6 +190,14 @@ impl Layout {
         Ok(false)
     }
 
+    /// Changes the pane numbers in place and shows all panes. No number may appear twice after it.
+    pub(super) fn rename(&mut self, new: impl Fn(PaneId) -> PaneId) {
+        if let Some(root) = &mut self.root {
+            root.rename(&new);
+        }
+        self.zoomed = None;
+    }
+
     /// The visible dividers, for drawing them and finding the one under the pointer. There are
     /// none while a pane is zoomed.
     pub fn dividers(&self, area: Rect) -> Vec<Divider> {
@@ -283,6 +291,16 @@ impl Node {
             Node::Split(split) => {
                 split.first.collect(panes);
                 split.second.collect(panes);
+            }
+        }
+    }
+
+    fn rename(&mut self, new: &impl Fn(PaneId) -> PaneId) {
+        match self {
+            Node::Pane(pane) => *pane = new(*pane),
+            Node::Split(split) => {
+                split.first.rename(new);
+                split.second.rename(new);
             }
         }
     }
