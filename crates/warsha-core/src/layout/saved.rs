@@ -1,4 +1,6 @@
 //! The form of a layout in a file: a flat list, as deep JSON cannot be read back.
+//!
+//! Unknown values are not kept here. A new one needs a new version of the file.
 
 use std::collections::BTreeSet;
 

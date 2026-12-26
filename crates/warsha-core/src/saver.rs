@@ -23,8 +23,8 @@ pub struct Saver<D> {
 }
 
 impl<D: Document + Send + 'static> Saver<D> {
-    /// `on_error` runs on the saving thread. After an error, the same content is tried again
-    /// until it is saved, and only the first error of such a row is reported.
+    /// `on_error` runs on the saving thread. After an error, the content is tried again until it
+    /// is saved. Of errors that follow each other, only the first is reported.
     pub fn new(
         file: DocumentFile,
         on_error: impl FnMut(SaveError) + Send + 'static,
@@ -62,25 +62,30 @@ fn run<D: Document>(
     changes: &Receiver<D>,
     mut on_error: impl FnMut(SaveError),
 ) {
+    // Whether the last try had an error, and whether the last save kept no older version.
+    let (mut failing, mut not_kept) = (false, false);
     // The app ends when `changes` is closed. Everything until then is written before.
     while let Ok(mut content) = changes.recv() {
         let mut wait = WAIT;
         let mut retry = RETRY;
-        let mut reported = false;
         loop {
-            // Counted from the first change, so that steady changes cannot put off the writing.
             let open = collect(changes, &mut content, wait);
             match file.save_and_keep_older(&content) {
-                Ok(()) => break,
+                Ok(()) => (failing, not_kept) = (false, false),
                 Err(error @ SaveError::OlderNotKept(_)) => {
-                    on_error(error);
-                    break;
-                }
-                Err(error) => {
-                    if !std::mem::replace(&mut reported, true) {
+                    failing = false;
+                    if !std::mem::replace(&mut not_kept, true) {
                         on_error(error);
                     }
                 }
+                Err(error) => {
+                    if !std::mem::replace(&mut failing, true) {
+                        on_error(error);
+                    }
+                }
+            }
+            if !failing {
+                break;
             }
             if !open {
                 return;
@@ -93,10 +98,15 @@ fn run<D: Document>(
 
 /// Waits, and keeps the last change that comes meanwhile. Returns whether more can come.
 fn collect<D>(changes: &Receiver<D>, content: &mut D, wait: Duration) -> bool {
-    let end = Instant::now() + wait;
+    let mut end = Instant::now() + wait;
     loop {
         match changes.recv_timeout(end.saturating_duration_since(Instant::now())) {
-            Ok(newer) => *content = newer,
+            Ok(newer) => {
+                *content = newer;
+                // Counted from the first change, so that steady changes cannot put off the
+                // writing. After an error, a change also ends a long wait.
+                end = end.min(Instant::now() + WAIT);
+            }
             Err(RecvTimeoutError::Timeout) => return true,
             Err(RecvTimeoutError::Disconnected) => return false,
         }

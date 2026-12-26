@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use tempfile::TempDir;
-use warsha_core::document::{Loaded, Problem, load, parse};
+use warsha_core::document::{Document, Loaded, Problem, SaveError, load, parse};
 use warsha_core::layout::{Layout, PaneId, Rect, Side};
 use warsha_core::saver::Saver;
 use warsha_core::workspace::{OpenWindows, Pane, Window, Workspace};
@@ -121,6 +122,20 @@ fn layouts_that_make_no_sense_are_refused() {
 }
 
 #[test]
+fn there_is_always_a_number_for_the_next_pane() {
+    let file = |pane: u64| {
+        read(&format!(
+            r#"{{"version":1,"windows":[{{"workspaces":[{{"layout":{{"tree":[{{"pane":{pane}}}]}}}}]}}]}}"#
+        ))
+    };
+    assert!(matches!(
+        file(u64::MAX).problem,
+        Some(Problem::Damaged { .. })
+    ));
+    assert_eq!(file(u64::MAX - 1).content.next_pane(), PaneId(u64::MAX));
+}
+
+#[test]
 fn small_faults_are_corrected() {
     // An empty workspace before the shown one, unknown panes, and a zoom on a single pane.
     let loaded = read(
@@ -199,24 +214,23 @@ fn what_a_later_version_adds_is_kept() {
 fn changes_are_saved_together_and_soon() {
     let (_folder, path) = folder();
     let saver = Saver::new(open(&path).file, |error| panic!("{error}")).unwrap();
-    let start = Instant::now();
-    // Changes that never pause for long must not put the first writing off.
-    let mut n = 0;
-    while !path.exists() {
+    for n in 0..5 {
         saver.save(named(&n.to_string()));
-        n += 1;
-        sleep(Duration::from_millis(20));
+    }
+    let start = Instant::now();
+    while !path.exists() {
         // The limit is 1 s, and a busy test computer gets more time to write.
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "nothing was saved"
         );
+        sleep(Duration::from_millis(5));
     }
+    assert_eq!(name(&open(&path).content), "4");
     assert!(
-        n > 3,
-        "changes that follow each other are written once, not {n}"
+        !path.with_file_name("open.json.older-1").exists(),
+        "only the last was written"
     );
-    assert!(!path.with_file_name("open.json.older-1").exists());
 
     saver.save(named("last"));
     drop(saver);
@@ -224,6 +238,96 @@ fn changes_are_saved_together_and_soon() {
         name(&open(&path).content),
         "last",
         "closing the app waits for the last change"
+    );
+}
+
+#[test]
+fn steady_changes_do_not_put_off_the_writing() {
+    let (_folder, path) = folder();
+    let saver = Saver::new(open(&path).file, |error| panic!("{error}")).unwrap();
+    let start = Instant::now();
+    while !path.exists() {
+        saver.save(named("again"));
+        sleep(Duration::from_millis(20));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "nothing was saved"
+        );
+    }
+}
+
+#[test]
+fn a_change_after_an_error_does_not_wait_long() {
+    let (_folder, path) = folder();
+    let file = open(&path).file;
+    let parent = path.parent().unwrap();
+    fs::write(parent, "").unwrap();
+    let saver = Saver::new(file, |_| {}).unwrap();
+    saver.save(named("first"));
+    // Tries at 0.4, 1.4 and 3.4 s, and the next one only at 7.4 s.
+    sleep(Duration::from_millis(4500));
+    fs::remove_file(parent).unwrap();
+    let start = Instant::now();
+    saver.save(named("second"));
+    while !path.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "the change waited"
+        );
+        sleep(Duration::from_millis(5));
+    }
+    assert_eq!(name(&open(&path).content), "second");
+}
+
+/// Counts how often it is written.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Counted {
+    #[serde(serialize_with = "count", default)]
+    times: u8,
+}
+
+static TIMES: AtomicUsize = AtomicUsize::new(0);
+
+fn count<S: serde::Serializer>(value: &u8, serializer: S) -> Result<S::Ok, S::Error> {
+    TIMES.fetch_add(1, Ordering::Relaxed);
+    serializer.serialize_u8(*value)
+}
+
+impl Document for Counted {
+    const VERSION: u32 = 1;
+}
+
+#[test]
+fn an_error_does_not_keep_the_computer_busy() {
+    let (_folder, path) = folder();
+    let file = load::<Counted>(&path).file;
+    fs::write(path.parent().unwrap(), "").unwrap();
+    let saver = Saver::new(file, |_| {}).unwrap();
+    saver.save(Counted::default());
+    sleep(Duration::from_secs(3));
+    let times = TIMES.load(Ordering::Relaxed);
+    assert!((1..=3).contains(&times), "{times} tries in 3 s");
+}
+
+#[test]
+fn a_lasting_problem_with_older_versions_is_reported_once() {
+    let (_folder, path) = folder();
+    let (errors, reported) = mpsc::channel();
+    fs::create_dir_all(path.with_file_name("open.json.older-new")).unwrap();
+    let saver = Saver::new(open(&path).file, move |error| errors.send(error).unwrap()).unwrap();
+    for n in 0..3 {
+        saver.save(named(&n.to_string()));
+        let start = Instant::now();
+        while !path.exists() || name(&open(&path).content) != n.to_string() {
+            assert!(start.elapsed() < Duration::from_secs(5), "it was not saved");
+            sleep(Duration::from_millis(20));
+        }
+    }
+    drop(saver);
+    let all: Vec<_> = reported.iter().collect();
+    assert!(
+        matches!(all.as_slice(), [SaveError::OlderNotKept(_)]),
+        "{all:?}"
     );
 }
 

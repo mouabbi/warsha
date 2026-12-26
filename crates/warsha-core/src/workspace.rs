@@ -73,6 +73,9 @@ impl Document for OpenWindows {
         for window in &mut self.windows {
             for workspace in &mut window.workspaces {
                 let panes = workspace.layout.panes();
+                if panes.contains(&PaneId(u64::MAX)) {
+                    return Err("a pane number leaves none for the next pane".into());
+                }
                 if let Some(twice) = panes.iter().find(|p| !seen.insert(**p)) {
                     return Err(format!("pane {} is in two workspaces", twice.0));
                 }
