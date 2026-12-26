@@ -164,10 +164,17 @@ impl Activity {
             }
             Signal::CommandEnd => this.end(now),
             Signal::Reset => {
+                // It removes what the program reported. A result that we found ourselves stays
+                // until it is seen.
+                this.stop_work(now);
                 *this = Self {
                     looking: this.looking,
                     running: this.running,
                     changed: this.changed,
+                    started: this.started,
+                    ended: this.ended,
+                    finished: this.finished,
+                    failed: this.failed,
                     ..Self::default()
                 };
                 None

@@ -241,6 +241,17 @@ fn a_result_outlives_its_program_and_a_question_does_not() {
 }
 
 #[test]
+fn a_reset_keeps_a_result_that_was_not_reported() {
+    let mut pane = Pane::agent();
+    pane.send(Signal::Progress);
+    pane.wait(5.0);
+    assert_eq!(pane.send(Signal::ProgressEnd), Done);
+    assert_eq!(pane.send(Signal::Reset), Done);
+    pane.look(true);
+    assert_eq!(pane.activity.state(), Idle);
+}
+
+#[test]
 fn old_signs_do_not_come_back_when_a_program_ends() {
     for signal in [Signal::Progress, Signal::Bell] {
         let mut pane = Pane::agent();
