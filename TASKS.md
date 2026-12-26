@@ -267,7 +267,7 @@ Depends on: T21. Features: F10
 
 ### T23 Drag and dock
 Depends on: T22. Features: F11
-- [ ] T23.1 Port Govi's drop zone rule and its tests
+- [x] T23.1 Port Govi's drop zone rule and its tests
 - [ ] T23.2 Drag from the pane header and from the sidebar
 - [ ] T23.3 Preview, drop, Escape, and move between workspaces and windows
 
