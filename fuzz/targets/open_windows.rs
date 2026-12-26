@@ -20,7 +20,7 @@ fuzz_target!(|file: &[u8]| {
             assert!(panes.iter().all(|pane| seen.insert(*pane)));
             assert!(workspace.focus.is_some_and(|pane| panes.contains(&pane)));
             assert!(panes.iter().all(|pane| workspace.panes.contains_key(pane)));
-            let shown = workspace.layout.areas(Rect::new(1200.0, 800.0)).len();
+            let shown = workspace.layout.visible(Rect::new(1200.0, 800.0)).len();
             assert_eq!(
                 shown,
                 if workspace.layout.zoomed().is_some() {
