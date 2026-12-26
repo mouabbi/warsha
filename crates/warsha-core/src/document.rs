@@ -115,8 +115,8 @@ pub fn load<D: Document>(path: impl Into<PathBuf>) -> Loaded<D> {
             Err(ParseError::Newer(version)) => (D::default(), Some(Problem::Newer { version })),
             Err(ParseError::Damaged(reason)) => {
                 let kept = keep_copy(&path, "damaged", bytes);
-                match kept.and_then(|copy| Ok((copy, newest_older::<D>(&path)?))) {
-                    Ok((copy, older)) => {
+                match (newest_older::<D>(&path), kept) {
+                    (Ok(older), Ok(copy)) => {
                         let recovered = older.is_some();
                         let problem = Problem::Damaged {
                             reason,
@@ -125,14 +125,18 @@ pub fn load<D: Document>(path: impl Into<PathBuf>) -> Loaded<D> {
                         };
                         (older.unwrap_or_default(), Some(problem))
                     }
-                    Err(error) => (D::default(), Some(Problem::Unreadable(error))),
+                    // Without a copy, nothing may replace the damaged file.
+                    (Ok(older), Err(error)) => {
+                        (older.unwrap_or_default(), Some(Problem::Unreadable(error)))
+                    }
+                    (Err(problem), _) => (D::default(), Some(problem)),
                 }
             }
         },
         Err(error) if is_missing(error) => match newest_older::<D>(&path) {
             Ok(Some(older)) => (older, Some(Problem::Missing)),
             Ok(None) => (D::default(), None),
-            Err(error) => (D::default(), Some(Problem::Unreadable(error))),
+            Err(problem) => (D::default(), Some(problem)),
         },
         Err(error) => (D::default(), Some(Problem::Unreadable(error.kind().into()))),
     };
@@ -187,22 +191,23 @@ fn older(path: &Path, n: u8) -> PathBuf {
     with_suffix(path, &format!(".older-{n}"))
 }
 
-/// The newest older version that makes sense. One that cannot be read is an error, unless a good
-/// one is there: the app must not start empty and save over what it did not see.
-fn newest_older<D: Document>(path: &Path) -> io::Result<Option<D>> {
+/// The newest older version that makes sense. One that is newer than the app, or that cannot be
+/// read while no good one is there, is a problem: the app must not start empty and push out what
+/// it did not understand.
+fn newest_older<D: Document>(path: &Path) -> Result<Option<D>, Problem> {
     let mut unreadable = None;
     for n in 1..=OLDER_VERSIONS {
         match patiently(|| fs::read(older(path, n))) {
-            Ok(bytes) => {
-                if let Ok(content) = parse(&bytes) {
-                    return Ok(Some(content));
-                }
-            }
+            Ok(bytes) => match parse(&bytes) {
+                Ok(content) => return Ok(Some(content)),
+                Err(ParseError::Newer(version)) => return Err(Problem::Newer { version }),
+                Err(ParseError::Damaged(_)) => {}
+            },
             Err(error) if is_missing(&error) => {}
             Err(error) => unreadable = Some(error),
         }
     }
-    unreadable.map_or(Ok(None), Err)
+    unreadable.map_or(Ok(None), |error| Err(Problem::Unreadable(error)))
 }
 
 /// Whether there is no such file. On Windows, Rust also says "not found" for a network drive
@@ -220,7 +225,11 @@ fn keep_copy(path: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
             Ok(earlier) if earlier == bytes => return Ok(copy),
             Ok(_) => {}
             Err(error) if is_missing(&error) => {
-                fs::write(&copy, bytes)?;
+                if let Err(error) = write_through(&copy, bytes) {
+                    // A cut copy helps nobody, and many of them would use up the numbers.
+                    let _ = fs::remove_file(&copy);
+                    return Err(error);
+                }
                 return Ok(copy);
             }
             Err(error) => return Err(error),
