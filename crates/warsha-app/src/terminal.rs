@@ -2,6 +2,8 @@
 
 mod element;
 
+use std::fs::File;
+use std::io::Write as _;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -17,6 +19,7 @@ use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
 use warsha_term::keys::{self, Key, Mods, Wheel};
+use warsha_term::record;
 
 use crate::measure;
 use element::{Grid, TerminalElement};
@@ -106,6 +109,7 @@ impl Terminal {
     fn start(&mut self, program: &Program, size: local::Size) {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
+        let mut record = Record::open();
         let started = Local::start(program, size, move |event| {
             match event {
                 Event::Output(_) => measure::output(),
@@ -123,6 +127,10 @@ impl Terminal {
             // A picture that is not complete is not worth drawing.
             if !(was_held && engine.held_until().is_some()) {
                 let _ = wake.try_send(());
+            }
+            drop(engine);
+            if let Some(record) = &mut record {
+                record.write(&happened);
             }
             replies(happened)
         });
@@ -337,6 +345,38 @@ impl EntityInputHandler for Terminal {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         None
+    }
+}
+
+/// What the program reports about itself, without its text, for `WARSHA_RECORD=<file>`.
+struct Record {
+    file: File,
+    began: Instant,
+}
+
+impl Record {
+    fn open() -> Option<Self> {
+        let path = std::env::var_os("WARSHA_RECORD")?;
+        match File::options().create(true).append(true).open(path) {
+            Ok(file) => Some(Self {
+                file,
+                began: Instant::now(),
+            }),
+            Err(error) => {
+                eprintln!("The record could not be opened: {error}");
+                None
+            }
+        }
+    }
+
+    fn write(&mut self, happened: &[Happened]) {
+        for note in happened.iter().filter_map(record::note) {
+            let _ = writeln!(
+                self.file,
+                "{:>8} ms  {note}",
+                self.began.elapsed().as_millis()
+            );
+        }
     }
 }
 
