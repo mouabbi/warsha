@@ -14,7 +14,7 @@ clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
 test: conpty
-    cargo nextest run --workspace --locked
+    cargo nextest run --workspace --locked --no-fail-fast
 
 # Put Microsoft's console host beside the programs
 [windows]

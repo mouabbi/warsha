@@ -21,8 +21,27 @@ struct Terminal {
     answered: usize,
 }
 
+/// The console host has to stand beside the program, which here is this test. `just conpty` puts
+/// it into `target/debug`, some folders above.
+fn prepare() {
+    let test = std::env::current_exe().expect("a path");
+    for name in ["conpty.dll", "OpenConsole.exe"] {
+        let beside = test.with_file_name(name);
+        let above = test.ancestors().skip(2).map(|folder| folder.join(name));
+        let source = above
+            .into_iter()
+            .find(|file| file.is_file())
+            .expect("just conpty");
+        // Other tests do the same at this moment.
+        if let Err(error) = std::fs::hard_link(source, &beside) {
+            assert!(beside.is_file(), "{error}");
+        }
+    }
+}
+
 impl Terminal {
     fn start(program: &Program) -> Self {
+        prepare();
         let (sender, events) = channel();
         let local = Local::start(program, SIZE, move |event| {
             let _ = sender.send(match event {
@@ -265,6 +284,7 @@ fn dropping_it_ends_the_program() {
 
 #[test]
 fn what_cannot_start_is_an_error() {
+    prepare();
     let start = |program: &Program| {
         Local::start(program, SIZE, |_| Vec::new())
             .err()
