@@ -1,5 +1,6 @@
 //! Rules of the app that need no window: layouts, projects, status, restore, settings and themes.
 
+pub mod layout;
 pub mod theme;
 
 /// The product name shown to users. Everything the running app shows or creates takes it from

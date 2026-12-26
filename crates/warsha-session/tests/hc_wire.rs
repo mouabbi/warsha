@@ -92,13 +92,31 @@ fn what_a_newer_hc_adds_is_no_error() {
 }
 
 #[test]
-fn nonsense_ends_the_connection() {
+fn a_frame_that_is_too_short_is_ignored() {
+    let mut reader = Reader::default();
     for (kind, length) in [(1, 3), (3, 3), (4, 0), (7, 4)] {
-        let mut reader = Reader::default();
         reader.push(&[1, 0, 0, 0, kind, length, 0, 0, 0]);
         reader.push(&vec![0; length.into()]);
-        assert_eq!(reader.frame(), Err(WireError::Malformed(kind)));
+        assert_eq!(frames(&mut reader), [Frame::new(1, Body::Unknown(kind))]);
     }
+}
+
+#[test]
+fn a_long_line_in_small_pieces_is_not_searched_again_and_again() {
+    let mut reader = Reader::default();
+    for _ in 0..MAX_PAYLOAD / 1024 {
+        reader.push(&[b'x'; 1024]);
+        assert_eq!(reader.line(), Ok(None));
+    }
+    reader.push(b"\n");
+    assert_eq!(
+        reader.line().unwrap().map(|line| line.len()),
+        Some(MAX_PAYLOAD)
+    );
+}
+
+#[test]
+fn nonsense_ends_the_connection() {
     // Refused at the header, before the bytes are collected.
     let mut reader = Reader::default();
     reader.push(&[1, 0, 0, 0, 0]);
@@ -109,6 +127,10 @@ fn nonsense_ends_the_connection() {
     reader.push(&vec![b'x'; MAX_PAYLOAD]);
     assert_eq!(reader.line(), Ok(None));
     reader.push(b"x");
+    assert_eq!(reader.line(), Err(WireError::TooLong));
+    let mut reader = Reader::default();
+    reader.push(&vec![b'x'; MAX_PAYLOAD + 1]);
+    reader.push(b"\n");
     assert_eq!(reader.line(), Err(WireError::TooLong));
 
     let mut out = vec![1];
