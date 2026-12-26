@@ -12,11 +12,20 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1"
+warsha-core = { path = "../crates/warsha-core" }
 warsha-term = { path = "../crates/warsha-term" }
 
 [[bin]]
 name = "status_reader"
 path = "targets/status_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_windows"
+path = "targets/open_windows.rs"
 test = false
 doc = false
 bench = false

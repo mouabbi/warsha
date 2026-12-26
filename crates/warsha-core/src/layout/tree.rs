@@ -3,18 +3,18 @@ use super::{Axis, MAX_PANES, MIN_PANE, PaneId, Rect, Side};
 const RATIOS: std::ops::RangeInclusive<f64> = 0.1..=0.9;
 
 #[derive(Clone, Debug, PartialEq)]
-enum Node {
+pub(super) enum Node {
     Pane(PaneId),
     Split(Box<Split>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Split {
-    axis: Axis,
+pub(super) struct Split {
+    pub(super) axis: Axis,
     /// The share of the first part, between 0 and 1.
-    ratio: f64,
-    first: Node,
-    second: Node,
+    pub(super) ratio: f64,
+    pub(super) first: Node,
+    pub(super) second: Node,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,9 +63,13 @@ pub struct Divider {
 }
 
 /// A tree of splits with a pane at the end of each branch.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    try_from = "super::saved::SavedLayout",
+    into = "super::saved::SavedLayout"
+)]
 pub struct Layout {
-    root: Option<Node>,
+    pub(super) root: Option<Node>,
     pub(super) zoomed: Option<PaneId>,
 }
 
