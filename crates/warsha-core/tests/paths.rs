@@ -146,6 +146,11 @@ fn names_work_on_windows_and_linux() {
     assert_eq!(clean_name(&format!("a.{}", "b".repeat(300))).len(), 200);
     // Shortening makes no device and no other extension.
     let spaces = " ".repeat(250);
+    assert_eq!(
+        clean_name("my holiday photo 2.png"),
+        "my holiday photo 2.png"
+    );
+    assert_eq!(clean_name(&format!("a b{spaces}c d")), "a b c d");
     assert_eq!(clean_name(&format!("CON{spaces}x")), "CON x");
     assert_eq!(
         clean_name(&format!("photo.png{spaces}.exe")),

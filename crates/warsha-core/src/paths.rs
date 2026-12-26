@@ -103,7 +103,10 @@ pub fn clean_name(name: &str) -> String {
     let mut kept: String = name.chars().filter(|c| !is_unwanted(*c)).collect();
     // Many spaces can push the real extension out of view.
     let mut last = None;
-    kept.retain(|c| !(c.is_whitespace() && last.replace(c).is_some_and(char::is_whitespace)));
+    kept.retain(|c| {
+        let before = last.replace(c);
+        !(c.is_whitespace() && before.is_some_and(char::is_whitespace))
+    });
     // Windows drops dots and spaces at the end.
     let kept = without_reserved(kept.trim_start().trim_end_matches([' ', '.']));
     if kept.len() <= LONGEST_NAME {
