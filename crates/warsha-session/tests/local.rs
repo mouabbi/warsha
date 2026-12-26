@@ -91,6 +91,9 @@ impl Terminal {
                     self.send(answer);
                 }
             }
+            // A question can still be cut at the end. All before it is not searched again.
+            let cut = self.seen.rfind('\x1b').unwrap_or(self.seen.len());
+            self.answered = self.answered.max(cut);
         }
     }
 
