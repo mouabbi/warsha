@@ -258,8 +258,8 @@ Depends on: T20
 
 ### T22 Split layout
 Depends on: T21. Features: F10
-- [ ] T22.1 Layout tree in `warsha-core`: split, close, resize, equalize, zoom, undo
-- [ ] T22.2 Random operation test: no pane lost or duplicated
+- [x] T22.1 Layout tree in `warsha-core`: split, close, resize, equalize, zoom, undo
+- [x] T22.2 Random operation test: no pane lost or duplicated
 - [ ] T22.3 Pane header with title, folder and hover buttons
 - [ ] T22.4 Move focus by direction
 
