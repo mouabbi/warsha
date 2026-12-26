@@ -1,8 +1,8 @@
 //! An empty window, enough to measure the size of the program with GPUI inside.
 
 use gpui_kit::{
-    App, AppContext, Context, IntoElement, Render, Styled, TitlebarOptions, Window, WindowOptions,
-    div, white,
+    App, AppContext, Context, IntoElement, Render, Styled, TaskExt, TitlebarOptions, Window,
+    WindowOptions, div, white,
 };
 use warsha_core::APP_NAME;
 
