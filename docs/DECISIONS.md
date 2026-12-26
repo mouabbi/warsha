@@ -31,3 +31,6 @@ the maintainer.
 | 2026-12-26 | Limit P1 | 20 MB means 20,000,000 bytes | The stricter reading |
 | 2026-12-26 | Task boxes | Boxes are ticked in the first commit of the next branch | A box may only be ticked after its pull request is merged |
 | 2026-12-26 | Rules for agents | `AGENTS.md` links to section 1 of `TASKS.md` instead of copying it | One place to change |
+| 2026-12-26 | Status protocol | OSC 7501 follows [revision 0.4](https://www.superlogical.com/rex/docs/build/program-status), including its limits. Its 4,096 byte limit applies to 7501; the 8 KB limit of SPEC 6.4 applies to the others | herdr-core reads the same protocol |
+| 2026-12-26 | OSC 9;9 | Read as the current folder | It is how PowerShell and cmd report their folder in Windows Terminal; shown as a message it would be wrong |
+| 2026-12-26 | Fuzzing | Runs on GitHub: 10 minutes each week, and when the status reader changes | It needs a nightly compiler, which the project does not use elsewhere |
