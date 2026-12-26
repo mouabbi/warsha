@@ -227,11 +227,7 @@ fn a_program_of_a_real_hc_outlives_the_connection() {
     let mut session = connect();
     let shell = if cfg!(windows) { "cmd.exe" } else { "sh" };
     let ran = session.call("terminal.run", json!({ "argv": [shell] }));
-    let find = |value: &Value| {
-        let id = value["id"].as_str().or(value["terminal"]["id"].as_str());
-        id.map(str::to_owned)
-    };
-    let id = find(&ran).unwrap_or_else(|| panic!("{ran}"));
+    let id = ran["address"].as_str().expect("an address").to_owned();
     let events = {
         let link = session.connection.link().clone();
         let call = link.with(|client| client.subscribe()).expect("a call");
@@ -252,7 +248,7 @@ fn a_program_of_a_real_hc_outlives_the_connection() {
     let mut session = connect();
     let list = session.call("terminal.list", json!({}));
     let terminals = list["terminals"].as_array().expect("a list");
-    assert!(terminals.iter().any(|one| one["id"] == *id), "{list}");
+    assert!(terminals.iter().any(|one| one["address"] == *id), "{list}");
     session.seen.clear();
     let stream = session.attach(&id);
     // The old screen comes back, and the shell goes on.
