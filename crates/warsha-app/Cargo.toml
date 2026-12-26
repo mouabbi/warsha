@@ -1,0 +1,23 @@
+[package]
+name = "warsha-app"
+description = "The Warsha window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "warsha"
+path = "src/main.rs"
+
+[dependencies]
+warsha-core.workspace = true
+
+# GPUI is only built for Windows, so the rest of the workspace builds anywhere.
+[target.'cfg(windows)'.dependencies]
+gpui-kit.workspace = true
