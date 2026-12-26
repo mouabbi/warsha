@@ -1,0 +1,58 @@
+name: hc
+
+# Talks to a real hc and keeps what it sent. The tests of warsha-session read a copy of it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/record-hc.py
+      - .github/workflows/hc.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hc-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HC: https://releases.herdr.dev/core/0.1.23
+
+jobs:
+  record:
+    name: record hc (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu
+            file: herdr-core-linux-x86_64.tar.gz
+            sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+          - os: windows
+            file: herdr-core-windows-x86_64.zip
+            sha256: 453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download hc and check it
+        run: |
+          mkdir hc && cd hc
+          curl -fsSL "$HC/${{ matrix.file }}" -o "${{ matrix.file }}"
+          echo "${{ matrix.sha256 }}  ${{ matrix.file }}" | sha256sum -c -
+          case "${{ matrix.file }}" in *.zip) unzip -q ./*.zip ;; *) tar -xzf ./*.tar.gz ;; esac
+          find . -type f | head -50
+      - name: Record a session
+        run: |
+          program=$(find "$PWD/hc" -type f \( -name hc -o -name hc.exe \) | head -1)
+          [ "$RUNNER_OS" = Windows ] && program=$(cygpath -w "$program")
+          python scripts/record-hc.py "$program" "${{ matrix.os }}.bin"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hc-${{ matrix.os }}
+          path: ${{ matrix.os }}.bin
