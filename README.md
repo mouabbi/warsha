@@ -1,0 +1,57 @@
+# Warsha
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-lightgrey.svg)
+![Status: early development](https://img.shields.io/badge/status-early%20development-orange.svg)
+
+Warsha is a native Windows terminal workspace for working with coding agents,
+written in Rust. It brings the interface and features of
+[Govi](https://github.com/govijr/govi-terminal), a macOS terminal, to Windows,
+and adds SSH sessions that keep running when you leave and file paste into
+remote sessions. "Warsha" means "workshop" in Arabic.
+
+> **Status:** early development. There is no app to download yet. The features
+> below are the plan, and [TASKS.md](TASKS.md) shows what is done.
+
+## What it will do
+
+- Sidebar of workspaces, draggable split panes and floating panes
+- Status and notifications for Claude Code, Codex and other agents
+- List the sessions running on your servers and reopen them with their history
+- Bring back your layout and last screens after a PC restart
+- Paste an image or any file into a terminal, on this PC or over SSH
+- Agents in Git worktrees, a changes panel, and GitHub and Linear tasks
+
+## Speed and size
+
+Every limit is written in [SPEC.md](SPEC.md#3-speed-and-size) and will be
+checked before each milestone. So far only an empty window has been measured,
+on a 2-core laptop from 2017:
+
+| Measure | Empty window | Limit for the app |
+| --- | --- | --- |
+| Program file | 12 MB | 20 MB |
+| Private memory | 29 MB | 60 MB with one terminal |
+| Start to first drawing | about 0.4 s | 0.6 s |
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| [`SPEC.md`](SPEC.md) | What Warsha must do: features, interface, architecture, limits |
+| [`TASKS.md`](TASKS.md) | Milestones, tasks, tests and the review pipeline |
+| [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on this project |
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and
+follow our [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem,
+see [SECURITY.md](SECURITY.md) instead of opening a public issue.
+
+## License
+
+Warsha is licensed under the [MIT License](LICENSE). Credits are in
+[NOTICE](NOTICE).
+
+Warsha is an independent project. It is not affiliated with or endorsed by
+Govi or Ghostty.

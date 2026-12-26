@@ -1,0 +1,12 @@
+Warsha
+Copyright (c) 2026 The Warsha Authors
+
+Warsha's interface and features are based on Govi, and code may be ported
+from it: https://github.com/govijr/govi-terminal
+Govi is under the MIT License, Copyright (c) 2026 The Govi Authors.
+Govi is built on Ghostty: https://github.com/ghostty-org/ghostty
+Ghostty is under the MIT License, Copyright (c) Mitchell Hashimoto and
+Ghostty contributors.
+
+The full licence text of each is added here with the first ported code.
+Bundled fonts, themes and icons are listed here when they are added.

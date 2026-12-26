@@ -1,0 +1,7 @@
+/target/
+/reference/
+/bench/results/*.tmp
+*.pdb
+.env
+.vs/
+.idea/
