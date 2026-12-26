@@ -38,6 +38,8 @@ the maintainer.
 | 2026-12-26 | OSC 9 with a ConEmu number | Never shown as a message, even when incomplete, such as `9;4` | Govi shows incomplete ones; on Windows they are commands, not texts |
 | 2026-12-26 | Undo of a layout | Undo never ends a program by itself: it returns the old layout, and the app asks before it closes a pane that is missing there. 50 steps are kept | Govi ends such a program after 5 s, but SPEC goal 4 says nothing important is lost |
 | 2026-12-26 | Narrow splits | Dragging a divider with less than 240 px for both sides gives each half | Govi has no rule for this, and its result depends on the order of its limits |
+| 2026-12-26 | Pasted paths | A path that a shell cannot take safely is refused with a message: one with control characters, and in cmd one with two `%` | cmd replaces `%NAME%` even between quotes |
+| 2026-12-26 | Status of a pane | When a program reports with OSC 7501, only its root record counts, or a part that needs input before the root reports. The other sources count again when the program ends, not only after a full reset | Same as hc, so that panes here and on a host agree. In a shell, the next program may not report |
 | 2026-12-26 | Remote hosts | Govi's rules, and each jump host is checked by itself. Names in `~/.ssh/config` that these rules refuse, such as names with spaces, are not listed | `a,-oX` passed Govi's check of the whole list. `$` in a user name is refused, as by newer versions of OpenSSH |
 | 2026-12-26 | Terminal padding | 8 by default, not the 14 of SPEC 5.1 | Govi's settings set 8, and SPEC 5 says that its source wins. To compare with the reference images in T26.2 |
 | 2026-12-26 | Settings file | A damaged file is copied to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. Values the app does not know are kept, except inside a layout | SPEC 9 |
@@ -48,3 +50,5 @@ the maintainer.
 | 2026-12-26 | Clipboard codes | OSC 52 is off, for reading and writing | SPEC section 10 |
 | 2026-12-26 | Shift+Enter | Sends Alt+Enter (`ESC CR`) | Agents take it as a new line; to be checked with real agents in T05 |
 | 2026-12-26 | Engine trait (T10.1) | A type, `Engine`, instead of a trait. Only `Engine` and its painter use `alacritty_terminal` | One engine exists; another one can take its place behind the same functions |
+| 2026-12-26 | A reported Done and OSC 7501 `clear` | A program that clears its own record, or a full reset, also removes a Done that nobody has seen. Only a result that Warsha found by itself stays | The protocol says so, and hc does the same. The notification was already shown |
+| 2026-12-26 | Running Git | `core.fsmonitor` is off for Git commands of the app, because a repository can name any program there. More output than the limit is an error | Govi cuts the output, and a cut list looks complete |
