@@ -1,6 +1,7 @@
 //! The hosts of `~/.ssh/config`, to choose from. `ssh.exe` reads the file itself when it
 //! connects, so what is shown here is only a help.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -11,8 +12,12 @@ use glob::{MatchOptions, Pattern, glob_with};
 const DEEPEST_INCLUDE: usize = 16;
 /// For the file and all that it includes, so that files that include each other come to an end.
 const LARGEST: u64 = 1024 * 1024;
-/// What a file counts at least.
-const FILE_COST: u64 = 4096;
+/// What a file and a pattern count at least.
+const FILE_COST: u64 = 2048;
+
+/// More hosts are not listed.
+const MOST_HOSTS: usize = 1000;
+const LONGEST_VALUE: usize = 253;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -23,6 +28,7 @@ pub struct Entry {
 }
 
 /// Reads `.ssh/config` in the home folder, with the files that it includes. No file is no error.
+/// Not for the interface thread: a pattern can search many folders.
 pub fn load(home: &Path) -> io::Result<Vec<Entry>> {
     let folder = home.join(".ssh");
     let mut left = LARGEST;
@@ -51,10 +57,16 @@ pub fn load(home: &Path) -> io::Result<Vec<Entry>> {
             full = format!("{}/{full}", Pattern::escape(&base.to_string_lossy()));
         }
         let files = glob_with(&full, options).into_iter().flatten().flatten();
-        // A file that cannot be read does not hide the others.
-        files
-            .map_while(|path| (left > 0).then(|| read(&path, &mut left).unwrap_or_default()))
-            .collect()
+        let mut texts = Vec::new();
+        left = left.saturating_sub(FILE_COST);
+        for path in files {
+            if left == 0 {
+                break;
+            }
+            // A file that cannot be read does not hide the others.
+            texts.extend(read(&path, &mut left));
+        }
+        texts
     }))
 }
 
@@ -77,69 +89,125 @@ fn read(path: &Path, left: &mut u64) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Finds the hosts in a configuration. Patterns such as `*` are no hosts, and names that
+/// Finds the hosts in a configuration, with the values that `ssh.exe` would use. Patterns such as
+/// `prod-*` are no hosts, and their options are not shown either. Names that
 /// [`Host::checked`](super::Host::checked) refuses are left out. `include` gives the text of each
 /// file that an `Include` pattern means.
 pub fn parse(text: &str, include: &mut dyn FnMut(&str) -> Vec<String>) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    collect(text, 0, Vec::new(), &mut entries, include);
-    entries
+    let mut reader = Reader {
+        entries: Vec::new(),
+        places: HashMap::new(),
+        all: Entry::default(),
+        include,
+    };
+    reader.read(text, 0, Scope::All);
+    reader.entries
 }
 
-/// `current` are the entries that the options belong to.
-fn collect(
-    text: &str,
-    depth: usize,
-    mut current: Vec<usize>,
-    entries: &mut Vec<Entry>,
-    include: &mut dyn FnMut(&str) -> Vec<String>,
-) {
-    for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
-        let Some((keyword, values)) = split(line) else {
-            continue;
-        };
-        match keyword.as_str() {
-            "host" => {
-                current.clear();
-                for alias in values.into_iter().filter(|alias| super::is_address(alias)) {
-                    let known = entries.iter().position(|entry| entry.alias == alias);
-                    current.push(known.unwrap_or(entries.len()));
-                    if known.is_none() {
-                        entries.push(Entry {
-                            alias,
-                            ..Entry::default()
-                        });
-                    }
+/// The hosts that the options of a line are for.
+#[derive(Clone)]
+enum Scope {
+    All,
+    /// Places in `entries`. Also none, for patterns and conditions.
+    Some(Vec<usize>),
+}
+
+struct Reader<'a> {
+    entries: Vec<Entry>,
+    places: HashMap<String, usize>,
+    /// The options for all hosts so far.
+    all: Entry,
+    include: &'a mut dyn FnMut(&str) -> Vec<String>,
+}
+
+impl Reader<'_> {
+    /// `outer` is where the file is included.
+    fn read(&mut self, text: &str, depth: usize, outer: Scope) {
+        let mut scope = outer.clone();
+        for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
+            let Some((keyword, values)) = split(line) else {
+                continue;
+            };
+            match keyword.as_str() {
+                "host" => scope = self.hosts(values, &outer),
+                "match" => {
+                    let is_all =
+                        matches!(values.as_slice(), [all] if all.eq_ignore_ascii_case("all"));
+                    scope = if is_all {
+                        outer.clone()
+                    } else {
+                        Scope::Some(Vec::new())
+                    };
                 }
-            }
-            "match" => current.clear(),
-            "include" if depth < DEEPEST_INCLUDE => {
-                for text in values
-                    .iter()
-                    .flat_map(|pattern| include(pattern))
-                    .collect::<Vec<_>>()
-                {
-                    collect(&text, depth + 1, current.clone(), entries, include);
-                }
-            }
-            "hostname" | "user" | "port" => {
-                let Some(value) = values.into_iter().next() else {
-                    continue;
-                };
-                // OpenSSH uses the first value of each option.
-                for index in &current {
-                    let entry = &mut entries[*index];
-                    match keyword.as_str() {
-                        "hostname" => _ = entry.host_name.get_or_insert_with(|| value.clone()),
-                        "user" => _ = entry.user.get_or_insert_with(|| value.clone()),
-                        _ => {
-                            entry.port = entry.port.or(value.parse().ok().filter(|port| *port != 0))
+                "include" if depth < DEEPEST_INCLUDE => {
+                    for pattern in values {
+                        for text in (self.include)(&pattern) {
+                            self.read(&text, depth + 1, scope.clone());
                         }
                     }
                 }
+                "hostname" | "user" | "port" => {
+                    let value = values
+                        .into_iter()
+                        .next()
+                        .filter(|value| value.len() <= LONGEST_VALUE);
+                    let Some(value) = value else {
+                        continue;
+                    };
+                    match &scope {
+                        Scope::All => {
+                            set(&mut self.all, &keyword, &value);
+                            self.entries
+                                .iter_mut()
+                                .for_each(|entry| set(entry, &keyword, &value));
+                        }
+                        Scope::Some(places) => {
+                            places
+                                .iter()
+                                .for_each(|at| set(&mut self.entries[*at], &keyword, &value));
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
+    }
+
+    /// The scope of a `Host` line. New hosts are added to the list.
+    fn hosts(&mut self, names: Vec<String>, outer: &Scope) -> Scope {
+        if names.iter().any(|name| name == "*") && !names.iter().any(|name| name.starts_with('!')) {
+            return outer.clone();
+        }
+        let mut places = Vec::new();
+        for alias in names.into_iter().filter(|alias| super::is_address(alias)) {
+            let place = match (self.places.get(&alias), outer) {
+                (Some(place), Scope::All) => *place,
+                (Some(place), Scope::Some(outer)) if outer.contains(place) => *place,
+                (None, Scope::All) if self.entries.len() < MOST_HOSTS => {
+                    self.places.insert(alias.clone(), self.entries.len());
+                    self.entries.push(Entry {
+                        alias,
+                        ..self.all.clone()
+                    });
+                    self.entries.len() - 1
+                }
+                // In a file that is included for one host, `ssh.exe` does not see other hosts.
+                _ => continue,
+            };
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        Scope::Some(places)
+    }
+}
+
+/// OpenSSH uses the first value of each option.
+fn set(entry: &mut Entry, keyword: &str, value: &str) {
+    match keyword {
+        "hostname" => _ = entry.host_name.get_or_insert_with(|| value.to_owned()),
+        "user" => _ = entry.user.get_or_insert_with(|| value.to_owned()),
+        _ => entry.port = entry.port.or(value.parse().ok().filter(|port| *port != 0)),
     }
 }
 

@@ -29,7 +29,7 @@ fn usual_hosts_are_accepted() {
     ] {
         assert_eq!(host(address).checked(), Ok(host(address)), "{address}");
     }
-    for user in ["me", "DOMAIN\\me", "me@corp.example", "svc$"] {
+    for user in ["me", "DOMAIN\\me", "me@corp.example", "first.last+x"] {
         assert!(
             Host {
                 user: some(user),
@@ -45,6 +45,7 @@ fn usual_hosts_are_accepted() {
         "me@bastion:22",
         "a,me@b:22,[::1]:22",
         "me@corp@bastion",
+        "me@[fe80::1]",
     ] {
         assert!(
             Host {
@@ -115,7 +116,9 @@ fn values_that_ssh_could_read_as_options_are_refused() {
             "{address:?}"
         );
     }
-    for user in ["-l root", "-lroot", "a b", "a;b", "a\nb", &long] {
+    for user in [
+        "-l root", "-lroot", "a b", "a;b", "a\nb", "me\\", "a$b", "a%b", "a:b", &long,
+    ] {
         assert_eq!(
             Host {
                 user: some(user),
@@ -136,6 +139,17 @@ fn values_that_ssh_could_read_as_options_are_refused() {
         "a, b",
         "@b",
         "me@",
+        "b:99999",
+        "b:0",
+        "b:",
+        "b:x",
+        "::1",
+        "[::1",
+        "[::1]x",
+        "[-x]",
+        "a%h",
+        "a$IFS-Fevil@b",
+        "a%h@b",
     ] {
         let refused = Host {
             jump_hosts: some(jump),
@@ -197,6 +211,7 @@ fn a_host_needs_a_name() {
     assert_eq!(named(" \n"), Err(Invalid::NoName));
     assert_eq!(named(&"é".repeat(129)), Err(Invalid::Name));
     assert_eq!(named("a\u{7}b"), Err(Invalid::Name));
+    assert_eq!(named("a\u{202e}b"), Err(Invalid::Name));
 }
 
 #[test]
@@ -244,14 +259,14 @@ fn alone(text: &str) -> Vec<Entry> {
     parse(text, &mut |_| Vec::new())
 }
 
-/// The test of Govi. It lists `quoted host` too, but such a host is refused later.
+/// The test of Govi, with two changes. It lists `quoted host` too, but such a host is refused
+/// later. And it includes files for one host only, where `ssh.exe` sees no new hosts.
 #[test]
 fn hosts_of_the_configuration_are_found() {
     let text = "
         # comment
         Host *
           ServerAliveInterval 30
-          User everyone
         Host web web-alias \"quoted host\"
           HostName 203.0.113.10
           User deploy
@@ -265,6 +280,7 @@ fn hosts_of_the_configuration_are_found() {
           User matched
         Host -oProxyCommand=evil
           User evil
+        Host *
         Include conf.d/*
         Include loop
         ";
@@ -332,22 +348,67 @@ fn lines_are_split_as_openssh_does() {
     );
 }
 
+/// All as `ssh -G` of OpenSSH 9.6 answers.
 #[test]
-fn an_included_file_belongs_to_the_host_around_it() {
-    let text = "Host a\nInclude common\nPort 5\nHost b\nInclude common";
-    let entries = parse(text, &mut |_| vec!["User me\nHost c\nUser other".into()]);
-    let found: Vec<_> = entries
-        .iter()
-        .map(|e| (e.alias.as_str(), e.user.as_deref(), e.port))
-        .collect();
+fn values_are_those_that_ssh_uses() {
+    let read = |text: &str, file: &str| -> Vec<(String, Option<String>, Option<u16>)> {
+        let entries = parse(text, &mut |_| vec![file.into()]);
+        entries
+            .into_iter()
+            .map(|entry| (entry.alias, entry.user, entry.port))
+            .collect()
+    };
+    let is =
+        |alias: &str, user: Option<&str>, port| (alias.to_owned(), user.map(str::to_owned), port);
+
+    let first = read("Port 5\nHost *\nUser all\nHost web\nUser me\nPort 6", "");
     assert_eq!(
-        found,
-        [
-            ("a", Some("me"), Some(5)),
-            ("c", Some("other"), None),
-            ("b", Some("me"), None)
-        ]
+        first,
+        [is("web", Some("all"), Some(5))],
+        "the first value counts, not the closest"
     );
+    let last = read("Host a\nUser me\nHost b\nMatch all\nUser all\nPort 2", "");
+    assert_eq!(
+        last,
+        [is("a", Some("me"), Some(2)), is("b", Some("all"), Some(2))]
+    );
+    let condition = read("Host a\nMatch user x\nUser me\nMatch host a\nPort 5", "");
+    assert_eq!(
+        condition,
+        [is("a", None, None)],
+        "conditions are not checked"
+    );
+
+    let common = read(
+        "Host a\nInclude x\nPort 5\nHost b\nInclude x",
+        "User me\nHost b c\nPort 6\nHost *\nPort 7",
+    );
+    assert_eq!(
+        common,
+        [is("a", Some("me"), Some(7)), is("b", Some("me"), Some(6))],
+        "`c` is not for `ssh c`"
+    );
+    let everywhere = read("Host a\nHost *\nInclude x", "Host c\nUser me");
+    assert_eq!(everywhere, [is("a", None, None), is("c", Some("me"), None)]);
+}
+
+#[test]
+fn a_strange_file_costs_little() {
+    let start = std::time::Instant::now();
+    let many: String = (0..40_000).map(|n| format!("Host h{n}\n")).collect();
+    assert_eq!(alone(&many).len(), 1000);
+    let same = format!(
+        "Host {}\n{}",
+        "a ".repeat(100_000),
+        "User x\n".repeat(50_000)
+    );
+    assert_eq!(alone(&same).len(), 1);
+    let names: String = (0..2000).map(|n| format!("h{n} ")).collect();
+    assert_eq!(
+        alone(&format!("Host {names}\nUser {}", "x".repeat(20_000)))[0].user,
+        None
+    );
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
 /// A home folder that is removed after the test.
@@ -418,11 +479,37 @@ fn files_that_include_each_other_come_to_an_end() {
     let entries = load(&home.0).unwrap();
     assert_eq!(entries.last().unwrap().alias, "last");
 
+    for n in 0..600 {
+        home.write(&format!(".ssh/conf.d/{n}"), &format!("Host h{n}"));
+    }
+    let count = load(&home.0).unwrap().len();
+    assert!(
+        (400..=512).contains(&count),
+        "{count}: small files count too"
+    );
+
     home.write(".ssh/config", &"#".repeat(1024 * 1024 + 1));
     assert!(load(&home.0).is_err());
     fs::remove_file(home.0.join(".ssh/config")).unwrap();
     fs::create_dir(home.0.join(".ssh/config")).unwrap();
     assert!(load(&home.0).is_err());
+}
+
+/// Reading a pipe would wait for someone to write.
+#[cfg(unix)]
+#[test]
+fn only_files_are_read() {
+    let home = Home::new("hosts-pipe");
+    let pipe = home.0.join(".ssh/conf.d/pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    home.write(".ssh/config", "Include conf.d/*\nHost last");
+    assert_eq!(aliases(&load(&home.0).unwrap()), ["last"]);
 }
 
 proptest! {

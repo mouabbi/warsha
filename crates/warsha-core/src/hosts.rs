@@ -23,6 +23,7 @@ pub struct Host {
     pub address: String,
     pub user: Option<String>,
     pub port: Option<u16>,
+    /// `ssh.exe` replaces `%d` and others in it, so write each `%` twice when passing it on.
     pub identity_file: Option<String>,
     /// `user@host:port`, separated by commas.
     pub jump_hosts: Option<String>,
@@ -73,7 +74,7 @@ impl Host {
         if host.name.is_empty() {
             return Err(Invalid::NoName);
         }
-        if host.name.chars().count() > 128 || host.name.contains(char::is_control) {
+        if host.name.chars().count() > 128 || host.name.contains(is_hidden) {
             return Err(Invalid::Name);
         }
         if !is_address(&host.address) {
@@ -120,24 +121,43 @@ impl Host {
 
 /// Whether `ssh.exe` can only read this as a host.
 fn is_address(text: &str) -> bool {
-    is_word(text, "")
+    is_word(text, "._-:%[]")
 }
 
+/// `DOMAIN\name` and `name@domain` are users too.
 fn is_user(text: &str) -> bool {
-    // `DOMAIN\name` and `name@domain` are users too.
-    is_word(text, "@\\$")
+    is_word(text, "._-+@\\") && !text.ends_with('\\')
 }
 
+/// `user@host:port`. Stricter than the host itself, as older versions of `ssh.exe` make a command
+/// line of it.
 fn is_jump_host(text: &str) -> bool {
-    match text.rsplit_once('@') {
-        Some((user, address)) => is_user(user) && is_address(address),
-        None => is_address(text),
-    }
+    let (user, place) = match text.rsplit_once('@') {
+        Some((user, place)) => (Some(user), place),
+        None => (None, text),
+    };
+    let (address, port) = match place
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+    {
+        Some((address, rest)) if is_word(address, ".:") => ("ipv6", rest),
+        Some(_) => return false,
+        None => place.split_at(place.find(':').unwrap_or(place.len())),
+    };
+    let is_port = |port: &str| port.parse::<u16>().is_ok_and(|port| port != 0);
+    user.is_none_or(is_user)
+        && is_word(address, "._-")
+        && (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
 }
 
-fn is_word(text: &str, more: &str) -> bool {
-    let allowed = |c: char| c.is_alphanumeric() || "._-:%[]".contains(c) || more.contains(c);
+fn is_word(text: &str, marks: &str) -> bool {
+    let allowed = |c: char| c.is_alphanumeric() || marks.contains(c);
     !text.is_empty() && text.len() <= 253 && !text.starts_with('-') && text.chars().all(allowed)
+}
+
+/// Control characters, and those that turn the direction of the text around them.
+fn is_hidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// A path of Windows, or one that starts in the home folder. The same on every system, as a
