@@ -31,6 +31,11 @@ pub enum GitError {
     TooMuchOutput {
         command: String,
     },
+    /// Git ended, but what it left running, such as a program of a hook, holds its output open.
+    /// A command that changes something did so.
+    Incomplete {
+        command: String,
+    },
     /// Git's own message, in the user's language.
     Failed {
         code: Option<i32>,
@@ -53,6 +58,9 @@ impl fmt::Display for GitError {
             }
             Self::TooMuchOutput { command } => {
                 write!(f, "“git {command}” has too many results to show.")
+            }
+            Self::Incomplete { command } => {
+                write!(f, "“git {command}” ended without all of its output.")
             }
             Self::Failed { code, message } if message.is_empty() => match code {
                 Some(code) => write!(f, "Git ended with code {code}."),
@@ -98,6 +106,7 @@ pub fn run_allowing(
                 limit: limits.time,
             },
             RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
+            RunError::Incomplete(_) => GitError::Incomplete { command: command() },
         })?;
     if finished.code.is_some_and(|code| codes.contains(&code)) {
         return Ok(finished.output);
@@ -125,14 +134,30 @@ fn git(folder: &Path) -> Command {
     // that the user or an agent runs at the same time.
     git.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
-    // Set when a hook or another Git program started the app. They would beat the folder.
+    // Set when a hook or another Git program started the app: `git rev-parse --local-env-vars`,
+    // and what would change the meaning of our arguments.
     for name in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_COMMON_DIR",
-        "GIT_PREFIX",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIFF_OPTS",
+        "GIT_DIR",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_GRAFT_FILE",
+        "GIT_ICASE_PATHSPECS",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
     ] {
         git.env_remove(name);
     }
