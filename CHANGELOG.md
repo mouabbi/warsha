@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Runs Git with a time limit, an output limit and cancel. No window uses it yet.
 - Rules for remote hosts and the list of hosts in `~/.ssh/config`. No window uses them yet.
 - Saving of windows, workspaces and layouts within a second, with three older versions.
   The app does not use it yet.
