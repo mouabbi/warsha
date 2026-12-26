@@ -141,6 +141,7 @@ impl FakeHc {
         self.control(RPC, Body::Data(answer.to_string().into_bytes()));
     }
 
+    /// Sent at once. The real hc keeps its place among the output.
     pub fn control(&mut self, channel: u32, body: Body) {
         let mut bytes = Vec::new();
         Frame::new(channel, body)

@@ -163,11 +163,11 @@ pub struct Client {
     /// Frames of channels that a waiting call may have opened: hc can send the first event
     /// before its answer.
     early: Vec<Frame>,
-    /// Calls and confirmations, which go out first.
+    /// `hello` and confirmations, which go out first.
     urgent: Vec<u8>,
-    /// Input and sizes, in the order of each stream.
+    /// Input and sizes, in the order of each stream. Calls have the place of `RPC`.
     queues: BTreeMap<u32, VecDeque<Vec<u8>>>,
-    /// The stream that sent last.
+    /// The channel that sent last.
     turn: u32,
 }
 
@@ -195,13 +195,16 @@ impl Default for Client {
 
 impl Client {
     /// The next bytes to send to hc, or nothing. Send them, and ask again until nothing is left,
-    /// after every other call. Streams take turns, so that no terminal waits for a paste into
-    /// another one.
+    /// after every other call. Streams and calls take turns, so that no terminal waits for a paste
+    /// into another one or for an upload.
     pub fn outgoing(&mut self) -> Option<Vec<u8>> {
         if !self.urgent.is_empty() {
             return Some(std::mem::take(&mut self.urgent));
         }
-        let after = self.queues.range(self.turn.saturating_add(1)..).next();
+        let after = self
+            .turn
+            .checked_add(1)
+            .and_then(|next| self.queues.range(next..).next());
         let channel = *after.or_else(|| self.queues.iter().next())?.0;
         self.turn = channel;
         let queue = self.queues.get_mut(&channel)?;
@@ -212,7 +215,14 @@ impl Client {
         bytes
     }
 
-    /// Takes bytes that hc sent, cut anywhere.
+    /// How many bytes wait to be sent. When this grows, the connection stands still: tell the user,
+    /// and send no more pieces of an upload.
+    pub fn queued(&self) -> usize {
+        self.urgent.len() + self.queues.values().flatten().map(Vec::len).sum::<usize>()
+    }
+
+    /// Takes bytes that hc sent, cut anywhere. Set a time limit for [`Event::Ready`]: something
+    /// else than hc may never answer.
     pub fn receive(
         &mut self,
         bytes: &[u8],
@@ -224,8 +234,8 @@ impl Client {
                 return Ok(());
             };
             // A login shell can print its own lines first.
-            match serde_json::from_slice::<Value>(&line) {
-                Ok(answer) if answer["id"] == 0 => emit(self.hello(&answer)?),
+            match serde_json::from_slice::<Value>(without_prompt(&line)) {
+                Ok(answer) if is_hello(&answer) => emit(self.hello(&answer)?),
                 _ => {
                     self.skipped += line.len() + 1;
                     if self.skipped > BANNER {
@@ -317,7 +327,9 @@ impl Client {
         let number = self.last_call + 1;
         let message = json!({ "jsonrpc": "2.0", "id": number, "method": method, "params": params });
         let body = Body::Data(message.to_string().into_bytes());
-        Frame::new(RPC, body).write(&mut self.urgent)?;
+        let mut bytes = Vec::new();
+        Frame::new(RPC, body).write(&mut bytes)?;
+        self.queues.entry(RPC).or_default().push_back(bytes);
         self.last_call = number;
         self.calls.insert(number, opens);
         Ok(CallId {
@@ -393,7 +405,11 @@ impl Client {
         let Ok(mut message) = serde_json::from_slice::<Value>(message) else {
             return Err(ClientError::Unexpected("a message that is no JSON"));
         };
-        let Some(number) = message["id"].as_u64() else {
+        // A message with a method is no answer, whatever its number is.
+        let number = message["id"]
+            .as_u64()
+            .filter(|_| message.get("method").is_none());
+        let Some(number) = number else {
             return Ok(());
         };
         let Some(opens) = self.calls.remove(&number) else {
@@ -523,11 +539,18 @@ impl Client {
         if self.open_stream(id).is_none() {
             return false;
         }
+        let is_size = matches!(body, Body::Resize { .. });
         let mut bytes = Vec::new();
         Frame::new(id.channel, body)
             .write(&mut bytes)
             .expect("a piece is a short frame");
-        self.queues.entry(id.channel).or_default().push_back(bytes);
+        let queue = self.queues.entry(id.channel).or_default();
+        // While the connection stands still, only the last of several sizes matters. The kind of
+        // a frame is its fifth byte.
+        if is_size && queue.back().is_some_and(|last| last[4] == bytes[4]) {
+            queue.pop_back();
+        }
+        queue.push_back(bytes);
         true
     }
 
@@ -546,6 +569,16 @@ impl CallError {
             hint: text(&error["data"]["hint"]),
         }
     }
+}
+
+fn is_hello(answer: &Value) -> bool {
+    answer["id"] == 0 && answer.get("method").is_none()
+}
+
+/// A login shell can print something without ending the line, before the answer of hc.
+fn without_prompt(line: &[u8]) -> &[u8] {
+    let start = line.windows(2).position(|two| two == b"{\"");
+    &line[start.unwrap_or(0)..]
 }
 
 /// The numbers of a version such as `0.1.23` or `0.2.0-beta`.

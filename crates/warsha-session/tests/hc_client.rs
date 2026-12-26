@@ -144,6 +144,12 @@ fn a_login_shell_may_print_something_first() {
         ..FakeHc::default()
     });
 
+    let banner = "\x1b]0;title\x07{hi} user@host:~$ ";
+    Pair::new(FakeHc {
+        banner,
+        ..FakeHc::default()
+    });
+
     // Something else than hc does not get endless attention.
     let mut client = Client::default();
     let results: Vec<_> = (0..100)
@@ -263,6 +269,92 @@ fn an_event_before_the_answer_is_not_lost() {
         .write(&mut flood)
         .unwrap();
     assert!(pair.client.receive(&flood, |_| {}).is_err());
+}
+
+fn frame(channel: u32, body: Body) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    Frame::new(channel, body)
+        .write(&mut bytes)
+        .expect("a short frame");
+    bytes
+}
+
+#[test]
+fn early_events_keep_their_order_and_use_credit() {
+    let mut pair = Pair::new(FakeHc::default());
+    pair.client.subscribe().unwrap();
+    let mut outputs = Vec::new();
+    let mut receive = |bytes: Vec<u8>| {
+        pair.client.receive(&bytes, |event| {
+            if let Event::Output(_, bytes) = event {
+                outputs.push((bytes[0], bytes.len()));
+            }
+        })
+    };
+    receive(frame(50, Body::Data(vec![1; 100_000]))).unwrap();
+    receive(frame(50, Body::Data(vec![2; 50_000]))).unwrap();
+    let answer = json!({ "id": 1, "result": { "channel": 50 } });
+    receive(frame(RPC, Body::Data(answer.to_string().into()))).unwrap();
+    receive(frame(50, Body::Data(vec![3; WINDOW - 150_000]))).unwrap();
+    assert!(receive(frame(50, Body::Data(vec![4]))).is_err());
+    assert_eq!(outputs, [(1, 100_000), (2, 50_000), (3, WINDOW - 150_000)]);
+}
+
+#[test]
+fn typing_goes_on_during_an_upload() {
+    let mut pair = Pair::new(FakeHc::default());
+    let stream = pair.attach();
+    assert_eq!(pair.client.queued(), 0);
+    for _ in 0..8 {
+        pair.client
+            .call("terminal.put_chunk", json!({ "data": "x".repeat(1 << 20) }))
+            .unwrap();
+    }
+    assert!(pair.client.input(stream, b"y"));
+    assert!(pair.client.queued() > 8 << 20);
+    let first_two: usize = (0..2)
+        .filter_map(|_| pair.client.outgoing())
+        .map(|bytes| bytes.len())
+        .sum();
+    assert!(first_two < 2 << 20, "the key waits for one piece at most");
+    let rest: usize = std::iter::from_fn(|| pair.client.outgoing())
+        .map(|bytes| bytes.len())
+        .sum();
+    assert!(rest > 6 << 20);
+    assert_eq!(pair.client.queued(), 0);
+}
+
+#[test]
+fn a_request_of_hc_is_no_answer() {
+    let mut pair = Pair::new(FakeHc::default());
+    pair.client.call("terminal.list", json!({})).unwrap();
+    let request = json!({ "id": 1, "method": "ping", "params": {} });
+    let bytes = frame(RPC, Body::Data(request.to_string().into()));
+    pair.client
+        .receive(&bytes, |event| panic!("{event:?}"))
+        .unwrap();
+    assert!(matches!(pair.exchange().as_slice(), [Event::Answer { .. }]));
+}
+
+#[test]
+fn of_many_sizes_only_the_last_is_sent() {
+    let mut pair = Pair::new(FakeHc::default());
+    let stream = pair.attach();
+    pair.hc.received.clear();
+    for cols in 1..=100 {
+        pair.client.resize(stream, cols, 5);
+    }
+    assert!(pair.client.input(stream, b"a"));
+    pair.client.resize(stream, 7, 5);
+    pair.exchange();
+    let bodies: Vec<_> = pair
+        .hc
+        .received
+        .iter()
+        .map(|frame| frame.body.clone())
+        .collect();
+    let size = |cols| Body::Resize { cols, rows: 5 };
+    assert_eq!(bodies, [size(100), Body::Data(b"a".to_vec()), size(7)]);
 }
 
 #[test]
@@ -512,7 +604,8 @@ fn a_big_paste_arrives_whole_and_lets_others_through() {
     pair.client.call("terminal.list", json!({})).unwrap();
     pair.exchange();
     let channels: Vec<_> = pair.hc.received.iter().map(|f| f.channel).collect();
-    assert_eq!(channels[0], RPC);
+    let call = channels.iter().position(|c| *c == RPC).expect("the call");
+    assert!(call <= 2, "{channels:?}");
     let key = channels.iter().position(|c| *c == 2).expect("the key");
     assert!(
         key <= 2,
