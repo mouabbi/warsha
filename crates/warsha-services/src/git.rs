@@ -1,8 +1,16 @@
-//! The user's own Git, run as a program.
+//! The user's own Git, run as a program. Reading needs Git 2.36 or newer (April 2022).
+
+mod diff;
+mod refs;
+mod status;
+
+pub use diff::{DiffLine, LineKind, parse_diff, side_by_side};
+pub use refs::{Branch, Worktree, parse_branches, parse_worktrees};
+pub use status::{Change, File, Lines, Status, Upstream, parse_counts, parse_status};
 
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -31,6 +39,10 @@ pub enum GitError {
     TooMuchOutput {
         command: String,
     },
+    /// The output is not what Git documents.
+    Unreadable {
+        command: String,
+    },
     /// Git's own message, in the user's language.
     Failed {
         code: Option<i32>,
@@ -53,6 +65,9 @@ impl fmt::Display for GitError {
             }
             Self::TooMuchOutput { command } => {
                 write!(f, "“git {command}” has too many results to show.")
+            }
+            Self::Unreadable { command } => {
+                write!(f, "The answer of “git {command}” could not be read.")
             }
             Self::Failed { code, message } if message.is_empty() => match code {
                 Some(code) => write!(f, "Git ended with code {code}."),
@@ -85,20 +100,33 @@ pub fn run_allowing(
     limits: Limits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, GitError> {
+    execute(
+        git(folder).args(arguments),
+        codes,
+        arguments,
+        limits,
+        cancel,
+    )
+}
+
+fn execute(
+    git: &mut Command,
+    codes: &[i32],
+    arguments: &[&str],
+    limits: Limits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, GitError> {
     let command = || arguments.first().copied().unwrap_or_default().to_owned();
-    let finished =
-        process::run(git(folder).args(arguments), limits, cancel).map_err(|error| match error {
-            RunError::Start(error) if error.kind() == io::ErrorKind::NotFound => {
-                GitError::NotInstalled
-            }
-            RunError::Start(error) => GitError::Start(error),
-            RunError::Cancelled => GitError::Cancelled,
-            RunError::TimedOut => GitError::TimedOut {
-                command: command(),
-                limit: limits.time,
-            },
-            RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
-        })?;
+    let finished = process::run(git, limits, cancel).map_err(|error| match error {
+        RunError::Start(error) if error.kind() == io::ErrorKind::NotFound => GitError::NotInstalled,
+        RunError::Start(error) => GitError::Start(error),
+        RunError::Cancelled => GitError::Cancelled,
+        RunError::TimedOut => GitError::TimedOut {
+            command: command(),
+            limit: limits.time,
+        },
+        RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
+    })?;
     if finished.code.is_some_and(|code| codes.contains(&code)) {
         return Ok(finished.output);
     }
@@ -107,6 +135,70 @@ pub fn run_allowing(
         code: finished.code,
         message,
     })
+}
+
+/// A repository with files. Its functions read only, and never run a program that the repository
+/// names for showing differences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repository {
+    pub root: PathBuf,
+    /// The Git folder of this worktree, and the one that all worktrees share. Often the same.
+    pub git_folder: PathBuf,
+    pub shared_folder: PathBuf,
+}
+
+impl Repository {
+    /// The repository that a folder is in. `None` if there is none, or one without files.
+    pub fn find(folder: &Path, cancel: &Cancel) -> Result<Option<Self>, GitError> {
+        let arguments = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ];
+        // The messages are compared below.
+        let output = execute(
+            git(folder).env("LC_ALL", "C").args(arguments),
+            &[0],
+            &arguments,
+            LOCAL,
+            cancel,
+        );
+        let output = match output {
+            Err(GitError::Failed { message, .. })
+                if ["not a git repository", "must be run in a work tree"]
+                    .iter()
+                    .any(|none| message.contains(none)) =>
+            {
+                return Ok(None);
+            }
+            output => text(&output?),
+        };
+        let mut paths = output.lines().map(PathBuf::from);
+        match (paths.next(), paths.next(), paths.next()) {
+            (Some(root), Some(git_folder), Some(shared_folder)) => Ok(Some(Self {
+                root,
+                git_folder,
+                shared_folder,
+            })),
+            _ => Err(unreadable("rev-parse")),
+        }
+    }
+
+    fn read(&self, arguments: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
+        run(&self.root, arguments, LOCAL, cancel)
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn unreadable(command: &str) -> GitError {
+    GitError::Unreadable {
+        command: command.to_owned(),
+    }
 }
 
 fn git(folder: &Path) -> Command {
