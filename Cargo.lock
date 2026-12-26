@@ -7230,6 +7230,7 @@ dependencies = [
  "base64 0.22.1",
  "memchr",
  "proptest",
+ "unicode-width",
 ]
 
 [[package]]

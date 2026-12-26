@@ -50,6 +50,7 @@ pub fn encode(key: Key, mods: Mods, mode: Mode) -> Option<Vec<u8>> {
         Key::Char(c) => with_alt(c.to_string().into_bytes()),
         // Claude Code takes this one, Alt+Enter, as a new line without sending.
         Key::Enter if mods.shift => b"\x1b\r".to_vec(),
+        Key::Enter if mode.contains(Mode::LINE_FEED_NEW_LINE) => with_alt(b"\r\n".to_vec()),
         Key::Enter => with_alt(b"\r".to_vec()),
         Key::Tab if mods.shift => b"\x1b[Z".to_vec(),
         Key::Tab => with_alt(b"\t".to_vec()),
@@ -81,7 +82,7 @@ pub fn encode(key: Key, mods: Mods, mode: Mode) -> Option<Vec<u8>> {
     Some(text)
 }
 
-/// The control character of a key: Ctrl+C is 3.
+/// The control character of a key: Ctrl+C is 3. Keys without one send themselves, as in xterm.
 fn control(c: char) -> Option<u8> {
     Some(match c.to_ascii_lowercase() {
         c @ 'a'..='z' => c as u8 - b'a' + 1,
@@ -92,6 +93,7 @@ fn control(c: char) -> Option<u8> {
         '^' | '6' => 0x1e,
         '_' | '/' | '7' => 0x1f,
         '?' | '8' => 0x7f,
+        c if c.is_ascii_graphic() => c as u8,
         _ => return None,
     })
 }
@@ -154,6 +156,15 @@ fn report(button: u8, col: u16, row: u16, mode: Mode) -> Vec<u8> {
         let mut text = String::new();
         let _ = write!(text, "\x1b[<{button};{col};{row}M");
         return text.into_bytes();
+    }
+    if mode.contains(Mode::UTF8_MOUSE) {
+        let place = |at: u32| char::from_u32(at + 32).filter(|_| at <= 2015);
+        return match (place(col), place(row)) {
+            (Some(col), Some(row)) => {
+                format!("\x1b[M{}{col}{row}", char::from(button + 32)).into_bytes()
+            }
+            _ => Vec::new(),
+        };
     }
     // The old form has one byte for each number.
     match (u8::try_from(col + 32), u8::try_from(row + 32)) {

@@ -264,7 +264,10 @@ fn paint_row(cells: &GridRow<Cell>, cols: usize, own: &Colors, palette: &Palette
             // Text goes on after one space, so that a line of words is one run.
             if open_until == Some(col)
                 && !flags.contains(Flags::HIDDEN)
-                && let Some(last) = row.runs.last_mut().filter(|run| !run.text.ends_with(' '))
+                && let Some(last) = row
+                    .runs
+                    .last_mut()
+                    .filter(|run| !run.text.ends_with(' ') && !is_lined(&run.style))
             {
                 last.text.push(' ');
                 last.cells += 1;
@@ -308,13 +311,17 @@ fn paint_row(cells: &GridRow<Cell>, cols: usize, own: &Colors, palette: &Palette
         open_until = is_plain.then_some(col + 1);
     }
     for run in &mut row.runs {
-        if run.style.underline == Underline::None && !run.style.strikeout && run.text.ends_with(' ')
-        {
+        if run.text.ends_with(' ') && !is_lined(&run.style) {
             run.text.pop();
             run.cells -= 1;
         }
     }
     row
+}
+
+/// A line under or through the text, which shows on spaces too.
+fn is_lined(style: &Style) -> bool {
+    style.underline != Underline::None || style.strikeout
 }
 
 fn is_dim_already(color: Color) -> bool {

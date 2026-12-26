@@ -29,6 +29,7 @@ fn keys_are_sent_as_xterm_does() {
         (Key::Char('['), CTRL, "\x1b"),
         (Key::Char('_'), CTRL, "\x1f"),
         (Key::Char('d'), Mods { alt: true, ..CTRL }, "\x1b\x04"),
+        (Key::Char('1'), CTRL, "1"),
         (Key::Enter, NONE, "\r"),
         (Key::Enter, SHIFT, "\x1b\r"),
         (Key::Enter, ALT, "\x1b\r"),
@@ -66,6 +67,10 @@ fn keys_are_sent_as_xterm_does() {
 fn arrows_follow_the_mode_of_the_program() {
     let sent = |mods| encode(Key::Up, mods, Mode::APP_CURSOR).unwrap();
     assert_eq!(sent(NONE), b"\x1bOA");
+    assert_eq!(
+        encode(Key::Enter, NONE, Mode::LINE_FEED_NEW_LINE).unwrap(),
+        b"\r\n"
+    );
     assert_eq!(sent(CTRL), b"\x1b[1;5A");
 }
 
@@ -89,6 +94,8 @@ fn the_wheel_scrolls_or_tells_the_program() {
         send(""),
         "the old form cannot say it"
     );
+    let utf8 = Mode::MOUSE_MOTION | Mode::UTF8_MOUSE;
+    assert_eq!(wheel(1, 299, 1, NONE, utf8), send("\x1b[M`\u{14c}\""));
     // A pager such as `less` has no history of its own.
     let pager = Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL;
     assert_eq!(wheel(2, 0, 0, NONE, pager), send("\x1b[A\x1b[A"));

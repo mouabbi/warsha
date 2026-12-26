@@ -193,6 +193,16 @@ fn colors_and_styles_are_read() {
         "  ",
         "a line under spaces is drawn"
     );
+    let line = Style {
+        underline: Underline::Single,
+        ..plain()
+    };
+    let words = [run(0, 4, "link", line), run(5, 4, "text", plain())];
+    assert_eq!(
+        first("\x1b[4mlink\x1b[m text").runs,
+        words,
+        "the line ends with the word"
+    );
     // A wide character has its colour under both halves.
     assert_eq!(
         first("\x1b[41m漢").blocks,
@@ -267,6 +277,73 @@ fn history_scrolls_and_comes_back() {
     assert_eq!(text(&engine.frame())[1], "1");
     engine.scroll_to_end();
     assert_eq!(text(&engine.frame()), ["9", "10", "11"]);
+}
+
+/// The screen has 5 lines and the history 4. Lines of a region that scroll away from below the
+/// top do not go into the history.
+#[test]
+fn a_region_that_scrolls_does_not_move_the_history_too_far() {
+    let mut engine = engine(20, 5);
+    let lines: String = (1..=8).map(|n| format!("L{n}\r\n")).collect();
+    engine.feed(lines.as_bytes());
+    engine.scroll(5);
+    for _ in 0..500 {
+        engine.feed(b"\x1b[2;1H\x1b[2M");
+        assert_eq!(text(&engine.frame()), ["L1", "L2", "L3", "L4", "L5"]);
+    }
+    engine.scroll(-1);
+    for _ in 0..500 {
+        engine.feed(b"\x1b[2;1H\x1b[3M");
+        engine.frame();
+    }
+    engine.scroll_to_end();
+    assert_eq!(text(&engine.frame()), ["L5", "", "", "", ""]);
+}
+
+#[test]
+fn a_little_output_stays_little() {
+    // One mark on one letter, 30 million times.
+    let mut engine = engine(20, 3);
+    let start = std::time::Instant::now();
+    engine.feed(format!("e\u{301}{}", "\x1b[65535b".repeat(500)).as_bytes());
+    let frame = engine.frame();
+    assert_eq!(frame.rows[0].runs[0].text.chars().count(), 17);
+    engine.feed(format!("\r\n{}", "e\u{301}\u{301}\r".repeat(100)).as_bytes());
+    engine.feed(format!("a{}", "\x1b[65535b".repeat(500)).as_bytes());
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    // Text after it still comes, and a line across the screen too.
+    engine.feed(b"\x1b[2J\x1b[H-\x1b[19bend");
+    assert_eq!(text(&engine.frame())[..2], ["-".repeat(20), "end".into()]);
+
+    let long = "t".repeat(3000);
+    let title = engine.feed(format!("\x1b]0;{long}\x07").as_bytes());
+    assert_eq!(title, [Happened::Title(Some("t".repeat(512)))]);
+    // A sequence over the limit is not kept, and what follows is.
+    engine.feed(b"\x1b[2J\x1b[H\x1b]0;");
+    for _ in 0..100 {
+        assert_eq!(engine.feed(&[b'x'; 10_000]), []);
+    }
+    let after = engine.feed(b"xyz\x07after");
+    assert!(after.len() <= 1, "{}", after.len());
+    assert_eq!(text(&engine.frame())[0], "after");
+}
+
+#[test]
+fn colors_are_answered_as_they_were_when_asked() {
+    let mut engine = engine(20, 3);
+    let reply = engine.feed(b"\x1b]11;?\x07\x1b]11;#ff0000\x07\x1b]11;?\x07");
+    let answer = |color: &str| Happened::Reply(format!("\x1b]11;rgb:{color}\x07").into());
+    assert_eq!(reply, [answer("1010/1010/1010"), answer("ffff/0000/0000")]);
+    engine.resize(Size {
+        cols: 2000,
+        rows: 1000,
+        cell_width: 40,
+        cell_height: 80,
+    });
+    assert_eq!(
+        engine.feed(b"\x1b[14t"),
+        [Happened::Reply(b"\x1b[4;80000;80000t".to_vec())]
+    );
 }
 
 #[test]
