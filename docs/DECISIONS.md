@@ -41,3 +41,5 @@ the maintainer.
 | 2026-12-26 | Terminal padding | 8 by default, not the 14 of SPEC 5.1 | Govi's settings set 8, and SPEC 5 says that its source wins. To compare with the reference images in T26.2 |
 | 2026-12-26 | Settings file | A damaged file is copied to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. A file that appears after the start is copied to `settings.json.found-1` before it is replaced. Values the app does not know are kept | SPEC 9 |
 | 2026-12-26 | Running Git | `core.fsmonitor` is off for Git commands of the app, because a repository can name any program there. More output than the limit is an error | Govi cuts the output, and a cut list looks complete |
+| 2026-12-26 | Filters of a repository | Only filters of the user's own Git settings run while reading, such as LFS. Those that the repository's settings name do not, so its files can show as changed | Opening a folder must not run its programs (SPEC 10) |
+| 2026-12-26 | Submodules | Shown when their commit changes, not for changed files inside | Git would use the settings of the submodule to look |

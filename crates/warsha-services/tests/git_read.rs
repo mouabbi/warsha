@@ -16,10 +16,14 @@ struct Repo {
 
 impl Repo {
     fn new() -> Self {
+        Self::with("--object-format=sha1")
+    }
+
+    fn with(format: &str) -> Self {
         let repo = Self {
             folder: tempfile::tempdir().expect("a folder"),
         };
-        repo.git(&["init", "-q", "-b", "main"]);
+        repo.git(&["init", "-q", "-b", "main", format]);
         for (name, value) in [
             ("user.name", "Test"),
             ("user.email", "test@example.com"),
@@ -141,7 +145,12 @@ fn repositories_are_found_from_any_folder_in_them() {
 
 #[test]
 fn a_repository_without_commits_has_a_status() {
-    let repo = Repo::new();
+    for format in ["--object-format=sha1", "--object-format=sha256"] {
+        without_commits(&Repo::with(format));
+    }
+}
+
+fn without_commits(repo: &Repo) {
     let empty = Status {
         branch: Some("main".into()),
         ..Status::default()
@@ -267,6 +276,7 @@ fn difficult_names_are_read_and_used_exactly() {
         " a",
         "$HOME",
         "a\\b",
+        "-",
     ];
     if cfg!(windows) {
         names.retain(|name| !name.contains(['*', '\\']));
@@ -389,8 +399,116 @@ fn the_other_side_is_compared() {
 #[test]
 fn programs_of_the_repository_do_not_run() {
     let repo = Repo::new();
+    let mark = repo
+        .path()
+        .join(".git/mark")
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
+    let evil = format!("sh -c 'echo x >> \"{mark}\"; cat'");
+    let set = |place: &str, names: &[&str]| {
+        for name in names {
+            repo.git(&["-C", place, "config", name, &evil]);
+        }
+    };
+    // A submodule has settings of its own.
+    repo.write("inner/a", "1\n");
+    repo.write("inner/.gitattributes", "* filter=evil diff=evil\n");
+    for arguments in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    ] {
+        repo.git(&[&["-C", "inner"], arguments].concat());
+    }
     repo.write("a", "1\n");
-    repo.write(".gitattributes", "* diff=evil\n");
+    repo.write("c", "1\n");
+    repo.write(
+        ".gitattributes",
+        "a filter=evil diff=evil\nc filter=a=b.c diff=evil\nb filter=evil\n",
+    );
+    repo.commit();
+    set(
+        "inner",
+        &[
+            "core.fsmonitor",
+            "diff.external",
+            "filter.evil.clean",
+            "filter.evil.process",
+        ],
+    );
+    set(
+        ".",
+        &[
+            "core.fsmonitor",
+            "core.pager",
+            "core.sshCommand",
+            "diff.external",
+            "diff.evil.command",
+            "diff.evil.textconv",
+            "filter.evil.clean",
+            "filter.evil.smudge",
+            "filter.a=b.c.clean",
+            "filter.a=b.c.process",
+        ],
+    );
+    repo.git(&["config", "filter.evil.required", "true"]);
+    repo.git(&["config", "diff.submodule", "diff"]);
+    let _ = fs::remove_file(&mark);
+
+    repo.write("a", "2\n");
+    repo.write("b", "2\n");
+    repo.write("c", "2\n");
+    repo.write("inner/a", "2\n");
+    assert_eq!(repo.status().files.len(), 3);
+    assert_eq!(repo.diff("a"), ["@@ -1 +1 @@", "-1", "+2"]);
+    assert_eq!(repo.diff("b")[1..], ["+2"]);
+    assert_eq!(repo.diff("c")[1..], ["-1", "+2"]);
+    repo.open().branches(&Cancel::default()).unwrap();
+    repo.open().worktrees(&Cancel::default()).unwrap();
+    assert!(!Path::new(&mark).exists());
+
+    // This one is a change here: another commit. It is shown without looking into the submodule.
+    let _ = repo.try_git(&[
+        "-C",
+        "inner",
+        "-c",
+        "filter.evil.clean=",
+        "-c",
+        "filter.evil.process=",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qam",
+        "y",
+    ]);
+    let _ = fs::remove_file(&mark);
+    assert_eq!(repo.file("inner").unstaged, Some(Change::Modified));
+    assert_eq!(repo.diff("inner").len(), 3);
+    assert!(!Path::new(&mark).exists());
+
+    // The test does what it says: Git by itself does run them.
+    assert!(repo.try_git(&["status"]));
+    assert!(Path::new(&mark).exists());
+}
+
+/// A partial clone lacks files, and fetches them with a program that its settings name.
+#[test]
+fn missing_files_are_not_fetched() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
     repo.commit();
     let mark = repo
         .path()
@@ -398,24 +516,50 @@ fn programs_of_the_repository_do_not_run() {
         .to_str()
         .unwrap()
         .replace('\\', "/");
-    let evil = format!("sh -c 'echo x >> \"{mark}\"'");
-    for name in [
-        "core.fsmonitor",
-        "diff.external",
-        "diff.evil.command",
-        "diff.evil.textconv",
-        "core.pager",
-    ] {
-        repo.git(&["config", name, &evil]);
-    }
-    let _ = fs::remove_file(&mark);
+    repo.git(&[
+        "config",
+        "core.sshCommand",
+        &format!("sh -c 'echo x >> \"{mark}\"'"),
+    ]);
+    repo.git(&["config", "remote.origin.url", "ssh://example.invalid/x"]);
+    repo.git(&["config", "remote.origin.promisor", "true"]);
+    repo.git(&["config", "extensions.partialClone", "origin"]);
+    repo.git(&["config", "core.repositoryFormatVersion", "1"]);
+    // The object of a file with "1\n".
+    let object = repo
+        .path()
+        .join(".git/objects/d0/0491fd7e5bb6fa28c517a0bb32b8b506539d4d");
+    fs::rename(&object, repo.path().join(".git/away")).unwrap();
     repo.write("a", "2\n");
-    repo.write("b", "2\n");
-    assert_eq!(repo.diff("a"), ["@@ -1 +1 @@", "-1", "+2"]);
-    assert_eq!(repo.diff("b")[1..], ["+2"]);
-    repo.open().branches(&Cancel::default()).unwrap();
-    repo.open().worktrees(&Cancel::default()).unwrap();
+    let status = repo.open().status(&Cancel::default());
+    assert!(matches!(status, Err(GitError::Failed { .. })), "{status:?}");
     assert!(!Path::new(&mark).exists());
+}
+
+#[test]
+fn a_file_can_become_a_folder() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    repo.commit();
+    fs::remove_file(repo.path().join("a")).unwrap();
+    repo.write("a/b", "2\n");
+    repo.git(&["add", "-A"]);
+    assert_eq!(
+        repo.diff("a"),
+        ["@@ -1 +0,0 @@", "-1", "!a/a/b b/a/b", "@@ -0,0 +1 @@", "+2"]
+    );
+}
+
+#[test]
+fn a_file_that_went_away_is_an_error_and_not_empty() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    let status = repo.status();
+    fs::remove_file(repo.path().join("a")).unwrap();
+    let diff = repo
+        .open()
+        .diff(&status, &status.files[0], &Cancel::default());
+    assert!(matches!(diff, Err(GitError::Failed { .. })), "{diff:?}");
 }
 
 /// 50,000 changed files, without the time to write them all.
@@ -517,6 +661,10 @@ fn cut_output_is_not_taken_for_a_whole_one() {
     assert_eq!(parse_counts(b"1\t2\t\0old\0"), None);
     assert_eq!(parse_counts(b"1\t2"), None);
     assert_eq!(parse_branches(b"main\0*"), None);
+    assert_eq!(parse_branches(b"main\0*\0/a\nb\0\nx\0 \0"), None);
+    let branches = parse_branches(b"main\0*\0/a\nb\0\nx\0 \0\0\n").unwrap();
+    assert_eq!(branches[0].worktree.as_deref(), Some("/a\nb"));
+    assert_eq!((branches[1].name.as_str(), branches.len()), ("x", 2));
     assert_eq!(parse_worktrees(b"HEAD abc\0"), None);
 }
 

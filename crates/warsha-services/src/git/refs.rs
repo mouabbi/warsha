@@ -27,7 +27,7 @@ pub struct Worktree {
 
 impl Repository {
     pub fn branches(&self, cancel: &Cancel) -> Result<Vec<Branch>, GitError> {
-        let format = "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)";
+        let format = "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)%00";
         let output = self.read(&["for-each-ref", format, "refs/heads"], cancel)?;
         parse_branches(&output).ok_or_else(|| unreadable("for-each-ref"))
     }
@@ -39,7 +39,7 @@ impl Repository {
     }
 }
 
-/// Reads lines of name, `*` for the current one, and worktree, with a zero byte between them.
+/// Reads lines of name, `*` for the current one, and worktree, with a zero byte after each.
 pub fn parse_branches(output: &[u8]) -> Option<Vec<Branch>> {
     let branch = |line: &str| {
         let mut values = line.splitn(3, '\0');
@@ -49,7 +49,16 @@ pub fn parse_branches(output: &[u8]) -> Option<Vec<Branch>> {
             worktree: Some(values.next()?.to_owned()).filter(|path| !path.is_empty()),
         })
     };
-    text(output).lines().map(branch).collect()
+    let output = text(output);
+    if output.is_empty() {
+        return Some(Vec::new());
+    }
+    // The folder of a worktree can have a line break in its name.
+    output
+        .strip_suffix("\0\n")?
+        .split("\0\n")
+        .map(branch)
+        .collect()
 }
 
 /// Reads `git worktree list --porcelain -z`. `None` if it is something else.

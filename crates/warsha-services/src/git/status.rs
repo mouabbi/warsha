@@ -14,9 +14,6 @@ const MOST_COUNTED: usize = 1000;
 /// Git looks for a zero byte in this part to know a binary file.
 const BINARY_PART: usize = 8000;
 
-/// The tree without files, to compare with before the first commit. Git knows it everywhere.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     /// `None` before the first commit.
@@ -73,23 +70,23 @@ pub struct File {
 
 impl Repository {
     pub fn status(&self, cancel: &Cancel) -> Result<Status, GitError> {
-        let output = self.read(
-            &[
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "-z",
-                "--untracked-files=all",
-                "--find-renames",
-            ],
-            cancel,
-        )?;
+        let settings = self.without_filters(cancel)?;
+        let read = |arguments: &[&str]| self.read_allowing(&[0], &settings, arguments, cancel);
+        let output = read(&[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+            "--find-renames",
+            "--ignore-submodules=dirty",
+        ])?;
         let mut status = parse_status(&output).ok_or_else(|| unreadable("status"))?;
         if status.files.iter().any(|file| !file.untracked) {
             let mut arguments = vec!["diff", "--numstat", "-z"];
             arguments.extend(SAFE_DIFF);
-            arguments.push(status.base());
-            let output = self.read(&arguments, cancel)?;
+            arguments.push(self.base(&status));
+            let output = read(&arguments)?;
             let mut counts = parse_counts(&output).ok_or_else(|| unreadable("diff"))?;
             for file in status.files.iter_mut().filter(|file| !file.untracked) {
                 file.lines = counts.remove(&file.path).unwrap_or_default();
@@ -110,21 +107,24 @@ impl Repository {
     }
 }
 
-/// Options of `git diff` for repositories that nobody checked: no programs from their settings.
-pub(super) const SAFE_DIFF: [&str; 4] = [
+/// Options of `git diff` for repositories that nobody checked: no programs from their settings,
+/// also not from those of a submodule, which is read only when Git looks into it.
+pub(super) const SAFE_DIFF: [&str; 6] = [
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
     "--find-renames",
+    "--submodule=short",
+    "--ignore-submodules=dirty",
 ];
 
-impl Status {
+impl Repository {
     /// What the files are compared with.
-    pub(super) fn base(&self) -> &str {
-        if self.commit.is_some() {
+    pub(super) fn base(&self, status: &Status) -> &'static str {
+        if status.commit.is_some() {
             "HEAD"
         } else {
-            EMPTY_TREE
+            self.empty_tree
         }
     }
 }

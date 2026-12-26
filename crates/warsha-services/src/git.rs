@@ -8,6 +8,7 @@ pub use diff::{DiffLine, LineKind, parse_diff, side_by_side};
 pub use refs::{Branch, Worktree, parse_branches, parse_worktrees};
 pub use status::{Change, File, Lines, Status, Upstream, parse_counts, parse_status};
 
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,11 @@ pub enum GitError {
     Unreadable {
         command: String,
     },
+    /// Git ended, but what it left running, such as a program of a hook, holds its output open.
+    /// A command that changes something did so.
+    Incomplete {
+        command: String,
+    },
     /// Git's own message, in the user's language.
     Failed {
         code: Option<i32>,
@@ -68,6 +74,9 @@ impl fmt::Display for GitError {
             }
             Self::Unreadable { command } => {
                 write!(f, "The answer of “git {command}” could not be read.")
+            }
+            Self::Incomplete { command } => {
+                write!(f, "“git {command}” ended without all of its output.")
             }
             Self::Failed { code, message } if message.is_empty() => match code {
                 Some(code) => write!(f, "Git ended with code {code}."),
@@ -126,25 +135,31 @@ fn execute(
             limit: limits.time,
         },
         RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
+        RunError::Incomplete(_) => GitError::Incomplete { command: command() },
     })?;
-    if finished.code.is_some_and(|code| codes.contains(&code)) {
+    let message = String::from_utf8_lossy(&finished.errors).trim().to_owned();
+    // `git diff --no-index` ends with 1 for differences and also for errors.
+    let is_error = finished.code != Some(0) && finished.output.is_empty() && !message.is_empty();
+    if finished.code.is_some_and(|code| codes.contains(&code)) && !is_error {
         return Ok(finished.output);
     }
-    let message = String::from_utf8_lossy(&finished.errors).trim().to_owned();
     Err(GitError::Failed {
         code: finished.code,
         message,
     })
 }
 
-/// A repository with files. Its functions read only, and never run a program that the repository
-/// names for showing differences.
+/// A repository with files. Its functions read only. They run no program that the repository names
+/// in its own settings, as it can come from anywhere. Those of the user's settings, such as Git
+/// LFS, do run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
     pub root: PathBuf,
     /// The Git folder of this worktree, and the one that all worktrees share. Often the same.
     pub git_folder: PathBuf,
     pub shared_folder: PathBuf,
+    /// Stands for the last commit before there is one.
+    empty_tree: &'static str,
 }
 
 impl Repository {
@@ -156,6 +171,7 @@ impl Repository {
             "--show-toplevel",
             "--git-dir",
             "--git-common-dir",
+            "--show-object-format",
         ];
         // The messages are compared below.
         let output = execute(
@@ -175,19 +191,84 @@ impl Repository {
             }
             output => text(&output?),
         };
-        let mut paths = output.lines().map(PathBuf::from);
-        match (paths.next(), paths.next(), paths.next()) {
-            (Some(root), Some(git_folder), Some(shared_folder)) => Ok(Some(Self {
-                root,
-                git_folder,
-                shared_folder,
-            })),
-            _ => Err(unreadable("rev-parse")),
-        }
+        // A folder with a line break in its name (not on Windows) gives more lines.
+        let lines: Vec<_> = output.lines().collect();
+        let [root, git_folder, shared_folder, format] = lines[..] else {
+            return Err(unreadable("rev-parse"));
+        };
+        Ok(Some(Self {
+            root: root.into(),
+            git_folder: git_folder.into(),
+            shared_folder: shared_folder.into(),
+            empty_tree: match format {
+                "sha1" => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+                _ => return Err(unreadable("rev-parse")),
+            },
+        }))
     }
 
     fn read(&self, arguments: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
-        run(&self.root, arguments, LOCAL, cancel)
+        self.read_allowing(&[0], &[], arguments, cancel)
+    }
+
+    fn read_allowing(
+        &self,
+        codes: &[i32],
+        settings: &[(String, String)],
+        arguments: &[&str],
+        cancel: &Cancel,
+    ) -> Result<Vec<u8>, GitError> {
+        let mut git = git(&self.root);
+        // Reading a missing file of a partial clone would start the network.
+        git.env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "none");
+        // Not with `-c`: the name of a filter can contain `=`.
+        git.env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (n, (key, value)) in settings.iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{n}"), key);
+            git.env(format!("GIT_CONFIG_VALUE_{n}"), value);
+        }
+        execute(git.args(arguments), codes, arguments, LOCAL, cancel)
+    }
+
+    /// Settings that replace the filters of the repository's own settings. Git runs filters on
+    /// changed files even to compare them. One that the user has too gets the user's value.
+    fn without_filters(&self, cancel: &Cancel) -> Result<Vec<(String, String)>, GitError> {
+        let arguments = ["config", "--show-scope", "-z", "--get-regexp", r"^filter\."];
+        let output = self.read_allowing(&[0, 1], &[], &arguments, cancel)?;
+        let output = String::from_utf8(output).map_err(|_| unreadable("config"))?;
+        let mut trusted = HashMap::new();
+        let mut names = BTreeSet::new();
+        let mut values = output.split_terminator('\0');
+        while let Some(scope) = values.next() {
+            let entry = values.next().ok_or_else(|| unreadable("config"))?;
+            // A name alone means "true".
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+            if matches!(scope, "system" | "global") {
+                trusted.insert(key, value);
+            } else if let Some((name, _)) = key.rsplit_once('.') {
+                names.insert(name);
+            }
+        }
+        let parts = [
+            ("clean", ""),
+            ("smudge", ""),
+            ("process", ""),
+            ("required", "false"),
+        ];
+        let setting = |name: &str| {
+            parts.map(|(part, none)| {
+                let key = format!("{name}.{part}");
+                let value = trusted
+                    .get(key.as_str())
+                    .copied()
+                    .unwrap_or(none)
+                    .to_owned();
+                (key, value)
+            })
+        };
+        Ok(names.into_iter().flat_map(setting).collect())
     }
 }
 
@@ -217,14 +298,30 @@ fn git(folder: &Path) -> Command {
     // that the user or an agent runs at the same time.
     git.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
-    // Set when a hook or another Git program started the app. They would beat the folder.
+    // Set when a hook or another Git program started the app: `git rev-parse --local-env-vars`,
+    // and what would change the meaning of our arguments.
     for name in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_COMMON_DIR",
-        "GIT_PREFIX",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIFF_OPTS",
+        "GIT_DIR",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_GRAFT_FILE",
+        "GIT_ICASE_PATHSPECS",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
     ] {
         git.env_remove(name);
     }

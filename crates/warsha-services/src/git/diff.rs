@@ -1,7 +1,7 @@
 //! The changed lines of one file.
 
 use super::status::{SAFE_DIFF, Status};
-use super::{File, GitError, LOCAL, Repository, run_allowing, text};
+use super::{File, GitError, Repository, text};
 use crate::process::Cancel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,23 +32,28 @@ impl Repository {
         file: &File,
         cancel: &Cancel,
     ) -> Result<Vec<DiffLine>, GitError> {
+        let settings = self.without_filters(cancel)?;
         let mut arguments = vec!["diff"];
         arguments.extend(SAFE_DIFF);
-        let output = if file.untracked {
-            arguments.extend(["--no-index", "--", "/dev/null", &file.path]);
+        // A file with the name `-` would be the input.
+        let new = format!("./{}", file.path);
+        let codes: &[i32] = if file.untracked {
+            arguments.extend(["--no-index", "--", "/dev/null", &new]);
             // 1 means that there are differences.
-            run_allowing(&[0, 1], &self.root, &arguments, LOCAL, cancel)?
+            &[0, 1]
         } else {
-            arguments.extend([status.base(), "--"]);
+            arguments.extend([self.base(status), "--"]);
             arguments.extend(file.old_path.as_deref());
             arguments.push(&file.path);
-            self.read(&arguments, cancel)?
+            &[0]
         };
+        let output = self.read_allowing(codes, &settings, &arguments, cancel)?;
         Ok(parse_diff(&output))
     }
 }
 
-/// Reads the output of `git diff` for one file, without its header.
+/// Reads the output of `git diff` for one file, without its header. When a file became a folder,
+/// the files in it follow, each after a note with its header.
 pub fn parse_diff(output: &[u8]) -> Vec<DiffLine> {
     let output = text(output);
     let mut lines = Vec::new();
@@ -84,8 +89,9 @@ pub fn parse_diff(output: &[u8]) -> Vec<DiffLine> {
                 None,
                 line.trim_start_matches(['\\', ' ']),
             );
-        } else if line.starts_with("diff --git") {
+        } else if let Some(names) = line.strip_prefix("diff --git ") {
             in_hunk = false;
+            push(LineKind::Note, None, None, names);
         } else {
             // With `diff.suppressBlankEmpty`, an empty line has no space before it.
             push(

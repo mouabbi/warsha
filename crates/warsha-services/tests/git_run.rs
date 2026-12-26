@@ -110,13 +110,73 @@ fn too_much_output_is_an_error_and_not_a_shorter_answer() {
 #[test]
 fn something_left_running_does_not_hold_us() {
     let start = Instant::now();
-    let output = sh("sleep 8 & echo done; true", LOCAL, &Cancel::default()).unwrap();
-    assert_eq!(output, b"done\n");
+    let mut git = Command::new("git");
+    git.args(["-c", "alias.test=!sleep 8 & echo done; true", "test"]);
+    let error = process::run(&mut git, LOCAL, &Cancel::default());
+    let Err(RunError::Incomplete(finished)) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        (finished.code, finished.output.as_slice()),
+        (Some(0), &b"done\n"[..])
+    );
     assert!(
         start.elapsed() < Duration::from_secs(6),
         "{:?}",
         start.elapsed()
     );
+}
+
+/// Its writer gets an error, instead of a reader that takes its output forever.
+#[cfg(unix)]
+#[test]
+fn what_is_left_running_ends_with_its_next_output() {
+    let folder = tempfile::tempdir().unwrap();
+    let mark = folder.path().join("mark");
+    let script = format!(
+        "(trap '' PIPE; while echo x; do sleep 0.1; done; echo end > '{}') & exec sleep 30",
+        mark.display()
+    );
+    let mut sh = Command::new("sh");
+    let error = process::run(sh.args(["-c", &script]), quick(300), &Cancel::default());
+    assert!(matches!(error, Err(RunError::TimedOut)), "{error:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(mark.exists());
+}
+
+/// What a hook sets for its programs does not change ours.
+#[test]
+fn the_environment_does_not_choose_the_repository() {
+    // Only this process, because tests with `set_var` disturb each other.
+    if std::env::var_os("GIT_DIR").is_none() {
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", "the_environment_does_not_choose_the_repository"]);
+        for name in ["GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE"] {
+            again.env(name, "nowhere");
+        }
+        for name in [
+            "GIT_GLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+            "GIT_CONFIG_COUNT",
+        ] {
+            again.env(name, "1");
+        }
+        assert!(
+            again
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let run =
+        |arguments: &[&str]| run(folder.path(), arguments, LOCAL, &Cancel::default()).unwrap();
+    run(&["init", "-q"]);
+    std::fs::write(folder.path().join("a"), "x").unwrap();
+    run(&["add", "--", "a"]);
+    assert_eq!(run(&["ls-files", "--", "a"]), b"a\n");
 }
 
 #[test]

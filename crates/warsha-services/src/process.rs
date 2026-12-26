@@ -51,6 +51,9 @@ pub enum RunError {
     TimedOut,
     /// There was more output than allowed. This is the part up to the limit.
     TooMuch(Vec<u8>),
+    /// The program ended, but something it left running still holds its output open, so there can
+    /// be more. This is what came until now.
+    Incomplete(Finished),
 }
 
 /// Runs the program to its end, or stops it.
@@ -104,11 +107,17 @@ pub fn run(command: &mut Command, limits: Limits, cancel: &Cancel) -> Result<Fin
     if output.is_over() {
         return Err(RunError::TooMuch(output.take()));
     }
-    Ok(Finished {
+    let is_complete = output.is_complete();
+    let finished = Finished {
         code,
         output: output.take(),
         errors: errors.take(),
-    })
+    };
+    if is_complete {
+        Ok(finished)
+    } else {
+        Err(RunError::Incomplete(finished))
+    }
 }
 
 /// Ends the program. On Windows also what it started, such as a hook of Git.
@@ -119,20 +128,31 @@ fn stop(child: &mut Child) {
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         let taskkill = std::path::Path::new(&windows).join(r"System32\taskkill.exe");
         // This has to come first: without the parent, its children cannot be found.
-        let _ = Command::new(taskkill)
+        let taskkill = Command::new(taskkill)
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .creation_flags(0x0800_0000)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .spawn();
+        if let Ok(mut taskkill) = taskkill {
+            let end = Instant::now() + Duration::from_secs(5);
+            while matches!(taskkill.try_wait(), Ok(None)) {
+                if Instant::now() >= end {
+                    let _ = taskkill.kill();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
 }
 
 /// The output of a program, read on a thread of its own so that the program never waits for us.
-/// Nobody waits for the thread: it ends when the pipe closes.
+/// Nobody waits for the thread: it ends when the pipe closes, or with the next output after
+/// nobody wants it.
 struct Pipe(Arc<Mutex<Content>>);
 
 #[derive(Default)]
@@ -140,6 +160,7 @@ struct Content {
     bytes: Vec<u8>,
     is_over: bool,
     is_complete: bool,
+    is_unwanted: bool,
 }
 
 impl Pipe {
@@ -149,12 +170,15 @@ impl Pipe {
         thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
             let mut source = source;
-            // What comes after the limit is read too, and dropped.
+            // What comes after the limit is read too, and dropped, until the program is stopped.
             while let Some(count) = source.as_mut().and_then(|source| read(source, &mut buffer)) {
                 let mut content = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 let kept = count.min(limit - content.bytes.len());
                 content.bytes.extend_from_slice(&buffer[..kept]);
                 content.is_over |= kept < count;
+                if content.is_unwanted {
+                    return;
+                }
             }
             shared
                 .lock()
@@ -178,6 +202,12 @@ impl Pipe {
 
     fn take(&self) -> Vec<u8> {
         self.with(|content| content.bytes.clone())
+    }
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        self.with(|content| content.is_unwanted = true);
     }
 }
 
