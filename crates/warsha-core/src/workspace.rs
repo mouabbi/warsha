@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::document::Document;
 use crate::layout::{Layout, PaneId};
@@ -13,6 +14,9 @@ use crate::layout::{Layout, PaneId};
 #[serde(default)]
 pub struct OpenWindows {
     pub windows: Vec<Window>,
+    /// Values this version does not know. They are written back unchanged.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +25,9 @@ pub struct Window {
     pub workspaces: Vec<Workspace>,
     /// The place in `workspaces` of the one shown.
     pub active: usize,
+    /// Values this version does not know. They are written back unchanged.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +38,9 @@ pub struct Workspace {
     pub layout: Layout,
     pub focus: Option<PaneId>,
     pub panes: BTreeMap<PaneId, Pane>,
+    /// Values this version does not know. They are written back unchanged.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -38,8 +48,12 @@ pub struct Workspace {
 pub struct Pane {
     /// The name given by the user.
     pub name: Option<String>,
-    /// The last known folder. It may no longer exist.
+    /// The last known folder. It may no longer exist. Programs report it as text, so a name that
+    /// is no valid Unicode is not known here.
     pub folder: Option<String>,
+    /// Values this version does not know. They are written back unchanged.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 impl OpenWindows {

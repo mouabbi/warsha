@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::tree::{Node, Split};
-use super::{Axis, Layout, PaneId};
+use super::{Axis, Layout, MAX_PANES, PaneId};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct SavedLayout {
@@ -52,6 +52,10 @@ impl TryFrom<SavedLayout> for Layout {
     type Error = &'static str;
 
     fn try_from(saved: SavedLayout) -> Result<Self, Self::Error> {
+        // Each step into a tree needs stack, so a very deep one would end the app.
+        if saved.tree.len() >= 2 * MAX_PANES {
+            return Err("a layout has too many panes");
+        }
         // From the end, both parts of a split are ready when the split itself comes.
         let mut parts = Vec::new();
         let mut panes = BTreeSet::new();

@@ -7,6 +7,9 @@ on:
   pull_request:
     paths:
       - crates/warsha-term/src/status/**
+      - crates/warsha-core/src/document.rs
+      - crates/warsha-core/src/layout/**
+      - crates/warsha-core/src/workspace.rs
       - fuzz/**
       - .github/workflows/fuzz.yml
 
@@ -21,9 +24,13 @@ env:
   NIGHTLY: nightly-2026-12-26
 
 jobs:
-  status-reader:
-    name: status reader, 10 minutes
+  fuzz:
+    name: ${{ matrix.target }}, 10 minutes
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [status_reader, open_windows]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,12 +40,15 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-fuzz@0.13.2
-      - run: >
-          cargo "+$NIGHTLY" fuzz run --target x86_64-unknown-linux-gnu status_reader --
-          -max_total_time=600 -max_len=20000 -len_control=0 -dict=fuzz/status_reader.dict -print_final_stats=1
+      - run: |
+          mkdir -p "fuzz/corpus/$TARGET" && cp fuzz/seeds/"$TARGET"* "fuzz/corpus/$TARGET"
+          cargo "+$NIGHTLY" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" -- \
+            -max_total_time=600 -max_len=20000 -len_control=0 "-dict=fuzz/$TARGET.dict" -print_final_stats=1
+        env:
+          TARGET: ${{ matrix.target }}
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-failure
+          name: fuzz-failure-${{ matrix.target }}
           path: fuzz/artifacts
           if-no-files-found: ignore

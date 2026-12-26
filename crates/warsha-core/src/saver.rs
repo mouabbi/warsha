@@ -5,11 +5,15 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::document::{Document, DocumentFile};
+use crate::document::{Document, DocumentFile, SaveError};
 
 /// How long to wait for more changes after the first one. It leaves time to write within the
 /// second that SPEC.md section 7 allows.
 const WAIT: Duration = Duration::from_millis(400);
+
+/// How long to wait after an error. Each further error doubles it.
+const RETRY: Duration = Duration::from_secs(1);
+const LONGEST_RETRY: Duration = Duration::from_secs(30);
 
 /// Dropping it writes the last change first.
 #[derive(Debug)]
@@ -19,16 +23,16 @@ pub struct Saver<D> {
 }
 
 impl<D: Document + Send + 'static> Saver<D> {
-    /// `on_error` runs on the saving thread. After an error, the content is tried again with the
-    /// next change and at the end.
+    /// `on_error` runs on the saving thread. After an error, the same content is tried again
+    /// until it is saved, and only the first error of such a row is reported.
     pub fn new(
         file: DocumentFile,
-        on_error: impl FnMut(io::Error) + Send + 'static,
+        on_error: impl FnMut(SaveError) + Send + 'static,
     ) -> io::Result<Self> {
         let (changes, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("saver".into())
-            .spawn(move || run(&file, &receiver, on_error))?;
+            .spawn(move || run(file, &receiver, on_error))?;
         Ok(Self {
             changes: Some(changes),
             thread: Some(thread),
@@ -54,31 +58,47 @@ impl<D> Drop for Saver<D> {
 }
 
 fn run<D: Document>(
-    file: &DocumentFile,
+    mut file: DocumentFile,
     changes: &Receiver<D>,
-    mut on_error: impl FnMut(io::Error),
+    mut on_error: impl FnMut(SaveError),
 ) {
-    let mut unsaved = None;
-    let mut open = true;
-    while open {
-        match changes.recv() {
-            Ok(content) => unsaved = Some(content),
-            Err(_) => open = false,
-        }
-        // Counted from the first change, so that steady changes cannot put off the writing.
-        let end = Instant::now() + WAIT;
-        while open {
-            match changes.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(content) => unsaved = Some(content),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => open = false,
+    // The app ends when `changes` is closed. Everything until then is written before.
+    while let Ok(mut content) = changes.recv() {
+        let mut wait = WAIT;
+        let mut retry = RETRY;
+        let mut reported = false;
+        loop {
+            // Counted from the first change, so that steady changes cannot put off the writing.
+            let open = collect(changes, &mut content, wait);
+            match file.save_and_keep_older(&content) {
+                Ok(()) => break,
+                Err(error @ SaveError::OlderNotKept(_)) => {
+                    on_error(error);
+                    break;
+                }
+                Err(error) => {
+                    if !std::mem::replace(&mut reported, true) {
+                        on_error(error);
+                    }
+                }
             }
-        }
-        if let Some(content) = &unsaved {
-            match file.save_and_keep_older(content) {
-                Ok(()) => unsaved = None,
-                Err(error) => on_error(error),
+            if !open {
+                return;
             }
+            wait = retry;
+            retry = (retry * 2).min(LONGEST_RETRY);
+        }
+    }
+}
+
+/// Waits, and keeps the last change that comes meanwhile. Returns whether more can come.
+fn collect<D>(changes: &Receiver<D>, content: &mut D, wait: Duration) -> bool {
+    let end = Instant::now() + wait;
+    loop {
+        match changes.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(newer) => *content = newer,
+            Err(RecvTimeoutError::Timeout) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
 }
