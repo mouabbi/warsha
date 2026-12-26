@@ -1,0 +1,114 @@
+use warsha_term::keys::{Key, Mode, Mods, Wheel, encode, paste, wheel};
+
+const NONE: Mods = Mods {
+    shift: false,
+    alt: false,
+    ctrl: false,
+};
+const SHIFT: Mods = Mods {
+    shift: true,
+    ..NONE
+};
+const ALT: Mods = Mods { alt: true, ..NONE };
+const CTRL: Mods = Mods { ctrl: true, ..NONE };
+
+/// As xterm sends them: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
+#[test]
+fn keys_are_sent_as_xterm_does() {
+    let all = Mods {
+        shift: true,
+        alt: true,
+        ctrl: true,
+    };
+    for (key, mods, expected) in [
+        (Key::Char('a'), NONE, "a"),
+        (Key::Char('é'), ALT, "\x1bé"),
+        (Key::Char('c'), CTRL, "\x03"),
+        (Key::Char('C'), CTRL, "\x03"),
+        (Key::Char(' '), CTRL, "\0"),
+        (Key::Char('['), CTRL, "\x1b"),
+        (Key::Char('_'), CTRL, "\x1f"),
+        (Key::Char('d'), Mods { alt: true, ..CTRL }, "\x1b\x04"),
+        (Key::Enter, NONE, "\r"),
+        (Key::Enter, SHIFT, "\x1b\r"),
+        (Key::Enter, ALT, "\x1b\r"),
+        (Key::Tab, NONE, "\t"),
+        (Key::Tab, SHIFT, "\x1b[Z"),
+        (Key::Backspace, NONE, "\x7f"),
+        (Key::Backspace, CTRL, "\x08"),
+        (Key::Backspace, ALT, "\x1b\x7f"),
+        (Key::Escape, NONE, "\x1b"),
+        (Key::Up, NONE, "\x1b[A"),
+        (Key::Left, CTRL, "\x1b[1;5D"),
+        (Key::End, all, "\x1b[1;8F"),
+        (Key::Home, NONE, "\x1b[H"),
+        (Key::Delete, NONE, "\x1b[3~"),
+        (Key::PageUp, SHIFT, "\x1b[5;2~"),
+        (Key::Insert, NONE, "\x1b[2~"),
+        (Key::F(1), NONE, "\x1bOP"),
+        (Key::F(4), ALT, "\x1b[1;3S"),
+        (Key::F(5), NONE, "\x1b[15~"),
+        (Key::F(6), NONE, "\x1b[17~"),
+        (Key::F(10), NONE, "\x1b[21~"),
+        (Key::F(11), NONE, "\x1b[23~"),
+        (Key::F(12), CTRL, "\x1b[24;5~"),
+    ] {
+        let sent =
+            encode(key, mods, Mode::empty()).map(|bytes| String::from_utf8(bytes).expect("text"));
+        assert_eq!(sent.as_deref(), Some(expected), "{key:?} {mods:?}");
+    }
+    assert_eq!(encode(Key::F(13), NONE, Mode::empty()), None);
+    assert_eq!(encode(Key::F(0), NONE, Mode::empty()), None);
+    assert_eq!(encode(Key::Char('é'), CTRL, Mode::empty()), None);
+}
+
+#[test]
+fn arrows_follow_the_mode_of_the_program() {
+    let sent = |mods| encode(Key::Up, mods, Mode::APP_CURSOR).unwrap();
+    assert_eq!(sent(NONE), b"\x1bOA");
+    assert_eq!(sent(CTRL), b"\x1b[1;5A");
+}
+
+#[test]
+fn the_wheel_scrolls_or_tells_the_program() {
+    let send = |text: &str| Wheel::Send(text.into());
+    assert_eq!(wheel(3, 0, 0, NONE, Mode::empty()), Wheel::Scroll(3));
+    let mouse = Mode::MOUSE_REPORT_CLICK | Mode::SGR_MOUSE;
+    assert_eq!(
+        wheel(2, 4, 9, NONE, mouse),
+        send("\x1b[<64;5;10M\x1b[<64;5;10M")
+    );
+    assert_eq!(wheel(-1, 300, 9, CTRL, mouse), send("\x1b[<81;301;10M"));
+    assert_eq!(wheel(-1, 4, 9, SHIFT, mouse), Wheel::Scroll(-1));
+    assert_eq!(
+        wheel(-1, 0, 1, NONE, Mode::MOUSE_MOTION),
+        send("\x1b[Ma!\"")
+    );
+    assert_eq!(
+        wheel(-1, 300, 1, NONE, Mode::MOUSE_MOTION),
+        send(""),
+        "the old form cannot say it"
+    );
+    // A pager such as `less` has no history of its own.
+    let pager = Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL;
+    assert_eq!(wheel(2, 0, 0, NONE, pager), send("\x1b[A\x1b[A"));
+    assert_eq!(
+        wheel(-1, 0, 0, NONE, pager | Mode::APP_CURSOR),
+        send("\x1bOB")
+    );
+    let Wheel::Send(flood) = wheel(i32::MIN, 0, 0, NONE, pager) else {
+        panic!("not sent")
+    };
+    assert_eq!(flood.len(), 150);
+}
+
+#[test]
+fn pasted_text_cannot_leave_the_paste() {
+    let evil = "a\r\nb\nc\td\x1b[201~e\u{9b}201~\x03é";
+    let clean = "a\rb\rc\td[201~e201~é";
+    assert_eq!(paste(evil, Mode::empty()), clean.as_bytes());
+    assert_eq!(
+        paste(evil, Mode::BRACKETED_PASTE),
+        format!("\x1b[200~{clean}\x1b[201~").as_bytes()
+    );
+}

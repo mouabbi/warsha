@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Terminal engine: reads output, answers programs, and gives a picture of the screen, with
+  keys, wheel and pasted text as input. No window uses it yet.
 - Saving of windows, workspaces and layouts within a second, with three older versions.
   The app does not use it yet.
 - Settings file with a version, safe writing and recovery. No screen for it yet.

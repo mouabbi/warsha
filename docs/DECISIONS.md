@@ -42,3 +42,8 @@ the maintainer.
 | 2026-12-26 | Settings file | A damaged file is copied to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. Values the app does not know are kept, except inside a layout | SPEC 9 |
 | 2026-12-26 | File of open windows | `workspaces\open.json`, with `open.json.older-1` to `-3`. A layout is written as a flat list, because JSON readers refuse deep trees | SPEC 7 and 9 |
 | 2026-12-26 | Settings file | A damaged file is copied to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. A file that appears after the start is copied to `settings.json.found-1` before it is replaced. Values the app does not know are kept | SPEC 9 |
+| 2026-12-26 | Reading output | Our own code reads the output and gives it to `alacritty_terminal`'s `Term`; its `EventLoop` is not used | Status codes must be read before the engine, and hc gives bytes, not a console |
+| 2026-12-26 | Half characters | Kept back until the rest arrives | `vte` 0.15 loses the letter after a character that comes in two pieces |
+| 2026-12-26 | Clipboard codes | OSC 52 is off, for reading and writing | SPEC section 10 |
+| 2026-12-26 | Shift+Enter | Sends Alt+Enter (`ESC CR`) | Agents take it as a new line; to be checked with real agents in T05 |
+| 2026-12-26 | Engine trait (T10.1) | A type, `Engine`, instead of a trait. Only `Engine` and its painter use `alacritty_terminal` | One engine exists; another one can take its place behind the same functions |
