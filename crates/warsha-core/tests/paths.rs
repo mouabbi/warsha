@@ -34,7 +34,7 @@ fn paths_are_quoted_for_each_shell() {
     );
     assert_eq!(
         all(r"C:\a.png"),
-        [some(r"C:\a.png"), some(r"C:\a.png"), some(r"'C:\a.png'")]
+        [some(r"C:\a.png"), some(r"C:\a.png"), some(r"'C:'\\'a.png'")]
     );
     assert_eq!(all("a b"), [some("'a b'"), some("\"a b\""), some("'a b'")]);
     assert_eq!(
@@ -44,6 +44,13 @@ fn paths_are_quoted_for_each_shell() {
     assert_eq!(all("a’b"), [some("'a’’b'"), some("\"a’b\""), some("'a’b'")]);
     assert_eq!(all("a\"b"), [some("'a\"b'"), None, some("'a\"b'")]);
     assert_eq!(all("%PATH%"), [some("'%PATH%'"), None, some("'%PATH%'")]);
+    assert_eq!(quote("!PATH!", Shell::Cmd), None);
+    assert_eq!(quote(r"C:\a b\", Shell::Cmd), some(r#""C:\a b\\""#));
+    // In fish, \' between quotes does not end them.
+    assert_eq!(
+        quote(r"a\'; echo #", Shell::Posix),
+        some(r"'a'\\''\''; echo #'")
+    );
     assert_eq!(all("50%"), [some("'50%'"), some("\"50%\""), some("'50%'")]);
 }
 
@@ -82,6 +89,7 @@ fn wsl_finds_files_of_windows() {
         some("/home/me/a")
     );
     assert_eq!(path(r"\\WSL$\Ubuntu\a"), some("/a"));
+    assert_eq!(path(r"\\wsl$\Ubuntu"), some("/"));
     assert_eq!(path(r"\\?\UNC\wsl.localhost\Ubuntu\a"), some("/a"));
     for other in [
         r"\\wsl.localhost\Debian\a",
@@ -136,6 +144,17 @@ fn names_work_on_windows_and_linux() {
     assert_eq!((long.len(), long.ends_with("é.png")), (200, true));
     assert_eq!(clean_name(&"a".repeat(300)).len(), 200);
     assert_eq!(clean_name(&format!("a.{}", "b".repeat(300))).len(), 200);
+    // Shortening makes no device and no other extension.
+    let spaces = " ".repeat(250);
+    assert_eq!(clean_name(&format!("CON{spaces}x")), "CON x");
+    assert_eq!(
+        clean_name(&format!("photo.png{spaces}.exe")),
+        "photo.png .exe"
+    );
+    let program = format!("{}.exe.{}", "a".repeat(196), "x".repeat(30));
+    assert_eq!(clean_name(&program), format!("{}_exe", "a".repeat(196)));
+    let marks = "\u{301}".repeat(200);
+    assert!(clean_name(&format!("CON {marks}.png")).starts_with("CON \u{301}"));
 }
 
 #[cfg(unix)]
@@ -218,6 +237,9 @@ proptest! {
         prop_assert!(!clean.contains(|c: char| c.is_control() || "/\\:".contains(c)));
         prop_assert!(!clean.ends_with(['.', ' ']) && clean != "CON");
         prop_assert_eq!(clean_name(&clean), clean.clone(), "cleaning twice changes nothing");
+        prop_assert!(!clean.contains("  "));
+        let long = clean_name(&format!("{name}{}", ".x".repeat(150)));
+        prop_assert_eq!(clean_name(&long), long.clone());
     }
 }
 

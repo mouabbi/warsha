@@ -31,7 +31,19 @@ pub fn quote(path: &str, shell: Shell) -> Option<String> {
         return Some(path.to_owned());
     }
     match shell {
-        Shell::Posix => Some(format!("'{}'", path.replace('\'', r"'\''"))),
+        // fish also reads a backslash between quotes, so it goes outside of them too.
+        Shell::Posix => {
+            let mut text = String::from("'");
+            for c in path.chars() {
+                match c {
+                    '\'' => text.push_str(r"'\''"),
+                    '\\' => text.push_str(r"'\\'"),
+                    _ => text.push(c),
+                }
+            }
+            text.push('\'');
+            Some(text)
+        }
         Shell::PowerShell => {
             let mut text = String::from("'");
             for c in path.chars() {
@@ -44,9 +56,15 @@ pub fn quote(path: &str, shell: Shell) -> Option<String> {
             text.push('\'');
             Some(text)
         }
-        // Between quotes, cmd still puts in the value of %NAME%, and typed text has no way to
-        // stop that.
-        Shell::Cmd if path.contains('"') || path.matches('%').count() > 1 => None,
+        // Between quotes, cmd still puts in the value of %NAME%, and with a setting of !NAME!.
+        // Typed text has no way to stop that.
+        Shell::Cmd
+            if path.contains('"') || ['%', '!'].iter().any(|c| path.matches(*c).count() > 1) =>
+        {
+            None
+        }
+        // Programs read \" as a quote that belongs to the text.
+        Shell::Cmd if path.ends_with('\\') => Some(format!("\"{path}\\\"")),
         Shell::Cmd => Some(format!("\"{path}\"")),
     }
 }
@@ -68,7 +86,7 @@ pub fn wsl_path(path: &str, distribution: &str) -> Option<String> {
     }
     let network = path.strip_prefix(r"\\").or(path.strip_prefix(r"UNC\"))?;
     let (server, rest) = network.split_once('\\')?;
-    let (name, rest) = rest.split_once('\\')?;
+    let (name, rest) = rest.split_once('\\').unwrap_or((rest, ""));
     let is_wsl = ["wsl.localhost", "wsl$"]
         .iter()
         .any(|wsl| server.eq_ignore_ascii_case(wsl));
@@ -82,23 +100,27 @@ const LONGEST_EXTENSION: usize = 20;
 
 /// A name for a copy of a file that works on Windows and on Linux. It keeps its extension.
 pub fn clean_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| !is_unwanted(*c)).collect();
+    let mut kept: String = name.chars().filter(|c| !is_unwanted(*c)).collect();
+    // Many spaces can push the real extension out of view.
+    let mut last = None;
+    kept.retain(|c| !(c.is_whitespace() && last.replace(c).is_some_and(char::is_whitespace)));
     // Windows drops dots and spaces at the end.
-    let kept = kept.trim_start().trim_end_matches([' ', '.']);
-    let kept = without_reserved(kept);
-    let (stem, extension) = match kept.rfind('.') {
-        Some(dot) if kept.len() - dot <= LONGEST_EXTENSION => kept.split_at(dot),
-        _ => (kept.as_str(), ""),
-    };
-    let stem = &stem[..stem.floor_char_boundary(LONGEST_NAME - extension.len())];
-    let stem = if extension.is_empty() {
-        stem.trim_end_matches([' ', '.'])
+    let kept = without_reserved(kept.trim_start().trim_end_matches([' ', '.']));
+    if kept.len() <= LONGEST_NAME {
+        return if kept.is_empty() {
+            "file".to_owned()
+        } else {
+            kept
+        };
+    }
+    let extension = kept.rfind('.').map_or("", |dot| &kept[dot..]);
+    if extension.len() <= LONGEST_EXTENSION {
+        let end = kept.floor_char_boundary(LONGEST_NAME - extension.len());
+        without_reserved(&format!("{}{extension}", kept[..end].trim_end()))
     } else {
-        stem
-    };
-    match (stem, extension) {
-        ("", "") => "file".to_owned(),
-        _ => format!("{stem}{extension}"),
+        // Without its end, another part could become the extension.
+        let end = kept.floor_char_boundary(LONGEST_NAME);
+        without_reserved(kept[..end].replace('.', "_").trim_end())
     }
 }
 
