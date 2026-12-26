@@ -32,6 +32,15 @@ impl Repository {
         file: &File,
         cancel: &Cancel,
     ) -> Result<Vec<DiffLine>, GitError> {
+        // Another repository inside this one, or a link to a folder.
+        if file.untracked && self.root.join(&file.path).is_dir() {
+            return Ok(vec![DiffLine {
+                kind: LineKind::Note,
+                old: None,
+                new: None,
+                text: "This is a folder.".to_owned(),
+            }]);
+        }
         let settings = self.without_filters(cancel)?;
         let mut arguments = vec!["diff"];
         arguments.extend(SAFE_DIFF);

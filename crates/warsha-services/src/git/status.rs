@@ -85,7 +85,8 @@ impl Repository {
         if status.files.iter().any(|file| !file.untracked) {
             let mut arguments = vec!["diff", "--numstat", "-z"];
             arguments.extend(SAFE_DIFF);
-            arguments.push(self.base(&status));
+            // A file can have the name of the base.
+            arguments.extend([self.base(&status), "--"]);
             let output = read(&arguments)?;
             let mut counts = parse_counts(&output).ok_or_else(|| unreadable("diff"))?;
             for file in status.files.iter_mut().filter(|file| !file.untracked) {

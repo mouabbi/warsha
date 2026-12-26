@@ -47,7 +47,8 @@ impl Repo {
     fn try_git(&self, arguments: &[&str]) -> bool {
         let mut git = Command::new("git");
         git.arg("-C").arg(self.path()).args(arguments);
-        git.stdout(Stdio::null())
+        git.stdin(Stdio::null())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .expect("git runs")
@@ -685,4 +686,62 @@ proptest! {
         prop_assert_eq!(left, of(LineKind::Added), "every line is there once, in its order");
         prop_assert_eq!(right, of(LineKind::Removed));
     }
+}
+
+#[test]
+fn a_hook_of_the_repository_does_not_run() {
+    let repo = Repo::new();
+    for n in 0..4 {
+        repo.write(&format!("{n}"), "x");
+    }
+    repo.commit();
+    let hook = repo.path().join(".git/hooks/post-index-change");
+    repo.write(".git/hooks/post-index-change", "#!/bin/sh\necho ran >ran\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("rights");
+    }
+    // The content is the same, but Git has to look, and wants to remember that.
+    let touch = || {
+        repo.write("0", "changed");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for n in 1..4 {
+            let file = fs::File::options()
+                .write(true)
+                .open(repo.path().join(format!("{n}")));
+            file.expect("a file").set_modified(old).expect("a time");
+        }
+    };
+    touch();
+    let status = repo.status();
+    repo.open()
+        .diff(&status, &repo.file("0"), &Cancel::default())
+        .expect("a diff");
+    assert!(!repo.path().join("ran").exists());
+    // The same without protection, to know that this test can fail.
+    repo.git(&["diff"]);
+    assert!(repo.path().join("ran").exists(), "{hook:?}");
+}
+
+#[test]
+fn a_file_can_have_the_name_of_the_base() {
+    let repo = Repo::new();
+    repo.write("HEAD", "a\n");
+    repo.commit();
+    repo.write("HEAD", "b\n");
+    assert_eq!(repo.file("HEAD").lines, text(1, 1));
+}
+
+#[test]
+fn another_repository_inside_is_no_error() {
+    let repo = Repo::new();
+    repo.git(&["init", "-q", "nest"]);
+    let status = repo.status();
+    let file = status.files.first().expect("the folder");
+    let lines = repo
+        .open()
+        .diff(&status, file, &Cancel::default())
+        .expect("a note");
+    assert_eq!(lines[0].text, "This is a folder.");
 }
