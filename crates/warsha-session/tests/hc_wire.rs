@@ -1,5 +1,7 @@
 //! The framed protocol of hc, without hc.
 
+use std::collections::BTreeMap;
+
 use proptest::prelude::*;
 use warsha_session::hc::wire::{Body, Frame, MAX_PAYLOAD, RPC, Reader, WireError};
 
@@ -113,6 +115,59 @@ fn nonsense_ends_the_connection() {
     let long = Frame::new(1, Body::Data(vec![0; MAX_PAYLOAD + 1]));
     assert_eq!(long.write(&mut out), Err(WireError::TooLong));
     assert_eq!(out, [1], "nothing is written of a frame that is refused");
+}
+
+/// What hc 0.1.23 sent to `scripts/record-hc.py` on GitHub's runners: a program starts, is
+/// resized, gets a line of input, prints 400 lines and exits with code 3.
+#[test]
+fn recorded_sessions_are_read_completely() {
+    for (system, recorded) in [
+        ("Linux", &include_bytes!("data/hc-0.1.23-ubuntu.bin")[..]),
+        ("Windows", &include_bytes!("data/hc-0.1.23-windows.bin")[..]),
+    ] {
+        for size in [1, 7, 1000, recorded.len()] {
+            let mut reader = Reader::default();
+            let (mut hello, mut answers, mut closed) = (None, 0, None);
+            let mut streams = BTreeMap::<u32, Vec<u8>>::new();
+            for part in recorded.chunks(size) {
+                reader.push(part);
+                if hello.is_none() {
+                    hello = reader.line().unwrap();
+                }
+                if hello.is_none() {
+                    continue;
+                }
+                for frame in frames(&mut reader) {
+                    match frame.body {
+                        Body::Data(message) if frame.channel == RPC => {
+                            assert!(message.starts_with(b"{") && message.ends_with(b"}"));
+                            answers += 1;
+                        }
+                        Body::Data(bytes) => {
+                            streams.entry(frame.channel).or_default().extend(bytes)
+                        }
+                        Body::Close(reason) => closed = Some((frame.channel, reason)),
+                        other => panic!("{system}: {other:?}"),
+                    }
+                }
+            }
+            assert!(!reader.has_rest(), "{system}");
+            assert!(
+                hello.expect("a hello").starts_with(br#"{"id":0,"#),
+                "{system}"
+            );
+            assert_eq!(answers, 5, "{system}");
+            let (channel, reason) = closed.expect("an end");
+            assert!(reason.starts_with(br#"{"exit_code":3,"#), "{system}");
+            let output = String::from_utf8_lossy(&streams[&channel]);
+            assert!(output.contains("ready \u{e9}\u{4e16}\u{1f600}"), "{system}");
+            assert!(
+                (0..400).all(|n| output.contains(&format!("\n{n} \x1b[3"))),
+                "{system}"
+            );
+            assert!(output.contains("bye Warsha"), "{system}");
+        }
+    }
 }
 
 fn body() -> impl Strategy<Value = Body> {
