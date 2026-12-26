@@ -332,7 +332,7 @@ Depends on: T30. Features: F24
 
 ### T32 Hosts
 Depends on: T30. Features: F20
-- [ ] T32.1 Port host validation and `~/.ssh/config` reading, with their tests
+- [x] T32.1 Port host validation and `~/.ssh/config` reading, with their tests
 - [ ] T32.2 Remote hosts screen: add, edit, delete, test
 - [ ] T32.3 Tailscale devices with online status
 - [ ] T32.4 First connection: show the host key; guide key setup; block a changed key
@@ -428,8 +428,8 @@ Depends on: T35. Features: F40, F45
 
 ### T51 Status and notifications
 Depends on: T10, T30. Features: F42, F43
-- [ ] T51.1 Port Govi's status rules as a pure state machine with tests
-- [ ] T51.2 Combine sources in the order of SPEC 6.4
+- [x] T51.1 Port Govi's status rules as a pure state machine with tests
+- [x] T51.2 Combine sources in the order of SPEC 6.4
 - [ ] T51.3 Notifications menu, jump to next, mark as seen
 - [ ] T51.4 Windows notifications and taskbar badge
 - [ ] T51.5 Optional Claude Code hooks through a small program, without changing user settings
