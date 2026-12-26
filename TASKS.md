@@ -294,7 +294,7 @@ Depends on: T24. Features: F15, F16
 
 ### T26 Settings
 Depends on: T25. Features: F07, F08, F16
-- [ ] T26.1 Settings file with version, migration and safe writing
+- [x] T26.1 Settings file with version, migration and safe writing
 - [ ] T26.2 Settings screen with Govi's sections and live changes
 - [ ] T26.3 Theme gallery with search and filter
 
