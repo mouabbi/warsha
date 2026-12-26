@@ -39,4 +39,4 @@ the maintainer.
 | 2026-12-26 | Undo of a layout | Undo never ends a program by itself: it returns the old layout, and the app asks before it closes a pane that is missing there. 50 steps are kept | Govi ends such a program after 5 s, but SPEC goal 4 says nothing important is lost |
 | 2026-12-26 | Narrow splits | Dragging a divider with less than 240 px for both sides gives each half | Govi has no rule for this, and its result depends on the order of its limits |
 | 2026-12-26 | Terminal padding | 8 by default, not the 14 of SPEC 5.1 | Govi's settings set 8, and SPEC 5 says that its source wins. To compare with the reference images in T26.2 |
-| 2026-12-26 | Settings file | A damaged file is moved to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. Values the app does not know are kept | SPEC 9 |
+| 2026-12-26 | Settings file | A damaged file is copied to `settings.json.damaged-1` and defaults are used. A file from a newer version is never written to. Values the app does not know are kept | SPEC 9 |

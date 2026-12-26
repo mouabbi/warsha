@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::document::Document;
@@ -38,13 +38,16 @@ pub struct Appearance {
 pub struct Terminal {
     /// The font family. It may name a font that is not installed.
     pub font: String,
+    #[serde(deserialize_with = "font_size")]
     pub font_size: u8,
     /// Draws text a little bolder.
     pub thicker_text: bool,
     pub ligatures: bool,
     /// Room added to each line, in percent of its height.
+    #[serde(deserialize_with = "line_height")]
     pub line_height: u8,
     /// Room around the text, in logical pixels.
+    #[serde(deserialize_with = "padding")]
     pub padding: u8,
     pub cursor: CursorShape,
     pub cursor_blinks: bool,
@@ -89,13 +92,29 @@ impl Default for Terminal {
 
 impl Document for Settings {
     const VERSION: u32 = 1;
+}
 
-    fn tidy(&mut self) {
-        let keep = |value: &mut u8, range: RangeInclusive<u8>| {
-            *value = (*value).clamp(*range.start(), *range.end());
-        };
-        keep(&mut self.terminal.font_size, FONT_SIZES);
-        keep(&mut self.terminal.padding, PADDINGS);
-        keep(&mut self.terminal.line_height, LINE_HEIGHTS);
-    }
+/// Reads a number that a person may have written, and takes the nearest allowed one. A mistake
+/// in one number must not cost all other settings.
+fn within<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    allowed: RangeInclusive<u8>,
+) -> Result<u8, D::Error> {
+    let number = f64::deserialize(deserializer)?;
+    // The range is within a byte, so nothing is cut off.
+    Ok(number
+        .round()
+        .clamp((*allowed.start()).into(), (*allowed.end()).into()) as u8)
+}
+
+fn font_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    within(deserializer, FONT_SIZES)
+}
+
+fn padding<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    within(deserializer, PADDINGS)
+}
+
+fn line_height<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    within(deserializer, LINE_HEIGHTS)
 }
