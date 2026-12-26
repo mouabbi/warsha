@@ -18,6 +18,7 @@ use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
 use warsha_term::keys::{self, Key, Mods, Wheel};
 
+use crate::measure;
 use element::{Grid, TerminalElement};
 
 /// Lines kept above the screen.
@@ -106,6 +107,10 @@ impl Terminal {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
         let started = Local::start(program, size, move |event| {
+            match event {
+                Event::Output(_) => measure::output(),
+                Event::Ended(_) => measure::ended(),
+            }
             let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
             let was_held = engine.held_until().is_some();
             let happened = match event {
@@ -174,6 +179,7 @@ impl Terminal {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
+        let pressed = Instant::now();
         if event.prefer_character_input {
             return;
         }
@@ -182,6 +188,7 @@ impl Terminal {
         };
         cx.stop_propagation();
         self.type_in(bytes, cx);
+        measure::key(pressed);
     }
 
     fn encode(&self, stroke: &Keystroke, cx: &App) -> Option<Vec<u8>> {
@@ -294,8 +301,10 @@ impl EntityInputHandler for Terminal {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pressed = Instant::now();
         self.composing.clear();
         self.type_in(text.into(), cx);
+        measure::key(pressed);
     }
 
     fn replace_and_mark_text_in_range(

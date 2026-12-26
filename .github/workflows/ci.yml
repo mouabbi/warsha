@@ -70,3 +70,12 @@ jobs:
           path: screenshot.png
           if-no-files-found: ignore
           retention-days: 14
+      # Only proves that the tool works. The speed of this machine says nothing about a laptop.
+      - run: ./scripts/bench.ps1 -Megabytes 5 -Runs 2 -IdleSeconds 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench
+          path: target/bench
+          if-no-files-found: ignore
+          retention-days: 14

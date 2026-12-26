@@ -1,6 +1,7 @@
 //! Draws the picture of a terminal: rectangles, text and the cursor.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::{
     App, BorderStyle, Bounds, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
@@ -12,6 +13,7 @@ use warsha_term::engine::Size;
 use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
 
 use super::Terminal;
+use crate::measure;
 
 const FONT_SIZE: f32 = 14.0;
 const PADDING: f32 = 8.0;
@@ -151,6 +153,7 @@ impl Grid {
 /// Everything to paint, in this order.
 #[derive(Default)]
 pub struct Picture {
+    began: Option<Instant>,
     blocks: Vec<PaintQuad>,
     texts: Vec<(Point<Pixels>, ShapedLine)>,
     cursor: Vec<PaintQuad>,
@@ -202,7 +205,8 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Picture {
-        self.terminal.update(cx, |terminal, cx| {
+        let began = Instant::now();
+        let mut picture = self.terminal.update(cx, |terminal, cx| {
             terminal.grid.measure(window);
             terminal.grid.origin = bounds.origin + point(px(PADDING), px(PADDING));
             terminal.fit(cells(bounds, &terminal.grid));
@@ -211,7 +215,9 @@ impl Element for TerminalElement {
             terminal.grid.shape_rows(&frame, window);
             let is_focused = terminal.focus.is_focused(window) && window.is_window_active();
             picture(terminal, &frame, bounds, is_focused, window)
-        })
+        });
+        picture.began = Some(began);
+        picture
     }
 
     fn paint(
@@ -242,6 +248,9 @@ impl Element for TerminalElement {
             window.paint_quad(block);
         }
         write(&picture.on_top, window);
+        if let Some(began) = picture.began {
+            measure::painted(began);
+        }
     }
 }
 
