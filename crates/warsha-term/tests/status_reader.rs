@@ -274,6 +274,7 @@ fn program_reports_are_read_with_care() {
         "state=done:id=/a",
         "state=done:id=a,b",
         // Skipping only the bad pair would change the root record, or another one.
+        "state=clear:id",
         "state=clear:id=a b",
         "state=done:id=é",
         "state=done:id=ok:id=a b",

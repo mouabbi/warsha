@@ -80,6 +80,9 @@ pub(super) fn parse(body: &[u8], sequence_len: usize) -> Option<StatusEvent> {
     let mut message = None;
     for pair in body.split(|b| *b == b':') {
         let Some(equals) = memchr::memchr(b'=', pair) else {
+            if pair.trim_ascii() == b"id" {
+                return None;
+            }
             continue;
         };
         let key = pair[..equals].trim_ascii();
