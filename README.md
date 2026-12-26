@@ -10,8 +10,10 @@ written in Rust. It brings the interface and features of
 and adds SSH sessions that keep running when you leave and file paste into
 remote sessions. "Warsha" means "workshop" in Arabic.
 
-> **Status:** early development. There is no app to download yet. The features
-> below are the plan, and [TASKS.md](TASKS.md) shows what is done.
+> **Status:** early development. The window shows one terminal, and that is all.
+> It runs on GitHub's Windows machines, but nobody has tested it on a real PC
+> yet, so there is no download. The features below are the plan, and
+> [TASKS.md](TASKS.md) shows what is done.
 
 ## What it will do
 
@@ -41,7 +43,7 @@ on a 2-core laptop from 2017:
 | [`SPEC.md`](SPEC.md) | What Warsha must do: features, interface, architecture, limits |
 | [`TASKS.md`](TASKS.md) | Milestones, tasks, tests and the review pipeline |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Choices made, and open questions |
-| `crates/` | The code. Only an empty window so far |
+| `crates/` | The code: rules, terminal, sessions, Git, and the window |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on this project |
 
 ## Building
@@ -54,9 +56,11 @@ Install [Rust](https://rustup.rs), [just](https://just.systems),
 | --- | --- | --- |
 | `just check` | Format, lint, tests, licences | Windows, Linux |
 | `just size` | Release build and size check | Windows |
+| `just bench` | Speed and memory, next to Windows Terminal | Windows |
 
 On Windows, GPUI also needs the Visual Studio C++ build tools with the Windows
-SDK. On Linux only the crates without a window are built.
+SDK. The build downloads Microsoft's console host (`conpty.dll`), which has to
+stay beside `warsha.exe`. On Linux only the crates without a window are built.
 
 ## Contributing
 
