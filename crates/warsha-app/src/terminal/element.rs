@@ -312,6 +312,7 @@ fn picture(
     }
     let thin = px(2.0);
     let shape = match cursor.kind {
+        CursorKind::Hidden => return picture,
         _ if !is_focused => outline(area, rgb(cursor.color), BorderStyle::Solid),
         CursorKind::HollowBlock => outline(area, rgb(cursor.color), BorderStyle::Solid),
         CursorKind::Block => {

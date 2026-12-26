@@ -181,6 +181,12 @@ fn options(program: &Program) -> io::Result<Options> {
         let why = format!("“{name}” was not found.");
         return Err(io::Error::new(io::ErrorKind::NotFound, why));
     };
+    if is_batch(&path) && path.to_string_lossy().contains('%') {
+        return refuse(format!(
+            "“{}” is a batch file with “%” in its path, which Windows would change.",
+            path.display()
+        ));
+    }
     if is_batch(&path)
         && let Some(argument) = program
             .arguments

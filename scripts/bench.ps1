@@ -115,8 +115,9 @@ Remove-Item $started.File
 Wait-File $started.File 20
 $keys = (Get-Content -Raw $started.File | ConvertFrom-Json).keys_ms
 $results.typed_keys = @($keys).Count
-$results.key_ms = Median $keys
-$results.slowest_key_ms = ($keys | Measure-Object -Maximum).Maximum
+# What the app adds. The time of the shell and the console host is not in it.
+$results.key_ms_in_app = Median $keys
+$results.slowest_key_ms_in_app = ($keys | Measure-Object -Maximum).Maximum
 Stop-Warsha $started
 
 Write-Host "Printing $Megabytes MB"
@@ -130,8 +131,10 @@ $waits = @(); $drawings = @()
 $ours = foreach ($run in 1..$Runs) {
     $note = Join-Path $folder "print-$run.txt"
     $started = Start-Warsha "print-$run" ($shell + "`"$note`"")
+    # The program writes its times again when the shell has ended.
+    Remove-Item $started.File
     Wait-File $note 1200
-    Start-Sleep -Seconds 1
+    Wait-File $started.File 60
     $end = Get-Content -Raw $started.File | ConvertFrom-Json
     $waits += $end.longest_wait_ms; $drawings += $end.longest_drawing_ms
     Stop-Warsha $started
