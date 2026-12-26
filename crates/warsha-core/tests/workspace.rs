@@ -132,7 +132,8 @@ fn there_is_always_a_number_for_the_next_pane() {
         file(u64::MAX).problem,
         Some(Problem::Damaged { .. })
     ));
-    assert_eq!(file(u64::MAX - 1).content.next_pane(), PaneId(u64::MAX));
+    assert!(file((1 << 53) + 1).problem.is_some());
+    assert_eq!(file(1 << 53).content.next_pane(), PaneId((1 << 53) + 1));
 }
 
 #[test]

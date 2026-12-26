@@ -10,6 +10,9 @@ use crate::document::Document;
 use crate::layout::{Layout, PaneId};
 
 /// The file is `workspaces\open.json` (SPEC.md, section 9).
+/// Far from the end of the numbers, so that there is always one for the next pane.
+const LARGEST_PANE: u64 = 1 << 53;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenWindows {
@@ -73,8 +76,8 @@ impl Document for OpenWindows {
         for window in &mut self.windows {
             for workspace in &mut window.workspaces {
                 let panes = workspace.layout.panes();
-                if panes.contains(&PaneId(u64::MAX)) {
-                    return Err("a pane number leaves none for the next pane".into());
+                if panes.iter().any(|pane| pane.0 > LARGEST_PANE) {
+                    return Err("a pane number is too large".into());
                 }
                 if let Some(twice) = panes.iter().find(|p| !seen.insert(**p)) {
                     return Err(format!("pane {} is in two workspaces", twice.0));
