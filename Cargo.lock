@@ -7219,8 +7219,11 @@ version = "0.0.0"
 name = "warsha-session"
 version = "0.0.0"
 dependencies = [
+ "alacritty_terminal",
+ "polling",
  "proptest",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

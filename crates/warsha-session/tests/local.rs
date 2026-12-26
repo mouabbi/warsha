@@ -1,0 +1,285 @@
+//! Real shells of Windows in the real console host.
+#![cfg(windows)]
+
+use std::process::Command;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+use warsha_session::local::{Event, Local, Program, Size};
+
+const SIZE: Size = Size {
+    cols: 100,
+    rows: 30,
+};
+
+struct Terminal {
+    local: Option<Local>,
+    events: Receiver<Result<Vec<u8>, Option<i32>>>,
+    seen: String,
+    ended: Option<Option<i32>>,
+    /// The console host asks what the terminal is, and waits for the answer.
+    answered: usize,
+}
+
+impl Terminal {
+    fn start(program: &Program) -> Self {
+        let (sender, events) = channel();
+        let local = Local::start(program, SIZE, move |event| {
+            let _ = sender.send(match event {
+                Event::Output(bytes) => Ok(bytes.to_vec()),
+                Event::Ended(code) => Err(code),
+            });
+        });
+        let local = Some(local.expect("the program starts"));
+        Self {
+            local,
+            events,
+            seen: String::new(),
+            ended: None,
+            answered: 0,
+        }
+    }
+
+    fn cmd(arguments: &[&str]) -> Self {
+        Self::start(&program("cmd.exe", &[&["/d"], arguments].concat()))
+    }
+
+    fn powershell(script: &str) -> Self {
+        let mut arguments = vec!["-NoLogo", "-NoProfile"];
+        if !script.is_empty() {
+            arguments.extend(["-Command", script]);
+        }
+        Self::start(&program("powershell.exe", &arguments))
+    }
+
+    fn send(&self, text: &str) {
+        self.local.as_ref().expect("it runs").input(text.into());
+    }
+
+    fn read_until(&mut self, done: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done(self) {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(Ok(bytes)) => self.seen += &String::from_utf8_lossy(&bytes),
+                Ok(Err(code)) => self.ended = Some(code),
+                Err(error) => panic!("{error}: {:?}", self.seen),
+            }
+            for (question, answer) in [("\x1b[c", "\x1b[?62;22c"), ("\x1b[6n", "\x1b[1;1R")] {
+                if let Some(at) = self.seen[self.answered..].find(question) {
+                    self.answered += at + question.len();
+                    self.send(answer);
+                }
+            }
+        }
+    }
+
+    fn wait_for(&mut self, text: &str) {
+        self.read_until(|this| this.seen.contains(text));
+    }
+
+    fn wait_for_end(&mut self) -> Option<i32> {
+        self.read_until(|this| this.ended.is_some());
+        self.ended.expect("it ended")
+    }
+}
+
+fn program(name: &str, arguments: &[&str]) -> Program {
+    Program {
+        program: name.into(),
+        arguments: arguments.iter().map(|text| text.to_string()).collect(),
+        ..Program::default()
+    }
+}
+
+fn is_running(image: &str) -> bool {
+    let filter = format!("IMAGENAME eq {image}");
+    let output = Command::new("tasklist")
+        .args(["/nh", "/fi", &filter])
+        .output();
+    String::from_utf8_lossy(&output.expect("tasklist runs").stdout).contains(image)
+}
+
+#[test]
+fn programs_run_in_the_newer_console_host() {
+    let mut terminal = Terminal::cmd(&[]);
+    terminal.wait_for(">");
+    assert!(is_running("OpenConsole.exe"), "not the one of Windows");
+}
+
+#[test]
+fn output_and_exit_codes_come_back() {
+    let mut terminal = Terminal::cmd(&["/c", "echo first& exit 3"]);
+    assert_eq!(terminal.wait_for_end(), Some(3));
+    assert!(terminal.seen.contains("first"), "{:?}", terminal.seen);
+    let mut terminal = Terminal::powershell("'é漢👍'; exit 4");
+    assert_eq!(terminal.wait_for_end(), Some(4));
+}
+
+#[test]
+fn typed_text_arrives() {
+    for mut terminal in [
+        Terminal::cmd(&["/k", "chcp 65001"]),
+        Terminal::powershell(""),
+    ] {
+        terminal.wait_for(">");
+        terminal.send("echo \"[$(1+1)é漢ع]\"\r");
+        terminal.read_until(|this| {
+            this.seen.contains("[2é漢ع]") || this.seen.matches("[$(1+1)é漢ع]").count() > 1
+        });
+        terminal.send("exit\r");
+        assert_eq!(terminal.wait_for_end(), Some(0));
+    }
+}
+
+#[test]
+fn ctrl_c_stops_a_program() {
+    let mut terminal = Terminal::cmd(&[]);
+    terminal.wait_for(">");
+    terminal.send("ping -n 60 127.0.0.1\r");
+    terminal.wait_for("TTL=");
+    terminal.send("\x03");
+    terminal.read_until(|this| {
+        this.seen
+            .rsplit("TTL=")
+            .next()
+            .is_some_and(|rest| rest.contains('>'))
+    });
+    terminal.send("exit 5\r");
+    assert_eq!(terminal.wait_for_end(), Some(5));
+}
+
+#[test]
+fn the_size_is_told() {
+    let mut terminal = Terminal::powershell("");
+    terminal.wait_for(">");
+    let question = "\"size $([Console]::WindowWidth)x$([Console]::WindowHeight)\"\r";
+    terminal.send(question);
+    terminal.wait_for("size 100x30");
+    let local = terminal.local.as_ref().expect("it runs");
+    for size in [
+        Size { cols: 0, rows: 0 },
+        Size {
+            cols: u16::MAX,
+            rows: u16::MAX,
+        },
+        Size { cols: 71, rows: 20 },
+    ] {
+        local.resize(size);
+    }
+    terminal.send(question);
+    terminal.wait_for("size 71x20");
+}
+
+#[test]
+fn folder_arguments_and_environment_are_used() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("two words é");
+    std::fs::create_dir(&folder).unwrap();
+    // A copy of a program, in a folder with a space.
+    let windows = std::env::var("SystemRoot").unwrap();
+    let copy = folder.join("my cmd.exe");
+    std::fs::copy(format!(r"{windows}\System32\cmd.exe"), &copy).unwrap();
+    let mut program = program(copy.to_str().unwrap(), &["/d", "/c", "cd & set WARSHA"]);
+    program.folder = Some(folder);
+    program
+        .environment
+        .insert("WARSHA_TEST".into(), "a b;c".into());
+    let mut terminal = Terminal::start(&program);
+    terminal.wait_for_end();
+    assert!(
+        terminal.seen.contains("WARSHA_TEST=a b;c"),
+        "{:?}",
+        terminal.seen
+    );
+    assert!(terminal.seen.contains("two words"), "{:?}", terminal.seen);
+}
+
+/// The status reader needs these. The older console of Windows drops what it does not know.
+#[test]
+fn status_codes_pass_through_in_both_directions() {
+    let codes = [
+        "]7501;s=working\u{7}",
+        "]9;4;1;50\u{7}",
+        "]133;A\u{7}",
+        "]777;notify;a;b\u{7}",
+        "]9;hello\u{7}",
+    ];
+    let script: String = codes
+        .iter()
+        .map(|code| format!("[Console]::Write([char]27+'{code}');"))
+        .collect();
+    let mut terminal = Terminal::powershell(&script);
+    terminal.wait_for_end();
+    for code in codes {
+        assert!(
+            terminal.seen.contains(&format!("\x1b{code}")),
+            "{code:?} in {:?}",
+            terminal.seen
+        );
+    }
+}
+
+#[test]
+fn a_flood_arrives_completely() {
+    let mut terminal = Terminal::powershell(
+        "$x='x'*90; for ($i=0; $i -lt 20000; $i++) { [Console]::WriteLine($x) }; 'the end'",
+    );
+    assert_eq!(terminal.wait_for_end(), Some(0));
+    assert!(terminal.seen.contains("the end"));
+    assert!(
+        terminal.seen.matches('x').count() >= 90 * 20000,
+        "{}",
+        terminal.seen.len()
+    );
+}
+
+#[test]
+fn dropping_it_ends_the_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("warsha-drop-test.exe");
+    let windows = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(format!(r"{windows}\System32\cmd.exe"), &copy).unwrap();
+    let mut terminal = Terminal::start(&program(copy.to_str().unwrap(), &["/d"]));
+    terminal.wait_for(">");
+    assert!(is_running("warsha-drop-test.exe"));
+    let start = Instant::now();
+    terminal.local = None;
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "it does not wait"
+    );
+    while is_running("warsha-drop-test.exe") {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // The thread is gone too, without telling an end that nobody asked for.
+    loop {
+        match terminal.events.recv_timeout(Duration::from_secs(20)) {
+            Ok(event) => assert!(event.is_ok(), "{event:?}"),
+            Err(error) => break assert_eq!(error, RecvTimeoutError::Disconnected),
+        }
+    }
+}
+
+#[test]
+fn what_cannot_start_is_an_error() {
+    let start = |program: &Program| {
+        Local::start(program, SIZE, |_| {})
+            .err()
+            .map(|error| error.kind())
+    };
+    use std::io::ErrorKind::{InvalidInput, NotFound};
+    assert_eq!(
+        start(&program("warsha-no-such-program", &[])),
+        Some(NotFound)
+    );
+    assert_eq!(start(&program("", &[])), Some(InvalidInput));
+    assert_eq!(start(&program("cmd", &["a\0b"])), Some(InvalidInput));
+    let mut elsewhere = program("cmd", &[]);
+    elsewhere.folder = Some(r"C:\no such folder".into());
+    assert_eq!(start(&elsewhere), Some(NotFound));
+    let mut odd = program("cmd", &[]);
+    odd.environment.insert("A=B".into(), "c".into());
+    assert_eq!(start(&odd), Some(InvalidInput));
+}
