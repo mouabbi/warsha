@@ -8,7 +8,7 @@ pub use diff::{DiffLine, LineKind, parse_diff, side_by_side};
 pub use refs::{Branch, Worktree, parse_branches, parse_worktrees};
 pub use status::{Change, File, Lines, Status, Upstream, parse_counts, parse_status};
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -151,8 +151,7 @@ fn execute(
 }
 
 /// A repository with files. Its functions read only. They run no program that the repository names
-/// in its own settings, as it can come from anywhere. Those of the user's settings, such as Git
-/// LFS, do run.
+/// in its own settings, as it can come from anywhere, and no filter at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
     pub root: PathBuf,
@@ -236,71 +235,28 @@ impl Repository {
         execute(git.args(arguments), codes, arguments, LOCAL, cancel)
     }
 
-    /// Settings that replace the filters of the repository's own settings. Git runs filters on
-    /// changed files even to compare them. One that the user has too gets the user's value.
+    /// Settings that switch every filter off. Git runs filters on changed files even to compare
+    /// them, and one that the user trusts, such as Git LFS, can start programs that the
+    /// repository's settings name. A file that a filter changes can look modified without being it.
     fn without_filters(&self, cancel: &Cancel) -> Result<Vec<(String, String)>, GitError> {
-        let arguments = [
-            "config",
-            "--show-scope",
-            "-z",
-            "--get-regexp",
-            r"^(filter|lfs\.extension)\.",
-        ];
+        let arguments = ["config", "--name-only", "-z", "--get-regexp", r"^filter\."];
         let output = self.read_allowing(&[0, 1], &[], &arguments, cancel)?;
         let output = String::from_utf8(output).map_err(|_| unreadable("config"))?;
-        replaced_filters(&output).ok_or_else(|| unreadable("config"))
+        let names: BTreeSet<_> = output
+            .split_terminator('\0')
+            .filter_map(|key| Some(key.rsplit_once('.')?.0))
+            .collect();
+        let off = |name: &str| {
+            [
+                ("clean", ""),
+                ("smudge", ""),
+                ("process", ""),
+                ("required", "false"),
+            ]
+            .map(|(part, value)| (format!("{name}.{part}"), value.to_owned()))
+        };
+        Ok(names.into_iter().flat_map(off).collect())
     }
-}
-
-/// See [`Repository::without_filters`]. `None` if this is no list of settings with their scopes.
-fn replaced_filters(output: &str) -> Option<Vec<(String, String)>> {
-    let mut trusted = HashMap::new();
-    let mut names = BTreeSet::new();
-    let mut has_extension = false;
-    let mut values = output.split_terminator('\0');
-    while let Some(scope) = values.next() {
-        let entry = values.next()?;
-        // A name alone means "true".
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-        let is_filter = key.starts_with("filter.");
-        if matches!(scope, "system" | "global") {
-            if is_filter {
-                trusted.insert(key, value);
-            }
-        } else if !is_filter {
-            has_extension = true;
-        } else if let Some((name, _)) = key.rsplit_once('.') {
-            names.insert(name);
-        }
-    }
-    // Git LFS runs the programs of its extensions, also those of the repository's settings. No
-    // filter of the user runs then: LFS can have any name there.
-    if has_extension {
-        names.extend(
-            trusted
-                .keys()
-                .filter_map(|key| Some(key.rsplit_once('.')?.0)),
-        );
-        trusted.clear();
-    }
-    let parts = [
-        ("clean", ""),
-        ("smudge", ""),
-        ("process", ""),
-        ("required", "false"),
-    ];
-    let setting = |name: &str| {
-        parts.map(|(part, none)| {
-            let key = format!("{name}.{part}");
-            let value = trusted
-                .get(key.as_str())
-                .copied()
-                .unwrap_or(none)
-                .to_owned();
-            (key, value)
-        })
-    };
-    Some(names.into_iter().flat_map(setting).collect())
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -357,38 +313,4 @@ fn git(folder: &Path) -> Command {
         git.env_remove(name);
     }
     git
-}
-
-#[cfg(test)]
-mod tests {
-    use super::replaced_filters;
-
-    #[test]
-    fn filters_of_the_user_stay_unless_lfs_would_run_programs_of_the_repository() {
-        let user = "global\0filter.lfs.clean\ngit-lfs clean\0global\0filter.lfs.required\ntrue\0";
-        let both = |settings: &str| {
-            let settings = replaced_filters(settings).expect("a list");
-            settings
-                .into_iter()
-                .map(|(key, value)| format!("{key}={value}"))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(both(user), [""; 0]);
-        let none = [
-            "filter.lfs.clean=",
-            "filter.lfs.smudge=",
-            "filter.lfs.process=",
-            "filter.lfs.required=false",
-        ];
-        // The repository replaces the program: the one of the user comes back.
-        let kept = both(&format!("{user}local\0filter.lfs.clean\nevil\0"));
-        assert_eq!(kept[0], "filter.lfs.clean=git-lfs clean");
-        for scope in ["local", "worktree"] {
-            let extension = format!("{user}{scope}\0lfs.extension.x.clean\nevil\0");
-            assert_eq!(both(&extension), none, "{scope}");
-        }
-        let own = format!("{user}global\0lfs.extension.x.clean\nmine\0");
-        assert_eq!(both(&own), [""; 0], "the user's own extension");
-        assert_eq!(replaced_filters("local\0"), None);
-    }
 }
