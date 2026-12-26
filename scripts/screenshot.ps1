@@ -9,10 +9,10 @@ $arguments = 'powershell.exe', '-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPo
 $process = Start-Process -FilePath $program -ArgumentList $arguments -PassThru -RedirectStandardError 'warsha-errors.txt'
 Start-Sleep -Seconds $Seconds
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-# Text, Tab (completes to Get-Help), and Ctrl+C, which ends the sleep.
-foreach ($keys in 'echo "typed $(6*7)"~', 'Get-Hel{TAB}', '^c', 'sleep 60~', '^c', 'echo after~') {
+# Text, Tab (completes to Get-Help), and Ctrl+C, which ends the sleep. SendKeys wants `{(}` for `(`.
+foreach ($keys in 'echo "typed ${(}6*7{)}"~', 'Get-Hel{TAB}', '^c', 'sleep 60~', '^c', 'echo after~') {
     [System.Windows.Forms.SendKeys]::SendWait($keys)
-    Start-Sleep -Seconds 1
+    Start-Sleep -Seconds 3
 }
 $process.Refresh()
 if ($process.HasExited) {
