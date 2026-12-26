@@ -89,7 +89,8 @@ impl fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
-/// Runs `git` in a folder and returns its output unchanged.
+/// Runs `git` in a folder and returns its output unchanged. Hooks and filters of the repository
+/// run, as the user expects of a commit. To look at a repository, use [`Repository`].
 ///
 /// Paths among the arguments are taken as they are, without patterns. Put them after `--`.
 pub fn run(
@@ -220,6 +221,9 @@ impl Repository {
         cancel: &Cancel,
     ) -> Result<Vec<u8>, GitError> {
         let mut git = git(&self.root);
+        // `git diff` writes the index otherwise, and that starts a hook of the repository.
+        git.args(["-c", "diff.autoRefreshIndex=false"])
+            .args(["-c", "core.hooksPath=/dev/null"]);
         // Reading a missing file of a partial clone would start the network.
         git.env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_ALLOW_PROTOCOL", "none");
@@ -318,9 +322,6 @@ fn git(folder: &Path) -> Command {
         "core.longPaths=true",
         // A repository can name any program here, and we read it without a click.
         "core.fsmonitor=false",
-        // `git diff` writes the index otherwise, and that starts a hook of the repository.
-        "diff.autoRefreshIndex=false",
-        "core.hooksPath=/dev/null",
     ] {
         git.args(["-c", setting]);
     }
