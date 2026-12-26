@@ -1,5 +1,6 @@
 //! Rules of the app that need no window: layouts, projects, status, restore, settings and themes.
 
+pub mod hosts;
 pub mod layout;
 pub mod theme;
 
