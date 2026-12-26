@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Runs Git with a time limit, an output limit and cancel. No window uses it yet.
 - Settings file with a version, safe writing and recovery. No screen for it yet.
 - Reader and writer for the framed protocol of hc. The app does not connect to hc yet.
 - Split layouts: split, close, resize, equalize, zoom, undo, focus by direction and docking,
