@@ -12,7 +12,7 @@ before starting anything large.
 
 ## Pull requests
 
-- Add or update tests, and run every check described in TASKS.md.
+- Add or update tests, and run `just check`.
 - Show the result of the checks. Add a screenshot for interface changes.
 - State clearly what you could not test.
 - Add a line to [CHANGELOG.md](CHANGELOG.md).

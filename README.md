@@ -40,7 +40,23 @@ on a 2-core laptop from 2017:
 | --- | --- |
 | [`SPEC.md`](SPEC.md) | What Warsha must do: features, interface, architecture, limits |
 | [`TASKS.md`](TASKS.md) | Milestones, tasks, tests and the review pipeline |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Choices made, and open questions |
+| `crates/` | The code. Only an empty window so far |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on this project |
+
+## Building
+
+Install [Rust](https://rustup.rs), [just](https://just.systems),
+[cargo-nextest](https://nexte.st) and
+[cargo-deny](https://embarkstudios.github.io/cargo-deny/), then:
+
+| Command | Does | Where |
+| --- | --- | --- |
+| `just check` | Format, lint, tests, licences | Windows, Linux |
+| `just size` | Release build and size check | Windows |
+
+On Windows, GPUI also needs the Visual Studio C++ build tools with the Windows
+SDK. On Linux only the crates without a window are built.
 
 ## Contributing
 
