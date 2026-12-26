@@ -16,7 +16,10 @@ if (-not (Test-Path "$store/OpenConsole.exe")) {
     $name = 'microsoft.windows.console.conpty'
     Invoke-WebRequest -UseBasicParsing -OutFile $package `
         "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg"
-    $found = (Get-FileHash -Algorithm SHA256 $package).Hash
+    # Not with Get-FileHash, which is missing when PowerShell 7 starts this older one.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bytes = [System.IO.File]::ReadAllBytes($package)
+    $found = [System.BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
     if ($found -ne $hash) { Remove-Item $package; throw "The console package has another SHA-256: $found" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::OpenRead($package)
