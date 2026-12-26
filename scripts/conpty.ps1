@@ -30,8 +30,7 @@ if (-not (Test-Path "$store/OpenConsole.exe")) {
         }
     } finally { $zip.Dispose() }
 }
-# The programs, and the tests, which Cargo puts into `deps`.
-foreach ($folder in 'debug', 'debug/deps', 'release') {
+foreach ($folder in 'debug', 'release') {
     $folder = Join-Path $target $folder
     New-Item -ItemType Directory -Force $folder | Out-Null
     Copy-Item "$store/conpty.dll", "$store/OpenConsole.exe" $folder
