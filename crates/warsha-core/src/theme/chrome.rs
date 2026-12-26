@@ -1,9 +1,12 @@
 //! `GoviChromePalette`, kept step by step so that the results are equal.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Rgb, Theme};
 
 /// How light the interface is, whatever the terminal theme.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ChromeMode {
     /// As light or dark as the terminal theme.
     #[default]
