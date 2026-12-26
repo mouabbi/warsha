@@ -100,12 +100,12 @@ Code here may be rough and lives in `spikes/`. The result is an answer with numb
 ### T00 Project start
 Depends on: nothing
 - [ ] T00.1 Maintainer confirms the name; check GitHub, crates.io, winget, domain and trademark search
-- [ ] T00.2 Create the Cargo workspace from SPEC 6.2 with empty crates
-- [ ] T00.3 Pin the Rust version, `gpui-kit`, `alacritty_terminal`; commit `Cargo.lock`
-- [ ] T00.4 Add `justfile`, `rustfmt.toml`, clippy settings and `deny.toml`
-- [ ] T00.5 Add `LICENSE` (MIT), `NOTICE` (Govi, Ghostty, fonts, icons, themes), `README.md`, `AGENTS.md` with section 1 of this file, and `CLAUDE.md` pointing to it
-- [ ] T00.6 Clone `https://github.com/govijr/govi-terminal` at commit `83e3f9c` into `reference/govi/`, ignored by Git, and extract still images from `web/public/govi-terminal-v3.mp4` into `reference/shots/`
-- [ ] T00.7 Add CI on `windows-latest`: format, clippy, tests, licences, release size
+- [x] T00.2 Create the Cargo workspace from SPEC 6.2 with empty crates
+- [x] T00.3 Pin the Rust version, `gpui-kit`, `alacritty_terminal`; commit `Cargo.lock`
+- [x] T00.4 Add `justfile`, `rustfmt.toml`, clippy settings and `deny.toml`
+- [x] T00.5 Add `LICENSE` (MIT), `NOTICE` (Govi, Ghostty, fonts, icons, themes), `README.md`, `AGENTS.md` with section 1 of this file, and `CLAUDE.md` pointing to it
+- [x] T00.6 Clone `https://github.com/govijr/govi-terminal` at commit `83e3f9c` into `reference/govi/`, ignored by Git, and extract still images from `web/public/govi-terminal-v3.mp4` into `reference/shots/`
+- [x] T00.7 Add CI on `windows-latest`: format, clippy, tests, licences, release size
 
 **Done when:** a clean clone passes `just check` locally and in CI.
 
