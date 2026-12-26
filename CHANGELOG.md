@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Rules for the status of a pane: working, needs input, done and error. No window uses them yet.
 - Reader and writer for the framed protocol of hc. The app does not connect to hc yet.
 - Split layouts: split, close, resize, equalize, zoom, undo, focus by direction and docking,
   as rules without a window.
