@@ -22,15 +22,20 @@ const LONGEST_TITLE: usize = 512;
 const LONGEST_LINK: usize = 2083;
 /// `ESC [ 65535 b` repeats a letter 65535 times. This many letters for each byte of output are
 /// enough for lines across a wide screen.
-const LETTERS_PER_BYTE: usize = 32;
+const LETTERS_PER_BYTE: usize = 64;
 /// For output that the engine held back and reads at once.
 const MOST_LETTERS: usize = 16 * 1024 * 1024;
 
 /// How many letters may still come.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Budget(usize);
 
 impl Budget {
+    /// The first line can be the longest.
+    pub(crate) fn new(size: Size) -> Self {
+        Self(usize::from(size.cols) * usize::from(size.rows))
+    }
+
     pub(crate) fn add(&mut self, bytes: usize) {
         self.0 = (self.0 + bytes * LETTERS_PER_BYTE).min(MOST_LETTERS);
     }
@@ -114,6 +119,19 @@ impl Handler for Guard<'_> {
             .add(Event::PtyWrite(format!("\x1b[4;{height};{width}t")));
     }
 
+    // Without tab stops, the engine reads the whole line for each one of the count.
+    fn move_backward_tabs(&mut self, count: u16) {
+        self.term.move_backward_tabs(count.min(self.size.cols));
+    }
+
+    fn move_forward_tabs(&mut self, count: u16) {
+        self.term.move_forward_tabs(count.min(self.size.cols));
+    }
+
+    fn put_tab(&mut self, count: u16) {
+        self.term.put_tab(count.min(self.size.cols));
+    }
+
     pass_on! {
         fn decaln();
         fn goto(line: i32, col: usize);
@@ -132,7 +150,6 @@ impl Handler for Guard<'_> {
         fn device_status(arg: usize);
         fn move_down_and_cr(lines: usize);
         fn move_up_and_cr(lines: usize);
-        fn put_tab(count: u16);
         fn backspace();
         fn carriage_return();
         fn linefeed();
@@ -146,8 +163,6 @@ impl Handler for Guard<'_> {
         fn delete_lines(lines: usize);
         fn erase_chars(count: usize);
         fn delete_chars(count: usize);
-        fn move_backward_tabs(count: u16);
-        fn move_forward_tabs(count: u16);
         fn save_cursor_position();
         fn restore_cursor_position();
         fn clear_line(mode: LineClearMode);
