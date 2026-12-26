@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Rules for pasted paths in PowerShell, cmd, bash and WSL. No window uses them yet.
+- Rules for remote hosts and the list of hosts in `~/.ssh/config`. No window uses them yet.
+- Saving of windows, workspaces and layouts within a second, with three older versions.
+  The app does not use it yet.
+- Settings file with a version, safe writing and recovery. No screen for it yet.
 - Reader and writer for the framed protocol of hc. The app does not connect to hc yet.
 - Split layouts: split, close, resize, equalize, zoom, undo, focus by direction and docking,
   as rules without a window.
