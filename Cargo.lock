@@ -7204,6 +7204,9 @@ version = "0.0.0"
 [[package]]
 name = "warsha-core"
 version = "0.0.0"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "warsha-services"

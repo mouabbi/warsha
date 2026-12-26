@@ -1,5 +1,7 @@
 //! Rules of the app that need no window: layouts, projects, status, restore, settings and themes.
 
+pub mod theme;
+
 /// The product name shown to users. Everything the running app shows or creates takes it from
 /// here. Crate names, the program file and the documents are separate.
 pub const APP_NAME: &str = "Warsha";
