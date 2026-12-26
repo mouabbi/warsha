@@ -16,7 +16,7 @@ use serde_json::Value;
 pub const OLDER_VERSIONS: u8 = 3;
 
 /// How long another running copy of the app may take to save the same file.
-const LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 pub trait Document: Serialize + DeserializeOwned + Default {
     /// Raise it when older apps could misread the file, and add the step to [`Self::migrate`].
@@ -114,22 +114,25 @@ pub fn load<D: Document>(path: impl Into<PathBuf>) -> Loaded<D> {
             Ok(content) => (content, None),
             Err(ParseError::Newer(version)) => (D::default(), Some(Problem::Newer { version })),
             Err(ParseError::Damaged(reason)) => {
-                let older = newest_older::<D>(&path);
-                let recovered = older.is_some();
-                let problem = match keep_damaged(&path, bytes) {
-                    Ok(copy) => Problem::Damaged {
-                        reason,
-                        copy,
-                        recovered,
-                    },
-                    Err(error) => Problem::Unreadable(error),
-                };
-                (older.unwrap_or_default(), Some(problem))
+                let kept = keep_copy(&path, "damaged", bytes);
+                match kept.and_then(|copy| Ok((copy, newest_older::<D>(&path)?))) {
+                    Ok((copy, older)) => {
+                        let recovered = older.is_some();
+                        let problem = Problem::Damaged {
+                            reason,
+                            copy,
+                            recovered,
+                        };
+                        (older.unwrap_or_default(), Some(problem))
+                    }
+                    Err(error) => (D::default(), Some(Problem::Unreadable(error))),
+                }
             }
         },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => match newest_older::<D>(&path) {
-            Some(older) => (older, Some(Problem::Missing)),
-            None => (D::default(), None),
+        Err(error) if is_missing(error) => match newest_older::<D>(&path) {
+            Ok(Some(older)) => (older, Some(Problem::Missing)),
+            Ok(None) => (D::default(), None),
+            Err(error) => (D::default(), Some(Problem::Unreadable(error))),
         },
         Err(error) => (D::default(), Some(Problem::Unreadable(error.kind().into()))),
     };
@@ -184,25 +187,60 @@ fn older(path: &Path, n: u8) -> PathBuf {
     with_suffix(path, &format!(".older-{n}"))
 }
 
-fn newest_older<D: Document>(path: &Path) -> Option<D> {
-    (1..=OLDER_VERSIONS).find_map(|n| parse(&fs::read(older(path, n)).ok()?).ok())
+/// The newest older version that makes sense. One that cannot be read is an error, unless a good
+/// one is there: the app must not start empty and save over what it did not see.
+fn newest_older<D: Document>(path: &Path) -> io::Result<Option<D>> {
+    let mut unreadable = None;
+    for n in 1..=OLDER_VERSIONS {
+        match patiently(|| fs::read(older(path, n))) {
+            Ok(bytes) => {
+                if let Ok(content) = parse(&bytes) {
+                    return Ok(Some(content));
+                }
+            }
+            Err(error) if is_missing(&error) => {}
+            Err(error) => unreadable = Some(error),
+        }
+    }
+    unreadable.map_or(Ok(None), Err)
 }
 
-/// Copies damaged content beside its file. The next start finds the same copy again.
-fn keep_damaged(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+/// Whether there is no such file. On Windows, Rust also says "not found" for a network drive
+/// that does not answer, and then a file may well be there.
+fn is_missing(error: &io::Error) -> bool {
+    // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND. On Linux, 2 is ENOENT.
+    error.kind() == io::ErrorKind::NotFound && matches!(error.raw_os_error(), None | Some(2 | 3))
+}
+
+/// Copies content beside its file. The same content is copied only once.
+fn keep_copy(path: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     for n in 1..=99 {
-        let copy = with_suffix(path, &format!(".damaged-{n}"));
+        let copy = with_suffix(path, &format!(".{name}-{n}"));
         match fs::read(&copy) {
             Ok(earlier) if earlier == bytes => return Ok(copy),
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(error) if is_missing(&error) => {
                 fs::write(&copy, bytes)?;
                 return Ok(copy);
             }
             Err(error) => return Err(error),
         }
     }
-    Err(io::Error::other("too many damaged copies of this file"))
+    Err(io::Error::other("too many copies of this file"))
+}
+
+/// Writes a file and waits until the disk has it. Otherwise a power cut could leave an empty
+/// file under the name that it gets next.
+fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = patiently(|| File::create(path))?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn has_no_locks(error: &io::Error) -> bool {
+    // ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED, which Rust does not call "unsupported".
+    let code = cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50));
+    code || error.kind() == io::ErrorKind::Unsupported
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -273,7 +311,7 @@ impl DocumentFile {
         let _lock = self.lock()?;
         let current = match patiently(|| fs::read(&self.path)) {
             Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) if is_missing(&error) => None,
             Err(error) => return Err(error.into()),
         };
         if current.as_ref() == Some(&json) {
@@ -292,12 +330,12 @@ impl DocumentFile {
         if !keep_older && current.is_some() && current != self.known {
             return Err(SaveError::Changed);
         }
+        if let (None, Some(found)) = (&self.known, &current) {
+            // It was not there when we loaded. The older versions would soon lose it.
+            keep_copy(&self.path, "found", found)?;
+        }
         let new = with_suffix(&self.path, ".new");
-        let mut file = patiently(|| File::create(&new))?;
-        file.write_all(&json)?;
-        // Without this, a power cut could leave an empty file under the final name.
-        file.sync_all()?;
-        drop(file);
+        write_through(&new, &json)?;
         // Only now, when the disk had room for the new content.
         let older = match good {
             Some(bytes) if keep_older => self.keep_older(bytes),
@@ -314,14 +352,25 @@ impl DocumentFile {
             // An earlier try came this far. Moving again would push the older ones out.
             return Ok(());
         }
+        // The disk may be full. Nothing moves before the copy is complete.
+        let copy = with_suffix(&self.path, ".older-new");
+        let kept = write_through(&copy, current).and_then(|()| self.rotate(&copy));
+        if kept.is_err() {
+            let _ = fs::remove_file(&copy);
+        }
+        kept
+    }
+
+    /// Makes `new` the first older version, and the last one goes.
+    fn rotate(&self, new: &Path) -> io::Result<()> {
         for n in (1..OLDER_VERSIONS).rev() {
             let (from, to) = (older(&self.path, n), older(&self.path, n + 1));
             match patiently(|| fs::rename(&from, &to)) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                Err(error) if !is_missing(&error) => return Err(error),
                 _ => {}
             }
         }
-        patiently(|| fs::write(&first, current))
+        patiently(|| fs::rename(new, older(&self.path, 1)))
     }
 
     /// Makes other running copies of the app wait. The lock ends with the returned file.
@@ -344,7 +393,7 @@ impl DocumentFile {
                 }
                 Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::WouldBlock.into()),
                 // Some network drives have no locks. Saving matters more.
-                Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                Err(TryLockError::Error(error)) if has_no_locks(&error) => {
                     return Ok(None);
                 }
                 Err(TryLockError::Error(error)) => return Err(error),
