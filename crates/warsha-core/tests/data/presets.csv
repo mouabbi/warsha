@@ -1,0 +1,10 @@
+id,name,dark,background,canvas,sidebar,foreground,muted,border,accent,palette0,palette1,palette2,palette3,palette4,palette5,palette6,palette7,palette8,palette9,palette10,palette11,palette12,palette13,palette14,palette15
+paper,Paper,false,ffffff,f5f5f3,ffffff,292929,767672,e5e5e1,41413e,292929,b8414a,497445,936c21,416db0,8f59a6,357d83,d5dae2,7b8797,ca5861,5d8f56,ac8433,5c86c9,a472b9,50969b,ffffff
+graphite,Graphite,true,1b1b1b,121212,1e1e1e,d8dce3,878e99,303030,d8dce3,252830,e58989,a4c99a,e2c58c,9fb9e3,c5a4df,91c5ca,d6d9df,737b8b,f0a2a2,bce0af,f0d8a8,b8ceef,d9bdef,addce0,f2f3f5
+midnight,Midnight,true,0b0d12,07090d,090b10,cbd5e6,7f8ba3,222a38,91b4ff,242b3b,ef8e9b,a2c89e,e2c487,8caff0,bc9cde,8bc7cc,d0d8e7,63718d,f3acb5,c0d8b9,f0d9a9,adc7f6,d4bced,a6dee2,f1f4fa
+phosphor,Phosphor,true,101a13,09110c,0c150e,bbd4b8,7d9b7b,2a3c2c,9ed793,29382b,d58d77,9ed793,d3c58b,91b6ae,c7a8ba,8bc2a9,c7d8bf,6a8169,e9aa96,b7e9ac,e7dca9,afd0c9,dfc0d4,aadac2,ecf4e8
+nord,Nord,true,2e3440,252a34,292e39,d8dee9,929daf,434c5e,88c0d0,3b4252,bf616a,a3be8c,ebcb8b,81a1c1,b48ead,88c0d0,e5e9f0,4c566a,d08770,b6d39c,f0d69d,9bb8d5,c9a9c3,8fbcbb,eceff4
+tokyo,Tokyo Night,true,1a1b26,13141c,161720,c0caf5,8a93b8,34374d,7aa2f7,414868,f7768e,9ece6a,e0af68,7aa2f7,bb9af7,7dcfff,a9b1d6,565f89,ff9eaa,b9dc8c,eac48d,9ab9ff,ceb5ff,a3e0ff,c0caf5
+ember,Ember,true,211c19,181412,1b1715,e5d9cb,a29485,443830,dfae83,41352c,dc8b7f,a8bb8b,e0bf82,9aafc7,c6a3bc,91b8af,ddcfc0,8d7d6e,eda89c,c1d3a4,f0d5a3,b8c9dc,ddbed3,b0d3ca,f5eade
+snow,Snow,false,fafbfc,eef0f4,f2f4f7,303846,6a7482,d5dae2,466cc6,303846,b8414a,497445,936c21,416db0,8f59a6,357d83,d5dae2,7b8797,ca5861,5d8f56,ac8433,5c86c9,a472b9,50969b,fafbfc
+linen,Linen,false,f7f3e9,e9e4d9,efebe1,494338,81796b,d6cfc1,98724f,494338,b95647,5b7747,937222,4f7398,8b6595,437d75,d6cfc1,897f6e,cd705f,77935e,ad8e3c,6c8fb2,a481ad,61998f,f7f3e9
