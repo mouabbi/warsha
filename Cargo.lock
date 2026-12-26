@@ -7205,6 +7205,7 @@ version = "0.0.0"
 name = "warsha-core"
 version = "0.0.0"
 dependencies = [
+ "glob",
  "proptest",
  "serde",
  "serde_json",
@@ -7223,6 +7224,7 @@ name = "warsha-session"
 version = "0.0.0"
 dependencies = [
  "proptest",
+ "serde_json",
 ]
 
 [[package]]
