@@ -14,8 +14,13 @@ pub struct Snapshot {
 /// Undo and redo for the layout of one workspace.
 ///
 /// Undo can bring a closed pane back and take a new pane away. The caller compares the panes
-/// before and after, and asks the user before it ends a program. Once a program has really
-/// ended, call [`History::forget`], so that undo cannot bring back a pane with nothing in it.
+/// before and after, and asks the user before it ends a program. If the user refuses, it calls
+/// the opposite, [`History::redo`] or [`History::undo`]. Once a program has really ended, call
+/// [`History::forget`], so that undo cannot bring back a pane with nothing in it.
+///
+/// A pane that is not shown can still run while [`History::contains`] it. Check this after
+/// [`History::record`] and [`History::clear`], which drop states: such a pane can no longer come
+/// back by undo or redo, so offer it to the user in another way.
 #[derive(Debug, Default)]
 pub struct History {
     past: VecDeque<Snapshot>,
@@ -43,6 +48,14 @@ impl History {
         let after = self.future.pop()?;
         self.past.push_back(now);
         Some(after)
+    }
+
+    /// Whether undo or redo can show this pane again.
+    pub fn contains(&self, pane: PaneId) -> bool {
+        self.past
+            .iter()
+            .chain(&self.future)
+            .any(|s| s.layout.contains(pane))
     }
 
     /// Removes every state that shows this pane.

@@ -23,7 +23,7 @@ pub enum LayoutError {
     UnknownPane(PaneId),
     /// The pane is already in this layout.
     DuplicatePane(PaneId),
-    /// The divider belongs to an older version of the layout.
+    /// The divider is gone, because its panes closed or moved.
     UnknownDivider,
 }
 
@@ -39,14 +39,19 @@ impl std::fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-/// Where a split is in the tree. Only valid until the layout changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SplitPath(Vec<bool>);
+/// Names a divider by what it separates, so that it never means another one after a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DividerId {
+    axis: Axis,
+    /// The last pane of the first part and the first pane of the second part. No other split has
+    /// the same two.
+    between: (PaneId, PaneId),
+}
 
 /// The line between the two parts of a split.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Divider {
-    pub path: SplitPath,
+    pub id: DividerId,
     pub axis: Axis,
     /// The area of the whole split.
     pub area: Rect,
@@ -122,7 +127,8 @@ impl Layout {
             .position(|p| *p == pane)
             .ok_or(LayoutError::UnknownPane(pane))?;
         self.root = self.root.take().and_then(|root| root.without(pane));
-        if self.zoomed == Some(pane) {
+        let single = matches!(self.root, Some(Node::Pane(_)));
+        if self.zoomed == Some(pane) || single {
             self.zoomed = None;
         }
         Ok(if at == 0 {
@@ -178,26 +184,28 @@ impl Layout {
         Ok(false)
     }
 
-    /// All dividers, for drawing them and finding the one under the pointer.
+    /// The visible dividers, for drawing them and finding the one under the pointer. There are
+    /// none while a pane is zoomed.
     pub fn dividers(&self, area: Rect) -> Vec<Divider> {
         let mut dividers = Vec::new();
-        if let Some(root) = &self.root {
-            root.collect_dividers(area, &mut Vec::new(), &mut dividers);
+        if let (Some(root), None) = (&self.root, self.zoomed) {
+            root.collect_dividers(area, &mut dividers);
         }
         dividers
     }
 
     /// Puts a divider at `position` while the user drags it, leaving [`MIN_PANE`] to both sides.
+    /// Without enough room for that, both sides get the same.
     pub fn drag_divider(
         &mut self,
-        path: &SplitPath,
+        id: DividerId,
         position: f64,
         area: Rect,
     ) -> Result<(), LayoutError> {
         let split = self
             .root
             .as_mut()
-            .and_then(|root| root.split_at(&path.0, area));
+            .and_then(|root| root.find_split(id, area));
         let (split, area) = split.ok_or(LayoutError::UnknownDivider)?;
         let length = area.length(split.axis);
         let start = if split.axis == Axis::Horizontal {
@@ -205,10 +213,14 @@ impl Layout {
         } else {
             area.top
         };
-        if length < 2.0 * MIN_PANE {
-            split.ratio = 0.5;
-        } else if position.is_finite() {
-            split.ratio = (position - start).clamp(MIN_PANE, length - MIN_PANE) / length;
+        let ratio = if length >= 2.0 * MIN_PANE {
+            (position - start).clamp(MIN_PANE, length - MIN_PANE) / length
+        } else {
+            0.5
+        };
+        // Not for a position or an area that is no number.
+        if ratio.is_finite() {
+            split.ratio = ratio;
         }
         Ok(())
     }
@@ -231,7 +243,8 @@ impl Layout {
     }
 
     /// The pane to focus when moving from `pane` in a direction. Among the panes that lie wholly
-    /// on that side, it is the one whose top left corner is nearest.
+    /// on that side, it is the one whose top left corner is nearest. While a pane is zoomed, the
+    /// answer is a hidden one: end the zoom before giving it the focus.
     pub fn neighbour(&self, pane: PaneId, side: Side) -> Option<PaneId> {
         // The real size of the window must not change the answer, so count rows and columns.
         let (columns, rows) = self.root.as_ref()?.grid();
@@ -381,7 +394,7 @@ impl Node {
         }
     }
 
-    fn collect_dividers(&self, area: Rect, path: &mut Vec<bool>, dividers: &mut Vec<Divider>) {
+    fn collect_dividers(&self, area: Rect, dividers: &mut Vec<Divider>) {
         let Node::Split(split) = self else { return };
         let (first, second) = area.cut(split.axis, split.ratio);
         let position = if split.axis == Axis::Horizontal {
@@ -389,18 +402,50 @@ impl Node {
         } else {
             first.bottom
         };
-        let path_here = SplitPath(path.clone());
         dividers.push(Divider {
-            path: path_here,
+            id: split.id(),
             axis: split.axis,
             area,
             position,
         });
-        for (part, area, is_second) in [(&split.first, first, false), (&split.second, second, true)]
-        {
-            path.push(is_second);
-            part.collect_dividers(area, path, dividers);
-            path.pop();
+        split.first.collect_dividers(first, dividers);
+        split.second.collect_dividers(second, dividers);
+    }
+
+    fn find_split(&mut self, id: DividerId, area: Rect) -> Option<(&mut Split, Rect)> {
+        let Node::Split(split) = self else {
+            return None;
+        };
+        if split.id() == id {
+            return Some((split, area));
+        }
+        let (first_area, second_area) = area.cut(split.axis, split.ratio);
+        let Split { first, second, .. } = &mut **split;
+        first
+            .find_split(id, first_area)
+            .or_else(|| second.find_split(id, second_area))
+    }
+
+    fn first_pane(&self) -> PaneId {
+        match self {
+            Node::Pane(pane) => *pane,
+            Node::Split(split) => split.first.first_pane(),
+        }
+    }
+
+    fn last_pane(&self) -> PaneId {
+        match self {
+            Node::Pane(pane) => *pane,
+            Node::Split(split) => split.second.last_pane(),
+        }
+    }
+}
+
+impl Split {
+    fn id(&self) -> DividerId {
+        DividerId {
+            axis: self.axis,
+            between: (self.first.last_pane(), self.second.first_pane()),
         }
     }
 }

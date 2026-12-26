@@ -153,22 +153,33 @@ fn dragging_a_divider_keeps_a_minimum_on_both_sides() {
     );
     assert_eq!(dividers[1].area.left, 600.0);
 
-    l.drag_divider(&dividers[1].path, 300.0, AREA).unwrap();
+    l.drag_divider(dividers[1].id, 300.0, AREA).unwrap();
     assert_eq!(area_of(&l, 3), [600.0, 300.0, 1200.0, 800.0]);
-    l.drag_divider(&dividers[0].path, -50.0, AREA).unwrap();
+    l.drag_divider(dividers[0].id, -50.0, AREA).unwrap();
     assert_eq!(area_of(&l, 1)[2], MIN_PANE);
-    l.drag_divider(&dividers[0].path, 5000.0, AREA).unwrap();
+    l.drag_divider(dividers[0].id, 5000.0, AREA).unwrap();
     assert_eq!(area_of(&l, 1)[2], 1200.0 - MIN_PANE);
-    l.drag_divider(&dividers[0].path, f64::NAN, AREA).unwrap();
+    l.drag_divider(dividers[0].id, f64::NAN, AREA).unwrap();
     assert_eq!(area_of(&l, 1)[2], 1200.0 - MIN_PANE);
     // Too narrow for two minimums: share it.
     let narrow = Rect::new(200.0, 800.0);
-    l.drag_divider(&dividers[0].path, 10.0, narrow).unwrap();
+    l.drag_divider(dividers[0].id, 10.0, narrow).unwrap();
     assert_eq!(area_of(&l, 1)[2], 600.0);
+
+    for bad in [
+        Rect::new(f64::NAN, 800.0),
+        Rect {
+            left: f64::NAN,
+            ..AREA
+        },
+    ] {
+        l.drag_divider(dividers[0].id, 300.0, bad).unwrap();
+        assert!(area_of(&l, 1)[2].is_finite());
+    }
 
     l.close(p(3)).unwrap();
     assert_eq!(
-        l.drag_divider(&dividers[1].path, 1.0, AREA),
+        l.drag_divider(dividers[1].id, 1.0, AREA),
         Err(LayoutError::UnknownDivider)
     );
 }
@@ -276,6 +287,94 @@ fn history_does_not_grow_without_limit() {
     assert_eq!(std::iter::from_fn(|| history.undo(now.clone())).count(), 50);
 }
 
+#[test]
+fn a_divider_that_is_gone_moves_no_other() {
+    // 1 | (2 / 3): without 1, the only divider left is the one between 2 and 3.
+    let mut l = layout(&[(1, 2, Side::Right), (2, 3, Side::Bottom)]);
+    let gone = l.dividers(AREA)[0].id;
+    l.close(p(1)).unwrap();
+    let before = l.clone();
+    assert_eq!(
+        l.drag_divider(gone, 600.0, AREA),
+        Err(LayoutError::UnknownDivider)
+    );
+    assert_eq!(l, before);
+}
+
+#[test]
+fn zoom_ends_with_the_last_neighbour() {
+    let mut l = layout(&[(1, 2, Side::Right)]);
+    l.toggle_zoom(p(1)).unwrap();
+    assert!(
+        l.dividers(AREA).is_empty(),
+        "a hidden divider cannot be dragged"
+    );
+    l.close(p(2)).unwrap();
+    assert_eq!(l, Layout::new(p(1)));
+}
+
+#[test]
+fn equalize_reaches_inner_splits_and_keeps_the_zoom() {
+    // 1 | (2 / 3), with everything out of place.
+    let mut l = layout(&[(1, 2, Side::Right), (2, 3, Side::Bottom)]);
+    l.resize(p(1), Side::Right, 300.0, AREA).unwrap();
+    l.resize(p(2), Side::Bottom, 100.0, AREA).unwrap();
+    l.toggle_zoom(p(3)).unwrap();
+    l.equalize();
+    assert_eq!(l.zoomed(), Some(p(3)));
+    l.toggle_zoom(p(3)).unwrap();
+    assert_eq!(area_of(&l, 1), [0.0, 0.0, 600.0, 800.0]);
+    assert_eq!(area_of(&l, 3), [600.0, 400.0, 1200.0, 800.0]);
+    l.toggle_zoom(p(3)).unwrap();
+    l.resize(p(3), Side::Top, 80.0, AREA).unwrap();
+    assert_eq!(l.zoomed(), None, "the change must be visible");
+}
+
+#[test]
+fn focus_uses_the_height_of_the_panes_too() {
+    // (1 / 4) | (2 / 3): from the lower left to the lower right.
+    let l = layout(&[
+        (1, 2, Side::Right),
+        (1, 4, Side::Bottom),
+        (2, 3, Side::Bottom),
+    ]);
+    assert_eq!(l.neighbour(p(4), Side::Right), Some(p(3)));
+    assert_eq!(l.neighbour(p(1), Side::Right), Some(p(2)));
+}
+
+#[test]
+fn history_tells_which_hidden_panes_can_come_back() {
+    let mut history = History::default();
+    let one = Snapshot {
+        layout: Layout::new(p(1)),
+        focus: None,
+    };
+    let two = Snapshot {
+        layout: layout(&[(1, 2, Side::Right)]),
+        focus: None,
+    };
+    history.record(one.clone());
+    history.undo(two.clone()).unwrap();
+    assert!(history.contains(p(2)), "by redo");
+    history.forget(p(2));
+    assert_eq!(history.redo(one.clone()), None);
+
+    history.record(two.clone());
+    assert!(history.contains(p(2)), "by undo");
+    history.clear();
+    assert!(!history.contains(p(2)));
+    assert_eq!(history.undo(one), None);
+
+    // The oldest states go first.
+    for n in 0..60 {
+        history.record(Snapshot {
+            layout: Layout::new(p(n)),
+            focus: None,
+        });
+    }
+    assert!(!history.contains(p(9)) && history.contains(p(10)) && history.contains(p(59)));
+}
+
 /// A small generator, so that a failure at a given step can be repeated.
 struct Random(u64);
 
@@ -319,25 +418,37 @@ fn check(layout: &Layout, expected: &BTreeSet<PaneId>, step: usize) {
     if !areas.is_empty() {
         assert!((total - 960_000.0).abs() < 1e-3, "step {step}: {total}");
     }
-    assert_eq!(
-        layout.dividers(AREA).len(),
-        panes.len().saturating_sub(1),
-        "step {step}"
-    );
+    let dividers = if layout.zoomed().is_some() {
+        0
+    } else {
+        panes.len().saturating_sub(1)
+    };
+    assert_eq!(layout.dividers(AREA).len(), dividers, "step {step}");
 }
 
-#[test]
-fn a_hundred_thousand_random_operations_lose_no_pane() {
-    let mut random = Random(0x5eed);
+/// The undo and redo steps as they should be, with the panes of each state.
+#[derive(Default)]
+struct Model {
+    past: Vec<(Layout, BTreeSet<PaneId>)>,
+    future: Vec<(Layout, BTreeSet<PaneId>)>,
+}
+
+/// Runs random operations and compares every result with a separate record of what must be there.
+fn run(seed: u64, steps: usize) {
+    let mut random = Random(seed);
     let mut layout = Layout::new(p(0));
     let mut history = History::default();
     let mut expected = BTreeSet::from([p(0)]);
+    let mut model = Model::default();
     let mut next = 1;
     let mut counts = [0; 9];
-    for step in 0..100_000 {
+    for step in 0..steps {
+        // Small layouts have the special cases, so spend most of the time there.
+        let limit = [2, 3, 5, 16][step / 500 % 4];
         let panes: Vec<_> = expected.iter().copied().collect();
         if panes.is_empty() {
             history.clear();
+            model = Model::default();
             layout = Layout::new(p(next));
             expected.insert(p(next));
             next += 1;
@@ -345,52 +456,74 @@ fn a_hundred_thousand_random_operations_lose_no_pane() {
         }
         let pane = panes[random.below(panes.len())];
         let side = SIDES[random.below(4)];
+        let now = (layout.clone(), expected.clone());
         let before = Snapshot {
             layout: layout.clone(),
             focus: None,
         };
         let operation = random.below(9);
         counts[operation] += 1;
+        if operation < 3 {
+            history.record(before.clone());
+            model.future.clear();
+            model.past.push(now.clone());
+            if model.past.len() > 50 {
+                model.past.remove(0);
+            }
+        }
         match operation {
-            0 | 1 if panes.len() < 16 => {
-                history.record(before);
-                layout.split(pane, p(next), side).unwrap();
+            0 | 1 if panes.len() < limit => {
+                layout
+                    .split(pane, p(next), side)
+                    .expect("a known pane or divider");
                 expected.insert(p(next));
                 next += 1;
             }
             0..=2 => {
-                history.record(before);
-                let focus = layout.close(pane).unwrap();
+                let focus = layout.close(pane).expect("a known pane or divider");
                 expected.remove(&pane);
                 assert_eq!(focus.is_some(), !expected.is_empty(), "step {step}");
                 assert!(focus.is_none_or(|f| expected.contains(&f)), "step {step}");
                 if random.below(2) == 0 {
                     history.forget(pane);
+                    model.past.retain(|(_, panes)| !panes.contains(&pane));
+                    model.future.retain(|(_, panes)| !panes.contains(&pane));
+                    assert!(!history.contains(pane), "step {step}");
                 }
             }
             3 => {
                 let by = random.below(3000) as f64;
-                layout.resize(pane, side, by, AREA).unwrap();
+                layout
+                    .resize(pane, side, by, AREA)
+                    .expect("a known pane or divider");
             }
             4 => {
                 let dividers = layout.dividers(AREA);
                 if !dividers.is_empty() {
                     let position = random.below(1400) as f64 - 100.0;
                     let divider = &dividers[random.below(dividers.len())];
-                    layout.drag_divider(&divider.path, position, AREA).unwrap();
+                    layout
+                        .drag_divider(divider.id, position, AREA)
+                        .expect("a known pane or divider");
                 }
             }
             5 => layout.equalize(),
-            6 => layout.toggle_zoom(pane).unwrap(),
+            6 => layout.toggle_zoom(pane).expect("a known pane or divider"),
             7 | 8 => {
-                let change = if operation == 7 {
-                    history.undo(before)
+                let (change, from, to) = if operation == 7 {
+                    (history.undo(before), &mut model.past, &mut model.future)
                 } else {
-                    history.redo(before)
+                    (history.redo(before), &mut model.future, &mut model.past)
                 };
-                if let Some(state) = change {
-                    layout = state.layout;
-                    expected = layout.panes().into_iter().collect();
+                let state = from.pop();
+                assert_eq!(
+                    change.as_ref().map(|s| &s.layout),
+                    state.as_ref().map(|s| &s.0),
+                    "step {step}"
+                );
+                if let Some(state) = state {
+                    to.push(now);
+                    (layout, expected) = state;
                 }
             }
             _ => unreachable!(),
@@ -403,5 +536,13 @@ fn a_hundred_thousand_random_operations_lose_no_pane() {
             );
         }
     }
-    assert!(counts.iter().all(|n| *n > 5000), "{counts:?}");
+    assert!(counts.iter().all(|n| *n > steps / 20), "{counts:?}");
+}
+
+#[test]
+fn a_hundred_thousand_random_operations_lose_no_pane() {
+    for seed in 1..=10 {
+        println!("seed {seed}"); // shown when the test fails
+        run(seed, 10_000);
+    }
 }

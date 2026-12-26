@@ -7,7 +7,7 @@ mod history;
 mod tree;
 
 pub use history::{History, Snapshot};
-pub use tree::{Divider, Layout, LayoutError, SplitPath};
+pub use tree::{Divider, DividerId, Layout, LayoutError};
 
 /// Smallest width or height, in logical pixels, that dragging a divider leaves to each side.
 pub const MIN_PANE: f64 = 120.0;

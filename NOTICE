@@ -5,17 +5,18 @@ Warsha's interface and features are based on Govi, and code may be ported
 from it: https://github.com/govijr/govi-terminal
 Govi is under the MIT License, Copyright (c) 2026 The Govi Authors.
 Govi is built on Ghostty: https://github.com/ghostty-org/ghostty
-Ghostty is under the MIT License, Copyright (c) Mitchell Hashimoto and
+Ghostty is under the MIT License, Copyright (c) 2024 Mitchell Hashimoto,
 Ghostty contributors.
 
 Bundled fonts, themes and icons are listed here when they are added.
 
 Ported from Govi so far: the interface colour formula and the nine theme
 presets (crates/warsha-core/src/theme), and the split layout rules
-(crates/warsha-core/src/layout), which Govi has from Ghostty. Govi's licence:
+(crates/warsha-core/src/layout), which Govi has from Ghostty. The licence of both:
 
 MIT License
 
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
 Copyright (c) 2026 The Govi Authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
