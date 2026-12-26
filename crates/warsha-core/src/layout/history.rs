@@ -19,7 +19,7 @@ pub struct Snapshot {
 /// [`History::forget`], so that undo cannot bring back a pane with nothing in it.
 ///
 /// A pane that is not shown can still run while [`History::contains`] it. Check this after
-/// [`History::record`] and [`History::clear`], which drop states: such a pane can no longer come
+/// [`History::record`], [`History::forget`] and [`History::clear`], which drop states: such a pane can no longer come
 /// back by undo or redo, so offer it to the user in another way.
 #[derive(Debug, Default)]
 pub struct History {

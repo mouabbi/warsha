@@ -12,6 +12,9 @@ pub use tree::{Divider, DividerId, Layout, LayoutError};
 /// Smallest width or height, in logical pixels, that dragging a divider leaves to each side.
 pub const MIN_PANE: f64 = 120.0;
 
+/// Far more than a screen can show. It limits how deep the tree gets, and so the stack it needs.
+pub const MAX_PANES: usize = 500;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u64);
 

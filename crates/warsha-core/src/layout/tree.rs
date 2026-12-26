@@ -1,4 +1,4 @@
-use super::{Axis, MIN_PANE, PaneId, Rect, Side};
+use super::{Axis, MAX_PANES, MIN_PANE, PaneId, Rect, Side};
 
 const RATIOS: std::ops::RangeInclusive<f64> = 0.1..=0.9;
 
@@ -23,8 +23,10 @@ pub enum LayoutError {
     UnknownPane(PaneId),
     /// The pane is already in this layout.
     DuplicatePane(PaneId),
-    /// The divider is gone, because its panes closed or moved.
+    /// The divider is gone, because its panes closed or moved, or hidden by a zoomed pane.
     UnknownDivider,
+    /// The layout has [`MAX_PANES`] already.
+    TooManyPanes,
 }
 
 impl std::fmt::Display for LayoutError {
@@ -32,7 +34,8 @@ impl std::fmt::Display for LayoutError {
         match self {
             Self::UnknownPane(pane) => write!(f, "pane {} is not in this layout", pane.0),
             Self::DuplicatePane(pane) => write!(f, "pane {} is already in this layout", pane.0),
-            Self::UnknownDivider => write!(f, "this divider no longer exists"),
+            Self::UnknownDivider => write!(f, "this divider is not visible any more"),
+            Self::TooManyPanes => write!(f, "a layout cannot have more than {MAX_PANES} panes"),
         }
     }
 }
@@ -49,7 +52,7 @@ pub struct DividerId {
 }
 
 /// The line between the two parts of a split.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Divider {
     pub id: DividerId,
     pub axis: Axis,
@@ -98,6 +101,9 @@ impl Layout {
 
     /// Cuts `at` in two halves and puts `new` on the given side.
     pub fn split(&mut self, at: PaneId, new: PaneId, side: Side) -> Result<(), LayoutError> {
+        if self.panes().len() >= MAX_PANES {
+            return Err(LayoutError::TooManyPanes);
+        }
         if self.contains(new) {
             return Err(LayoutError::DuplicatePane(new));
         }
@@ -202,6 +208,9 @@ impl Layout {
         position: f64,
         area: Rect,
     ) -> Result<(), LayoutError> {
+        if self.zoomed.is_some() {
+            return Err(LayoutError::UnknownDivider);
+        }
         let split = self
             .root
             .as_mut()
@@ -218,8 +227,8 @@ impl Layout {
         } else {
             0.5
         };
-        // Not for a position or an area that is no number.
-        if ratio.is_finite() {
+        // Not for a position or an area that is no number or has no end.
+        if ratio > 0.0 && ratio < 1.0 {
             split.ratio = ratio;
         }
         Ok(())

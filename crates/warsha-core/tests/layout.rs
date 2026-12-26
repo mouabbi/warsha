@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use warsha_core::layout::{
-    Axis, History, Layout, LayoutError, MIN_PANE, PaneId, Rect, Side, Snapshot,
+    Axis, Divider, History, Layout, LayoutError, MAX_PANES, MIN_PANE, PaneId, Rect, Side, Snapshot,
 };
 
 const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
@@ -168,13 +168,15 @@ fn dragging_a_divider_keeps_a_minimum_on_both_sides() {
 
     for bad in [
         Rect::new(f64::NAN, 800.0),
+        Rect::new(f64::INFINITY, 800.0),
         Rect {
             left: f64::NAN,
             ..AREA
         },
     ] {
         l.drag_divider(dividers[0].id, 300.0, bad).unwrap();
-        assert!(area_of(&l, 1)[2].is_finite());
+        let width = area_of(&l, 1)[2];
+        assert!(width > 0.0 && width < 1200.0);
     }
 
     l.close(p(3)).unwrap();
@@ -297,6 +299,51 @@ fn a_divider_that_is_gone_moves_no_other() {
     assert_eq!(
         l.drag_divider(gone, 600.0, AREA),
         Err(LayoutError::UnknownDivider)
+    );
+    assert_eq!(l, before);
+}
+
+#[test]
+fn a_divider_of_a_closed_pane_is_not_the_one_that_took_its_place() {
+    // 1 | 2 | 3, where all dividers have the same direction.
+    let mut l = layout(&[(1, 2, Side::Right), (2, 3, Side::Right)]);
+    let [outer, inner] = l.dividers(AREA)[..] else {
+        panic!("two dividers")
+    };
+    l.close(p(2)).unwrap();
+    let before = l.clone();
+    for gone in [outer, inner] {
+        assert_eq!(
+            l.drag_divider(gone.id, 200.0, AREA),
+            Err(LayoutError::UnknownDivider)
+        );
+    }
+    assert_eq!(l, before);
+}
+
+#[test]
+fn a_hidden_divider_does_not_move() {
+    let mut l = layout(&[(1, 2, Side::Right)]);
+    let divider = l.dividers(AREA)[0].id;
+    l.toggle_zoom(p(1)).unwrap();
+    let before = l.clone();
+    assert_eq!(
+        l.drag_divider(divider, 200.0, AREA),
+        Err(LayoutError::UnknownDivider)
+    );
+    assert_eq!(l, before);
+}
+
+#[test]
+fn a_layout_has_a_limit() {
+    let mut l = Layout::new(p(0));
+    for n in 1..MAX_PANES as u64 {
+        l.split(p(n - 1), p(n), Side::Right).unwrap();
+    }
+    let before = l.clone();
+    assert_eq!(
+        l.split(p(0), p(9999), Side::Right),
+        Err(LayoutError::TooManyPanes)
     );
     assert_eq!(l, before);
 }
@@ -433,6 +480,34 @@ struct Model {
     future: Vec<(Layout, BTreeSet<PaneId>)>,
 }
 
+/// The dragged divider is where the pointer is, and those around it did not move.
+fn check_drag(layout: &Layout, before: &[Divider], dragged: &Divider, to: f64, step: usize) {
+    let after = layout.dividers(AREA);
+    assert_eq!(after.len(), before.len(), "step {step}");
+    for (old, new) in before.iter().zip(&after) {
+        assert_eq!(old.id, new.id, "step {step}");
+        if old.id == dragged.id {
+            let a = dragged.area;
+            let (start, end) = if old.axis == Axis::Horizontal {
+                (a.left, a.right)
+            } else {
+                (a.top, a.bottom)
+            };
+            let expected = if end - start >= 2.0 * MIN_PANE {
+                to.clamp(start + MIN_PANE, end - MIN_PANE)
+            } else {
+                (start + end) / 2.0
+            };
+            assert!(
+                (new.position - expected).abs() < 1e-6,
+                "step {step}: {new:?} {expected}"
+            );
+        } else if old.area == new.area {
+            assert_eq!(old.position, new.position, "step {step}");
+        }
+    }
+}
+
 /// Runs random operations and compares every result with a separate record of what must be there.
 fn run(seed: u64, steps: usize) {
     let mut random = Random(seed);
@@ -442,6 +517,7 @@ fn run(seed: u64, steps: usize) {
     let mut model = Model::default();
     let mut next = 1;
     let mut counts = [0; 9];
+    let mut old_divider = None;
     for step in 0..steps {
         // Small layouts have the special cases, so spend most of the time there.
         let limit = [2, 3, 5, 16][step / 500 % 4];
@@ -505,6 +581,17 @@ fn run(seed: u64, steps: usize) {
                     layout
                         .drag_divider(divider.id, position, AREA)
                         .expect("a known pane or divider");
+                    check_drag(&layout, &dividers, divider, position, step);
+                }
+                // One from an earlier state either is still there or changes nothing.
+                if let Some(old) = old_divider.replace(dividers.first().copied()).flatten() {
+                    let same = layout.dividers(AREA).into_iter().find(|d| d.id == old.id);
+                    let unchanged = layout.clone();
+                    let result = layout.drag_divider(old.id, 300.0, AREA);
+                    assert_eq!(result.is_ok(), same.is_some(), "step {step}");
+                    if result.is_err() {
+                        assert_eq!(layout, unchanged, "step {step}");
+                    }
                 }
             }
             5 => layout.equalize(),
