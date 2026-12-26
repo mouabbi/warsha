@@ -15,6 +15,7 @@ pub const SUPPORT_REPLY: &[u8] =
 const MAX_REPORT: usize = 4096;
 const MAX_KEY: usize = 16;
 const MAX_MESSAGE: usize = 2732;
+const MAX_MESSAGE_DECODED: usize = 2048;
 const MAX_TITLE: usize = 256;
 const MAX_APP: usize = 32;
 const MAX_ID: usize = 128;
@@ -92,6 +93,10 @@ pub(super) fn parse(body: &[u8], sequence_len: usize) -> Option<StatusEvent> {
                 .iter()
                 .all(|b| b.is_ascii_alphanumeric() || b"_.,+/=-".contains(b));
         if !well_formed {
+            // Skipping a bad `id` would make this a report about the root record.
+            if key == b"id" {
+                return None;
+            }
             continue;
         }
         let (slot, limit) = match key {
@@ -159,6 +164,11 @@ fn free_text(value: Option<&[u8]>) -> Option<Option<String>> {
     let Some(value) = value else {
         return Some(None);
     };
-    let text = strict_text(&BASE64.decode(value).ok()?)?;
+    let bytes = BASE64.decode(value).ok()?;
+    // Without padding, a message within the encoded limit can be one byte too long. A title cannot.
+    if bytes.len() > MAX_MESSAGE_DECODED {
+        return None;
+    }
+    let text = strict_text(&bytes)?;
     Some((!text.is_empty()).then_some(text))
 }

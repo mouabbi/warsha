@@ -75,6 +75,11 @@ fn osc_7_gives_the_folder() {
         osc("7;file://box/100% #1? é;x"),
         [folder(Some("box"), "/100% #1? é;x")]
     );
+    // Sent as it is by the scripts of Kitty and Ghostty.
+    assert_eq!(
+        osc("7;kitty-shell-cwd://box/a%20b"),
+        [folder(Some("box"), "/a%20b")]
+    );
     for bad in [
         "7;",
         "7;/home",
@@ -175,7 +180,14 @@ fn osc_133_gives_prompt_marks() {
         );
     }
     // A second prompt line does not mean that the program ended.
-    for silent in ["133;", "133;Z", "133;AB", "133;A;k=s", "133;A;aid=1;k=c"] {
+    for silent in [
+        "133;",
+        "133;Z",
+        "133;AB",
+        "133;A;k=s",
+        "133;A;k=r",
+        "133;A;aid=1;k=c",
+    ] {
         assert_eq!(osc(silent), [], "{silent}");
     }
 }
@@ -261,6 +273,10 @@ fn program_reports_are_read_with_care() {
         "state=done:id=a//b",
         "state=done:id=/a",
         "state=done:id=a,b",
+        // Skipping only the bad pair would change the root record, or another one.
+        "state=clear:id=a b",
+        "state=done:id=é",
+        "state=done:id=ok:id=a b",
         "state=done:msg=a",      // not base64
         "state=done:msg=YWI-",   // the other base64 alphabet
         "state=done:msg=YQpi",   // holds a new line
@@ -280,12 +296,15 @@ fn program_report_limits() {
     assert!(!accepted(format!("id={segment}a")));
     assert!(accepted(format!("id={}", levels(8))));
     assert!(!accepted(format!("id={}", levels(9))));
-    assert!(!accepted(format!("id={}", [segment.as_str(); 4].join("/")))); // 131 bytes
+    let id = |last: usize| format!("id={0}/{0}/{0}/{1}", segment, "a".repeat(last));
+    assert!(accepted(id(29))); // 128 bytes
+    assert!(!accepted(id(30)));
     assert!(accepted(format!("app={segment}")));
     assert!(!accepted(format!("app={segment}a")));
     assert!(accepted(format!("title={}", "QUFB".repeat(64))));
     assert!(!accepted(format!("title={}", "QUFB".repeat(65))));
-    assert!(accepted(format!("msg={}", "QUFB".repeat(683))));
+    assert!(accepted(format!("msg={}", "QUFB".repeat(682) + "QUE"))); // 2,048 bytes of text
+    assert!(!accepted(format!("msg={}", "QUFB".repeat(683)))); // 2,049
     assert!(!accepted(format!("msg={}", "QUFB".repeat(684))));
     assert!(accepted(format!("{}=1", "k".repeat(16))));
     assert!(!accepted(format!("{}=1", "k".repeat(17))));
@@ -300,8 +319,48 @@ fn program_report_limits() {
 #[test]
 fn the_support_question_is_answered_once() {
     assert_eq!(osc("7501;?"), [StatusEvent::SupportQuery]);
+    assert_eq!(
+        SUPPORT_REPLY,
+        b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+    );
     // A terminal line that echoes the reply must not start an endless exchange.
     assert_eq!(read(SUPPORT_REPLY), []);
+}
+
+#[test]
+fn a_sequence_ends_where_the_engine_ends_it() {
+    let last = [message(None, "b")];
+    // CAN and SUB stop a sequence, so the text after them is no message.
+    assert_eq!(read(b"\x1b]9;a\x18text\x07"), []);
+    assert_eq!(read(b"\x1b]9;a\x1atext\x07\x1b]9;b\x07"), last);
+    assert_eq!(read(b"\x1b\x18]9;a\x07"), []);
+    // An escape in a sequence starts the next one.
+    assert_eq!(read(b"\x1b]9;a\x1b]9;b\x07"), last);
+    assert_eq!(read(b"\x1b]9;a\x1b\x1b]9;b\x07"), last);
+    // These do not leave the escape.
+    for byte in [0x00, 0x07, 0x0a, 0x1f, 0x7f, 0x80, 0x9d, 0xff] {
+        assert_eq!(
+            read(&[&b"\x1b"[..], &[byte], b"]9;b\x07"].concat()),
+            last,
+            "{byte:#x}"
+        );
+    }
+    // These do.
+    for byte in *b" ([P\\~" {
+        assert_eq!(
+            read(&[&b"\x1b"[..], &[byte], b"]9;b\x07"].concat()),
+            [],
+            "{byte:#x}"
+        );
+    }
+}
+
+#[test]
+fn a_full_reset_is_reported() {
+    assert_eq!(read(b"\x1bc"), [StatusEvent::Reset]);
+    assert_eq!(read(b"\x1b]9;a\x1bc"), [StatusEvent::Reset]);
+    // A soft reset is not one, and neither is a query or a character set.
+    assert_eq!(read(b"\x1b[!p\x1b[c\x1b(c"), []);
 }
 
 /// Every kind of sequence, mixed with text, other sequences and broken ones.
@@ -350,7 +409,7 @@ fn long_sequences_are_skipped_and_reading_continues() {
         let long = sized(MAX_SEQUENCE + 1, end) + "\x1b]9;next\x07";
         assert_eq!(read(long.as_bytes()), [message(None, "next")]);
     }
-    // A huge sequence, such as an image, never makes the reader keep more than the limit.
+    // Such as an image.
     let huge = format!("\x1b]1337;File=:{}\x07\x1b]9;next\x07", "A".repeat(1 << 20));
     assert_eq!(read(huge.as_bytes()), [message(None, "next")]);
 }

@@ -37,46 +37,60 @@ impl StatusReader {
 
     /// Reads the next piece of output and gives each event found to `emit`, in order.
     pub fn read(&mut self, mut bytes: &[u8], mut emit: impl FnMut(StatusEvent)) {
-        while !bytes.is_empty() {
-            if self.state == State::Text {
-                let Some(at) = memchr::memchr(ESC, bytes) else {
-                    return;
-                };
-                self.state = State::Escape;
-                bytes = &bytes[at + 1..];
-                continue;
-            }
-            self.step(bytes[0], &mut emit);
-            bytes = &bytes[1..];
+        while let Some(&byte) = bytes.first() {
+            let used = match self.state {
+                State::Text => match memchr::memchr(ESC, bytes) {
+                    Some(at) => {
+                        self.state = State::Escape;
+                        at + 1
+                    }
+                    None => return,
+                },
+                State::Osc | State::Skip if !ends_content(byte) => {
+                    let content = bytes.iter().position(|b| ends_content(*b));
+                    let content = &bytes[..content.unwrap_or(bytes.len())];
+                    self.keep(content);
+                    content.len()
+                }
+                _ => {
+                    self.step(byte, &mut emit);
+                    1
+                }
+            };
+            bytes = &bytes[used..];
         }
     }
 
+    /// Adds to the content, or gives it up when even the shortest end mark would be too much.
+    fn keep(&mut self, content: &[u8]) {
+        if self.state != State::Osc {
+            return;
+        }
+        if self.body.len() + content.len() + 3 > MAX_SEQUENCE {
+            self.body = Vec::new();
+            self.state = State::Skip;
+        } else {
+            self.body.extend_from_slice(content);
+        }
+    }
+
+    /// Handles one byte that is not text or content.
     fn step(&mut self, byte: u8, emit: &mut impl FnMut(StatusEvent)) {
         self.state = match (self.state, byte) {
+            (_, CAN | SUB) => State::Text,
             (State::Escape, b']') => {
                 self.body.clear();
                 State::Osc
             }
-            (State::Escape, ESC) => State::Escape,
-            (_, CAN | SUB) => State::Text,
-            // The engine runs other control characters without leaving the escape sequence.
-            (State::Escape, 0x00..=0x1f) => State::Escape,
-            (State::Escape | State::Text, _) => State::Text,
-
+            (State::Escape, b'c') => {
+                emit(StatusEvent::Reset);
+                State::Text
+            }
+            // The engine stays in the escape sequence for these too.
+            (State::Escape, 0x00..=0x1f | 0x7f..=0xff) => State::Escape,
             (State::Osc, BEL) => self.finish(1, emit),
-            (State::Skip, BEL) => State::Text,
             (State::Osc, ESC) => State::OscEscape { skip: false },
             (State::Skip, ESC) => State::OscEscape { skip: true },
-            (State::Osc, _) if self.body.len() + 3 >= MAX_SEQUENCE => {
-                self.body = Vec::new();
-                State::Skip
-            }
-            (State::Osc, _) => {
-                self.body.push(byte);
-                State::Osc
-            }
-            (State::Skip, _) => State::Skip,
-
             (State::OscEscape { skip: false }, b'\\') => self.finish(2, emit),
             (State::OscEscape { skip: true }, b'\\') => State::Text,
             // Not the end after all: the OSC is abandoned and this byte follows a fresh ESC.
@@ -84,6 +98,7 @@ impl StatusReader {
                 self.state = State::Escape;
                 return self.step(byte, emit);
             }
+            (State::Text | State::Escape | State::Osc | State::Skip, _) => State::Text,
         };
     }
 
@@ -95,5 +110,31 @@ impl StatusReader {
             emit(event);
         }
         State::Text
+    }
+}
+
+fn ends_content(byte: u8) -> bool {
+    matches!(byte, BEL | CAN | SUB | ESC)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_stays_within_the_limit() {
+        for piece in [1, 7, 4096, 1 << 20] {
+            let mut reader = StatusReader::new();
+            for bytes in [&b"\x1b]1337;"[..], &[b'A'; 1 << 20]]
+                .concat()
+                .chunks(piece)
+            {
+                reader.read(bytes, |_| {});
+                assert!(
+                    reader.body.capacity() <= 2 * MAX_SEQUENCE,
+                    "pieces of {piece}"
+                );
+            }
+        }
     }
 }

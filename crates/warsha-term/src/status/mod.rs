@@ -27,6 +27,8 @@ pub enum StatusEvent {
     /// A program asks if OSC 7501 is supported. Write [`SUPPORT_REPLY`] to it before the engine
     /// handles the same output: programs take a device attributes reply that comes first as "no".
     SupportQuery,
+    /// A full reset of the terminal (`ESC c`). It removes all program status records.
+    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

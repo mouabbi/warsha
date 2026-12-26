@@ -26,11 +26,20 @@ fn split_or_all(bytes: &[u8]) -> (&[u8], &[u8]) {
 }
 
 fn folder_url(url: &[u8]) -> Option<Folder> {
-    let rest = url.strip_prefix(b"file://")?;
+    // Ghostty's and Kitty's shell scripts use the second form, which is never encoded.
+    let (rest, encoded) = match url.strip_prefix(b"file://") {
+        Some(rest) => (rest, true),
+        None => (url.strip_prefix(b"kitty-shell-cwd://")?, false),
+    };
     let slash = memchr::memchr(b'/', rest)?;
     let host = strict_text(&rest[..slash])?;
     // `?` and `#` stay in the path: many shells send the folder without encoding it.
-    let path = strict_text(&percent_decode(&rest[slash..]))?;
+    let path = &rest[slash..];
+    let path = if encoded {
+        strict_text(&percent_decode(path))?
+    } else {
+        strict_text(path)?
+    };
     Some(Folder {
         host: (!host.is_empty()).then_some(host),
         path,
