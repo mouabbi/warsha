@@ -22,6 +22,7 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre
 # Cargo.lock fixes the exact version of these.
 async-channel = "2"
 base64 = "0.22"
+glob = "0.3"
 memchr = "2"
 polling = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }

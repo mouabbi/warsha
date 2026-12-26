@@ -315,10 +315,10 @@ Depends on: T22, T26. Features: F17
 ### T30 hc connection
 Depends on: T27. Features: F24
 - [x] T30.1 Framed protocol reader and writer, tested with recorded traffic
-- [ ] T30.2 Feature negotiation, credit flow and repaint after falling behind
+- [x] T30.2 Feature negotiation, credit flow and repaint after falling behind
 - [ ] T30.3 List, start, attach, end and events
 - [ ] T30.4 Guided installation with consent and SHA-256 check
-- [ ] T30.5 Fake hc server for tests
+- [x] T30.5 Fake hc server for tests
 
 **Done when:** heavy output in one session does not slow another.
 
