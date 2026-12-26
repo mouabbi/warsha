@@ -10,7 +10,7 @@ $files = @{
 }
 $target = Join-Path $PSScriptRoot '../target'
 $store = Join-Path $target "conpty-$version"
-if (-not (Test-Path "$store/OpenConsole.exe")) {
+if (-not (Test-Path "$store/complete")) {
     New-Item -ItemType Directory -Force $store | Out-Null
     $package = Join-Path $store 'package.zip'
     $name = 'microsoft.windows.console.conpty'
@@ -29,6 +29,7 @@ if (-not (Test-Path "$store/OpenConsole.exe")) {
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$store/$($file.Key)", $true)
         }
     } finally { $zip.Dispose() }
+    New-Item -ItemType File -Force "$store/complete" | Out-Null
 }
 foreach ($folder in 'debug', 'release') {
     $folder = Join-Path $target $folder

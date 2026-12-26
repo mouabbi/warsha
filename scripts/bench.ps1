@@ -114,7 +114,7 @@ Remove-Item $started.File
 [System.Windows.Forms.SendKeys]::SendWait('^cexit~')
 Wait-File $started.File 20
 $keys = (Get-Content -Raw $started.File | ConvertFrom-Json).keys_ms
-$results.keys = @($keys).Count
+$results.typed_keys = @($keys).Count
 $results.key_ms = Median $keys
 $results.slowest_key_ms = ($keys | Measure-Object -Maximum).Maximum
 Stop-Warsha $started

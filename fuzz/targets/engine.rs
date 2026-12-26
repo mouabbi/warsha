@@ -17,6 +17,7 @@ fuzz_target!(|data: &[u8]| {
         background: 0,
         cursor: 0xffffff,
         ansi: [0; 16],
+        keep_readable: true,
     };
     let mut engine = Engine::new(size(20, 6), 50, palette);
     // 0xff is never part of UTF-8 text: here it starts a command with two bytes.
