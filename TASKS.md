@@ -385,7 +385,7 @@ Depends on: T14. Features: F30, F32
 - [ ] T40.1 Read text, bitmap, PNG and file lists from the clipboard
 - [ ] T40.2 Save bitmaps as PNG away from the interface thread
 - [ ] T40.3 Accept dropped files, without confusing them with dragged panes
-- [ ] T40.4 Quote paths for PowerShell, cmd, bash and WSL; clean file names
+- [x] T40.4 Quote paths for PowerShell, cmd, bash and WSL; clean file names
 - [ ] T40.5 Delete old copies after 7 days
 
 **Done when:** names with spaces, quotes, accents, Arabic and emoji all paste correctly, and Enter is never sent.
@@ -438,7 +438,7 @@ Depends on: T10, T30. Features: F42, F43
 
 ### T52 Git service
 Depends on: T27
-- [ ] T52.1 Run Git with an argument list, time limit, output limit and cancel
+- [x] T52.1 Run Git with an argument list, time limit, output limit and cancel
 - [ ] T52.2 Read status, diff, branches and worktrees from machine-readable output
 - [ ] T52.3 Watch files and refresh only visible repositories
 - [ ] T52.4 Read remote repositories through the host connection
