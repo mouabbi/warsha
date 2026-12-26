@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use gpui_kit::{
     App, BorderStyle, Bounds, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign,
-    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, relative, rgb, size,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign, TextRun,
+    UnderlineStyle, Window, fill, font, outline, point, px, relative, rgb, size,
 };
 use warsha_term::engine::Size;
 use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
@@ -165,14 +165,6 @@ pub struct TerminalElement {
 impl TerminalElement {
     pub fn new(terminal: Entity<Terminal>) -> Self {
         Self { terminal }
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 
