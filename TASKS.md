@@ -294,7 +294,7 @@ Depends on: T24. Features: F15, F16
 
 ### T26 Settings
 Depends on: T25. Features: F07, F08, F16
-- [ ] T26.1 Settings file with version, migration and safe writing
+- [x] T26.1 Settings file with version, migration and safe writing
 - [ ] T26.2 Settings screen with Govi's sections and live changes
 - [ ] T26.3 Theme gallery with search and filter
 
@@ -302,7 +302,7 @@ Depends on: T25. Features: F07, F08, F16
 
 ### T27 Restore layouts
 Depends on: T22, T26. Features: F17
-- [ ] T27.1 Save the layout within 1 s of a change, keeping 3 older versions
+- [x] T27.1 Save the layout within 1 s of a change, keeping 3 older versions
 - [ ] T27.2 Restore windows, panes, folders and names, and run nothing
 - [ ] T27.3 Test a kill during saving, missing folders and removed drives
 
