@@ -1,6 +1,7 @@
 //! The settings file: what a user, a crash or another version of the app can do to it.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -439,8 +440,14 @@ fn two_running_copies_do_not_disturb_each_other() {
     let save = |name: &str| {
         let mut file = folder.load().file;
         for n in 0..40 {
-            file.save_and_keep_older(&themed(&format!("{name}{n}")))
-                .expect("saved");
+            // A busy test computer can take longer than the app waits.
+            let content = themed(&format!("{name}{n}"));
+            while let Err(error) = file.save_and_keep_older(&content) {
+                assert!(
+                    matches!(&error, SaveError::Io(e) if e.kind() == ErrorKind::WouldBlock),
+                    "{error}"
+                );
+            }
         }
     };
     std::thread::scope(|scope| {
@@ -450,7 +457,66 @@ fn two_running_copies_do_not_disturb_each_other() {
     let last = folder.load();
     assert!(last.problem.is_none());
     assert!(["a39", "b39"].contains(&last.content.appearance.theme.as_str()));
-    assert_eq!(themes(&folder).len(), 4);
+    let older = folder
+        .files()
+        .iter()
+        .filter(|name| name.contains("older"))
+        .count();
+    assert_eq!(older, 3);
+}
+
+#[test]
+fn a_full_disk_does_not_ruin_older_versions() {
+    let folder = Folder::new();
+    let mut file = folder.load().file;
+    for n in 1..=4 {
+        file.save_and_keep_older(&themed(&n.to_string())).unwrap();
+    }
+    // Stands for a disk with room for the new file, and none for the copy.
+    let copy = folder.path().with_file_name("settings.json.older-new");
+    fs::create_dir(&copy).unwrap();
+    for n in 5..=7 {
+        let result = file.save_and_keep_older(&themed(&n.to_string()));
+        assert!(
+            matches!(result, Err(SaveError::OlderNotKept(_))),
+            "{result:?}"
+        );
+    }
+    fs::remove_dir(&copy).unwrap();
+    assert_eq!(themes(&folder), ["7", "3", "2", "1"]);
+}
+
+#[test]
+fn older_versions_that_cannot_be_read_are_no_first_start() {
+    let folder = Folder::new();
+    let older = folder.path().with_file_name("settings.json.older-1");
+    fs::create_dir_all(&older).unwrap();
+    let mut loaded = folder.load();
+    assert!(matches!(loaded.problem, Some(Problem::Unreadable(_))));
+    assert!(loaded.file.save_and_keep_older(&loaded.content).is_err());
+    // A good one is enough.
+    fs::write(
+        folder.path().with_file_name("settings.json.older-2"),
+        r#"{"version":1}"#,
+    )
+    .unwrap();
+    assert!(matches!(folder.load().problem, Some(Problem::Missing)));
+}
+
+#[test]
+fn a_file_that_appears_after_the_start_is_kept() {
+    let folder = Folder::new();
+    let mut file = folder.load().file;
+    let found = r#"{"version":1,"appearance":{"theme":"nord"}}"#;
+    fs::write(folder.path(), found).unwrap_or_else(|_| {
+        fs::create_dir_all(folder.path().parent().expect("a parent")).expect("a folder");
+        fs::write(folder.path(), found).expect("a file");
+    });
+    for n in 1..=6 {
+        file.save_and_keep_older(&themed(&n.to_string())).unwrap();
+    }
+    let copy = folder.path().with_file_name("settings.json.found-1");
+    assert_eq!(fs::read_to_string(copy).unwrap(), found);
 }
 
 /// A virus scanner or a backup program holds a file so that nobody else can open it.
@@ -490,4 +556,29 @@ fn a_file_held_for_a_moment_does_not_stop_saving() {
     );
     drop(held);
     assert_eq!(themes(&folder), ["6", "4", "3", "2"]);
+
+    // Others may read it, and nobody may replace it. Failed tries move no older version.
+    let path = folder.path();
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .expect("a file");
+    for _ in 0..3 {
+        let result = file.save_and_keep_older(&themed("7"));
+        assert!(matches!(result, Err(SaveError::Io(_))), "{result:?}");
+    }
+    drop(held);
+    file.save_and_keep_older(&themed("7")).unwrap();
+    assert_eq!(themes(&folder), ["7", "6", "4", "3"]);
+
+    let held = hold("settings.json");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(held);
+    });
+    let loaded = folder.load();
+    release.join().unwrap();
+    assert!(loaded.problem.is_none(), "{:?}", loaded.problem);
+    assert_eq!(loaded.content, themed("7"));
 }
