@@ -31,9 +31,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu
+            unpack: tarfile
             file: herdr-core-linux-x86_64.tar.gz
             sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
           - os: windows
+            unpack: zipfile
             file: herdr-core-windows-x86_64.zip
             sha256: 453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723
     steps:
@@ -45,7 +47,7 @@ jobs:
           mkdir hc && cd hc
           curl -fsSL "$HC/${{ matrix.file }}" -o "${{ matrix.file }}"
           echo "${{ matrix.sha256 }}  ${{ matrix.file }}" | sha256sum -c -
-          case "${{ matrix.file }}" in *.zip) unzip -q ./*.zip ;; *) tar -xzf ./*.tar.gz ;; esac
+          python -m "${{ matrix.unpack }}" -e "${{ matrix.file }}" .
           find . -type f | head -50
       - name: Record a session
         run: |
