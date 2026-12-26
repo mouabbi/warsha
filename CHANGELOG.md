@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings file with a version, safe writing and recovery. No screen for it yet.
 - Split layouts: split, close, resize, equalize, zoom, undo, focus by direction and docking,
   as rules without a window.
 - Govi's nine themes and its interface colours. No window uses them yet.
