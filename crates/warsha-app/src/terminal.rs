@@ -368,5 +368,6 @@ fn palette() -> Palette {
         background: theme.background.value(),
         cursor: theme.foreground.value(),
         ansi: theme.palette.map(|color| color.value()),
+        keep_readable: true,
     }
 }
