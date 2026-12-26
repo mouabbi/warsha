@@ -3,9 +3,11 @@
 //! The rules follow Govi's `SplitTree.swift`, MIT License; see NOTICE. A layout only knows pane
 //! numbers. It never starts, moves or ends a program.
 
+mod dock;
 mod history;
 mod tree;
 
+pub use dock::DropZone;
 pub use history::{History, Snapshot};
 pub use tree::{Divider, DividerId, Layout, LayoutError};
 
