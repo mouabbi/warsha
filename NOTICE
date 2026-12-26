@@ -11,7 +11,8 @@ Ghostty contributors.
 Bundled fonts, themes and icons are listed here when they are added.
 
 Ported from Govi so far: the interface colour formula and the nine theme
-presets (crates/warsha-core/src/theme). Govi's licence:
+presets (crates/warsha-core/src/theme), and the split layout rules
+(crates/warsha-core/src/layout), which Govi has from Ghostty. Govi's licence:
 
 MIT License
 

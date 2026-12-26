@@ -36,3 +36,4 @@ the maintainer.
 | 2026-12-26 | OSC 9;9 | Read as the current folder | It is how PowerShell and cmd report their folder in Windows Terminal; shown as a message it would be wrong |
 | 2026-12-26 | Fuzzing | Runs on GitHub: 10 minutes each week, and when the status reader changes | It needs a nightly compiler, which the project does not use elsewhere |
 | 2026-12-26 | OSC 9 with a ConEmu number | Never shown as a message, even when incomplete, such as `9;4` | Govi shows incomplete ones; on Windows they are commands, not texts |
+| 2026-12-26 | Undo of a layout | Undo never ends a program by itself: it returns the old layout, and the app asks before it closes a pane that is missing there. 50 steps are kept | Govi ends such a program after 5 s, but SPEC goal 4 says nothing important is lost |
