@@ -5,7 +5,7 @@ mod fake_hc;
 use fake_hc::{FakeHc, WINDOW};
 use serde_json::{Value, json};
 use warsha_session::hc::client::{Attach, Client, ClientError, Event, StreamId};
-use warsha_session::hc::wire::{Body, Frame, RPC};
+use warsha_session::hc::wire::{Body, Frame, MAX_PAYLOAD, RPC, WireError};
 
 struct Pair {
     client: Client,
@@ -27,7 +27,9 @@ impl Pair {
     fn exchange(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         loop {
-            self.hc.receive(&self.client.outgoing());
+            while let Some(bytes) = self.client.outgoing() {
+                self.hc.receive(&bytes);
+            }
             let Some(bytes) = self.hc.next() else {
                 return events;
             };
@@ -38,7 +40,7 @@ impl Pair {
     }
 
     fn attach(&mut self) -> StreamId {
-        self.client.attach(&attach("t7"));
+        self.client.attach(&attach("t7")).expect("a short call");
         match self.exchange().as_slice() {
             [
                 Event::Answer {
@@ -63,6 +65,11 @@ fn attach(terminal: &str) -> Attach {
     }
 }
 
+/// All bytes that the client has to send.
+fn drain(client: &mut Client) -> Vec<u8> {
+    std::iter::from_fn(|| client.outgoing()).flatten().collect()
+}
+
 /// How many bytes of a stream came.
 fn bytes(events: &[Event], stream: StreamId) -> usize {
     let of_stream = |e: &Event| match e {
@@ -84,8 +91,9 @@ fn params(hc: &FakeHc, method: &str) -> Value {
 fn an_unsuitable_hc_is_refused() {
     let greet = |hc: FakeHc| {
         let (mut client, mut hc) = (Client::default(), hc);
-        hc.receive(&client.outgoing());
-        client.receive(&hc.next().expect("an answer"), |_| {})
+        hc.receive(&drain(&mut client));
+        let sent: Vec<u8> = std::iter::from_fn(|| hc.next()).flatten().collect();
+        client.receive(&sent, |_| {})
     };
     let fake = FakeHc::default;
     for version in ["0.1.23", "0.1.24", "0.2.0-beta", "1.0.0"] {
@@ -97,36 +105,75 @@ fn an_unsuitable_hc_is_refused() {
         };
         assert_eq!(greet(FakeHc { version, ..fake() }), Err(refused));
     }
+    let Err(ClientError::Refused(error)) = greet(FakeHc {
+        generation: 2,
+        ..fake()
+    }) else {
+        panic!("accepted");
+    };
     assert_eq!(
-        greet(FakeHc {
-            generation: 2,
-            ..fake()
-        }),
-        Err(ClientError::Generation(2))
+        (error.kind.as_str(), error.message.as_str()),
+        ("unsupported_generation", "another generation")
     );
     let plain = greet(FakeHc {
         features: vec!["framed", "attach"],
         ..fake()
     });
     assert!(matches!(plain, Err(ClientError::Unexpected(_))));
-    let shell = Client::default().receive(b"bash: hc: command not found\n", |_| {});
-    assert_eq!(shell, Err(ClientError::Unexpected("this is not hc")));
+
+    let answer = |result: &str| {
+        let line = format!("{{\"id\":0,\"result\":{result}}}\n");
+        Client::default().receive(line.as_bytes(), |_| {})
+    };
+    let features = r#""features":["attach","events"]"#;
+    let other = answer(&format!(
+        r#"{{"generation":2,"version":"9.0.0","framed":true,{features}}}"#
+    ));
+    assert_eq!(other, Err(ClientError::Generation(2)));
+    let lines = answer(&format!(
+        r#"{{"generation":1,"version":"9.0.0","framed":false,{features}}}"#
+    ));
+    assert_eq!(lines, Err(ClientError::Unexpected("no framed mode")));
+}
+
+#[test]
+fn a_login_shell_may_print_something_first() {
+    let banner = "Welcome!\n{\"id\": 7}\n\nLast login: today\r\n";
+    Pair::new(FakeHc {
+        banner,
+        ..FakeHc::default()
+    });
+
+    // Something else than hc does not get endless attention.
+    let mut client = Client::default();
+    let results: Vec<_> = (0..100)
+        .map(|_| client.receive(&b"yes\n".repeat(500), |_| {}))
+        .collect();
+    assert!(results.contains(&Err(ClientError::Unexpected("this is not hc"))));
 }
 
 #[test]
 fn options_are_used_only_when_hc_has_them() {
+    let sent = |pair: &Pair| pair.hc.received.last().expect("a frame").body.clone();
+    let size = || Body::SizeControl {
+        cols: 90,
+        rows: 25,
+        leads: true,
+    };
+    let reply = b"\x1b[1;1R";
+
     let mut old = Pair::new(FakeHc {
         features: vec!["attach", "events"],
         ..FakeHc::default()
     });
     let stream = old.attach();
     assert_eq!(params(&old.hc, "terminal.attach").get("size_control"), None);
-    old.client.automatic_input(stream, b"\x1b[1;1R");
-    old.exchange();
-    let sent = &old.hc.received.last().expect("a frame").body;
+    old.client.automatic_input(stream, reply);
+    old.hc.control(1, size());
+    assert_eq!(old.exchange(), [], "a size that was not agreed on");
     assert_eq!(
-        *sent,
-        Body::Data(b"\x1b[1;1R".to_vec()),
+        sent(&old),
+        Body::Data(reply.to_vec()),
         "an old hc loses the other kind"
     );
 
@@ -137,15 +184,8 @@ fn options_are_used_only_when_hc_has_them() {
     });
     let stream = new.attach();
     assert_eq!(params(&new.hc, "terminal.attach")["size_control"], true);
-    new.client.automatic_input(stream, b"\x1b[1;1R");
-    new.hc.control(
-        1,
-        Body::SizeControl {
-            cols: 90,
-            rows: 25,
-            leads: true,
-        },
-    );
+    new.client.automatic_input(stream, reply);
+    new.hc.control(1, size());
     assert_eq!(
         new.exchange(),
         [Event::Size {
@@ -155,8 +195,145 @@ fn options_are_used_only_when_hc_has_them() {
             leads: true
         }]
     );
-    let sent = &new.hc.received.last().expect("a frame").body;
-    assert_eq!(*sent, Body::AutomaticInput(b"\x1b[1;1R".to_vec()));
+    assert_eq!(sent(&new), Body::AutomaticInput(reply.to_vec()));
+
+    // Between us and the terminal, a second and older hc may not have the option.
+    new.client.attach(&attach("old/t7")).unwrap();
+    let bytes = drain(&mut new.client);
+    assert!(!bytes.is_empty());
+    let answer = json!({ "id": 2, "result": { "channel": 9, "automatic_input": false } });
+    let mut frame = Vec::new();
+    Frame::new(RPC, Body::Data(answer.to_string().into()))
+        .write(&mut frame)
+        .unwrap();
+    let mut far = None;
+    new.client
+        .receive(&frame, |event| {
+            if let Event::Answer { stream, .. } = event {
+                far = stream;
+            }
+        })
+        .unwrap();
+    new.client.automatic_input(far.expect("a stream"), b"x");
+    let mut expected = Vec::new();
+    Frame::new(9, Body::Data(b"x".to_vec()))
+        .write(&mut expected)
+        .unwrap();
+    assert_eq!(drain(&mut new.client), expected);
+}
+
+#[test]
+fn an_event_before_the_answer_is_not_lost() {
+    let event = br#"{"method":"event","params":{"seq":1,"type":"finished"}}"#;
+    let mut pair = Pair::new(FakeHc {
+        early_event: Some(event),
+        ..FakeHc::default()
+    });
+    let terminal = pair.client.attach(&attach("t7")).unwrap();
+    let events = pair.client.subscribe().unwrap();
+    let got = pair.exchange();
+    let [
+        Event::Answer { call: first, .. },
+        Event::Answer {
+            call,
+            stream: Some(stream),
+            ..
+        },
+        Event::Output(from, bytes),
+    ] = got.as_slice()
+    else {
+        panic!("{got:?}");
+    };
+    assert_eq!(
+        (*first, *call, from, bytes.as_slice()),
+        (terminal, events, stream, &event[..])
+    );
+
+    // What nobody asked for is no output of ours.
+    let mut frame = Vec::new();
+    Frame::new(50, Body::Data(b"?".to_vec()))
+        .write(&mut frame)
+        .unwrap();
+    pair.client.receive(&frame, |e| panic!("{e:?}")).unwrap();
+
+    // And there is a limit.
+    pair.client.subscribe().unwrap();
+    let mut flood = Vec::new();
+    Frame::new(50, Body::Data(vec![0; WINDOW + 1]))
+        .write(&mut flood)
+        .unwrap();
+    assert!(pair.client.receive(&flood, |_| {}).is_err());
+}
+
+#[test]
+fn calls_and_sizes_reach_hc_as_they_are() {
+    let mut pair = Pair::new(FakeHc::default());
+    let stream = pair.attach();
+    let expected =
+        json!({ "terminal": "t7", "cols": 100, "rows": 30, "history": 1000, "resumed": false });
+    assert_eq!(params(&pair.hc, "terminal.attach"), expected);
+    pair.client
+        .attach(&Attach {
+            resumed: true,
+            ..attach("t7")
+        })
+        .unwrap();
+    pair.exchange();
+    assert_eq!(params(&pair.hc, "terminal.attach")["resumed"], true);
+    pair.client.subscribe().unwrap();
+    pair.exchange();
+    assert_eq!(params(&pair.hc, "events.subscribe"), json!({}));
+
+    pair.hc.received.clear();
+    pair.client.resize(stream, 90, 25);
+    pair.client.focus(stream, true);
+    pair.client.focus(stream, false);
+    pair.exchange();
+    let bodies: Vec<_> = pair.hc.received.iter().map(|f| f.body.clone()).collect();
+    let resize = Body::Resize { cols: 90, rows: 25 };
+    assert_eq!(bodies, [resize, Body::Focus(true), Body::Focus(false)]);
+}
+
+#[test]
+fn wrong_channels_end_the_connection() {
+    for channel in [json!(0), json!(1), json!(null), json!(1u64 << 32)] {
+        let mut pair = Pair::new(FakeHc::default());
+        pair.attach();
+        pair.client.subscribe().unwrap();
+        let answer = json!({ "id": 2, "result": { "channel": channel } }).to_string();
+        let mut frame = Vec::new();
+        Frame::new(RPC, Body::Data(answer.into()))
+            .write(&mut frame)
+            .unwrap();
+        let result = pair.client.receive(&frame, |_| {});
+        assert!(
+            matches!(result, Err(ClientError::Unexpected(_))),
+            "{channel}"
+        );
+    }
+}
+
+#[test]
+fn a_call_that_is_too_long_is_refused_and_the_rest_goes_on() {
+    let mut pair = Pair::new(FakeHc::default());
+    let long = json!({ "text": "x".repeat(MAX_PAYLOAD) });
+    assert_eq!(pair.client.call("doc.set", long), Err(WireError::TooLong));
+    pair.attach();
+}
+
+#[test]
+fn a_stream_of_an_old_connection_is_not_one_of_the_new() {
+    let mut old = Pair::new(FakeHc::default());
+    let before = old.attach();
+    let mut new = Pair::new(FakeHc::default());
+    let after = new.attach();
+    assert_ne!(before, after);
+    assert!(
+        !new.client.input(before, b"rm -r x\r"),
+        "the app must know that nobody got it"
+    );
+    assert_eq!(drain(&mut new.client), b"");
+    assert!(new.client.input(after, b"ls\r"));
 }
 
 #[test]
@@ -169,7 +346,7 @@ fn heavy_output_in_one_session_does_not_slow_another() {
 
     // The heavy one is stuck, and nothing else is.
     pair.hc.output(2, b"hello");
-    let call = pair.client.call("terminal.list", json!({}));
+    let call = pair.client.call("terminal.list", json!({})).unwrap();
     let events = pair.exchange();
     assert_eq!(bytes(&events, light), 5);
     assert!(
@@ -233,15 +410,15 @@ fn output_is_confirmed_in_steps_and_never_twice() {
     pair.hc.output(1, &[b'x'; 65_536]);
     pair.exchange();
     pair.client.consumed(stream, 65_535);
-    assert!(pair.client.outgoing().is_empty());
+    assert_eq!(pair.client.outgoing(), None);
     pair.client.consumed(stream, 1_000_000);
     let mut credit = Vec::new();
     Frame::new(1, Body::Credit(65_536))
         .write(&mut credit)
         .unwrap();
-    assert_eq!(pair.client.outgoing(), credit);
+    assert_eq!(drain(&mut pair.client), credit);
     pair.client.consumed(stream, 65_536);
-    assert!(pair.client.outgoing().is_empty());
+    assert_eq!(pair.client.outgoing(), None);
 }
 
 #[test]
@@ -261,33 +438,49 @@ fn a_flood_without_permission_ends_the_connection() {
 
 #[test]
 fn closing_is_quiet_and_an_end_has_its_reason() {
-    let mut pair = Pair::new(FakeHc::default());
+    let features = vec!["attach", "events", "size_control"];
+    let mut pair = Pair::new(FakeHc {
+        features,
+        ..FakeHc::default()
+    });
     let (first, second) = (pair.attach(), pair.attach());
-    // Output that was on its way when we closed the stream is dropped.
+    // What was on its way when we closed the stream is dropped.
     let mut late = Vec::new();
     Frame::new(1, Body::Data(b"late".to_vec()))
         .write(&mut late)
         .unwrap();
+    Frame::new(
+        1,
+        Body::SizeControl {
+            cols: 1,
+            rows: 1,
+            leads: true,
+        },
+    )
+    .write(&mut late)
+    .unwrap();
     pair.client.close(first);
     pair.client.close(first);
-    pair.client.input(first, b"x");
+    assert!(!pair.client.input(first, b"x"));
     pair.client.receive(&late, |e| panic!("{e:?}")).unwrap();
     assert_eq!(pair.exchange(), [Event::Closed(first, Value::Null)]);
     let closes = pair.hc.received.iter().filter(|f| f.channel == 1).count();
     assert_eq!(closes, 1);
 
+    pair.hc.output(2, b"bye");
     pair.hc
-        .close(2, r#"{"reason":"exited","exit_code":3,"signal":null}"#);
+        .exit(2, r#"{"reason":"exited","exit_code":3,"signal":null}"#);
     let reason = json!({ "reason": "exited", "exit_code": 3, "signal": null });
-    assert_eq!(pair.exchange(), [Event::Closed(second, reason)]);
-    pair.client.input(second, b"x");
-    assert!(pair.client.outgoing().is_empty());
+    let bye = Event::Output(second, b"bye".to_vec());
+    assert_eq!(pair.exchange(), [bye, Event::Closed(second, reason)]);
+    assert!(!pair.client.input(second, b"x"));
+    assert_eq!(pair.client.outgoing(), None);
 }
 
 #[test]
 fn a_refused_call_says_why() {
     let mut pair = Pair::new(FakeHc::default());
-    let call = pair.client.attach(&attach("t999"));
+    let call = pair.client.attach(&attach("t999")).unwrap();
     let events = pair.exchange();
     let [
         Event::Answer {
@@ -308,17 +501,75 @@ fn a_refused_call_says_why() {
 }
 
 #[test]
-fn a_big_paste_arrives_whole_and_in_pieces() {
+fn a_big_paste_arrives_whole_and_lets_others_through() {
     let mut pair = Pair::new(FakeHc::default());
-    let stream = pair.attach();
+    let (pasted, typed) = (pair.attach(), pair.attach());
     let paste: Vec<u8> = (0..200_000u32).map(|n| n as u8).collect();
-    pair.client.input(stream, &paste);
+    pair.hc.received.clear();
+    assert!(pair.client.input(pasted, &paste));
+    assert!(pair.client.input(pasted, b"\r"));
+    assert!(pair.client.input(typed, b"y"));
+    pair.client.call("terminal.list", json!({})).unwrap();
     pair.exchange();
-    let pieces: Vec<_> = pair.hc.received.iter().filter(|f| f.channel == 1).collect();
-    assert_eq!(pieces.len(), 4);
-    let data = |f: &&Frame| match &f.body {
-        Body::Data(bytes) => bytes.clone(),
-        other => panic!("{other:?}"),
+    let channels: Vec<_> = pair.hc.received.iter().map(|f| f.channel).collect();
+    assert_eq!(channels[0], RPC);
+    let key = channels.iter().position(|c| *c == 2).expect("the key");
+    assert!(
+        key <= 2,
+        "the key waits for one piece at most: {channels:?}"
+    );
+    let data = |f: &Frame| match &f.body {
+        Body::Data(bytes) if f.channel == 1 => bytes.clone(),
+        _ => vec![],
     };
-    assert_eq!(pieces.iter().flat_map(data).collect::<Vec<_>>(), paste);
+    let got: Vec<u8> = pair.hc.received.iter().flat_map(data).collect();
+    assert_eq!(got, [&paste[..], b"\r"].concat());
+}
+
+/// What a real hc sent: see `hc_wire.rs`.
+#[test]
+fn recorded_sessions_give_the_right_events() {
+    for recorded in [
+        &include_bytes!("data/hc-0.1.23-ubuntu.bin")[..],
+        &include_bytes!("data/hc-0.1.23-windows.bin")[..],
+    ] {
+        let mut client = Client::default();
+        let line = recorded.iter().position(|b| *b == b'\n').expect("a line") + 1;
+        let mut events = Vec::new();
+        client
+            .receive(&recorded[..line], |e| events.push(e))
+            .unwrap();
+        // The calls of the recorder, in its order.
+        client.subscribe().unwrap();
+        client.call("terminal.run", json!({})).unwrap();
+        client.attach(&attach("t1")).unwrap();
+        client.attach(&attach("t999")).unwrap();
+        client.call("terminal.list", json!({})).unwrap();
+        client
+            .receive(&recorded[line..], |e| events.push(e))
+            .unwrap();
+        assert_eq!(
+            events[0],
+            Event::Ready {
+                version: "0.1.23".into()
+            }
+        );
+        let answers = events.iter().filter_map(|e| match e {
+            Event::Answer { result, stream, .. } => Some((result.is_ok(), stream.is_some())),
+            _ => None,
+        });
+        let expected = [
+            (true, true),
+            (true, false),
+            (true, true),
+            (false, false),
+            (true, false),
+        ];
+        assert_eq!(answers.collect::<Vec<_>>(), expected);
+        let ends = events.iter().filter_map(|e| match e {
+            Event::Closed(_, reason) => Some(reason["exit_code"].clone()),
+            _ => None,
+        });
+        assert_eq!(ends.collect::<Vec<_>>(), [3]);
+    }
 }

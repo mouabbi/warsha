@@ -14,6 +14,8 @@ const CHUNK: usize = 16 * 1024;
 pub struct Stream {
     pending: VecDeque<u8>,
     credit: usize,
+    /// The program ended: this reason follows its last output.
+    ending: Option<String>,
 }
 
 pub struct FakeHc {
@@ -28,6 +30,12 @@ pub struct FakeHc {
     pub control: VecDeque<Vec<u8>>,
     pub streams: BTreeMap<u32, Stream>,
     pub turn: u32,
+    /// Never used twice on a connection.
+    pub last_channel: u32,
+    /// Sent as an event before the next answer to `events.subscribe`, as the real one can.
+    pub early_event: Option<&'static [u8]>,
+    /// What a login shell prints first.
+    pub banner: &'static str,
 }
 
 impl Default for FakeHc {
@@ -43,6 +51,9 @@ impl Default for FakeHc {
             control: VecDeque::new(),
             streams: BTreeMap::new(),
             turn: 0,
+            last_channel: 0,
+            early_event: None,
+            banner: "",
         }
     }
 }
@@ -60,11 +71,18 @@ impl FakeHc {
                 (&json!("hello"), &json!(true))
             );
             self.greeted = true;
-            let result = json!({
-                "generation": self.generation, "version": self.version, "framed": true,
-                "core": {}, "methods": [], "features": self.features,
-            });
-            let answer = json!({ "jsonrpc": "2.0", "id": hello["id"], "result": result });
+            let mut answer = json!({ "jsonrpc": "2.0", "id": hello["id"] });
+            if hello["params"]["generation"] == self.generation {
+                answer["result"] = json!({
+                    "generation": self.generation, "version": self.version, "framed": true,
+                    "core": {}, "methods": [], "features": self.features,
+                });
+            } else {
+                let data = json!({ "kind": "unsupported_generation" });
+                answer["error"] =
+                    json!({ "code": -32000, "message": "another generation", "data": data });
+            }
+            self.control.push_back(self.banner.into());
             self.control.push_back(format!("{answer}\n").into_bytes());
         }
         while let Some(frame) = self.reader.frame().expect("a valid frame") {
@@ -84,7 +102,7 @@ impl FakeHc {
                 let request: Value = serde_json::from_slice(message).expect("JSON");
                 self.call(&request);
             }
-            Body::Close(_) => self.close(frame.channel, ""),
+            Body::Close(_) => self.close(frame.channel),
             _ => {}
         }
         self.received.push(frame);
@@ -99,14 +117,24 @@ impl FakeHc {
                     json!({ "code": -32000, "message": "no terminal t999", "data": data });
             }
             "terminal.attach" | "events.subscribe" => {
-                let channel = self.streams.keys().last().map_or(1, |c| c + 1);
+                self.last_channel += 1;
+                let channel = self.last_channel;
                 let stream = Stream {
                     credit: WINDOW,
                     ..Stream::default()
                 };
                 self.streams.insert(channel, stream);
-                let automatic = self.features.contains(&"automatic_input");
-                answer["result"] = json!({ "channel": channel, "automatic_input": automatic });
+                answer["result"] = json!({ "channel": channel });
+                for option in ["automatic_input", "size_control"] {
+                    answer["result"][option] = self.features.contains(&option).into();
+                }
+                let early = request["method"] == "events.subscribe";
+                if let Some(event) = self.early_event.take_if(|_| early) {
+                    self.control(channel, Body::Data(event.to_vec()));
+                    self.streams
+                        .entry(channel)
+                        .and_modify(|s| s.credit -= event.len());
+                }
             }
             _ => answer["result"] = json!({}),
         }
@@ -135,15 +163,31 @@ impl FakeHc {
         }
     }
 
-    pub fn close(&mut self, channel: u32, reason: &str) {
+    fn close(&mut self, channel: u32) {
         self.streams.remove(&channel);
-        self.control(channel, Body::Close(reason.into()));
+        self.control(channel, Body::Close(Vec::new()));
+    }
+
+    /// The program ends. Its last output goes out first.
+    pub fn exit(&mut self, channel: u32, reason: &str) {
+        self.streams.get_mut(&channel).expect("a stream").ending = Some(reason.into());
     }
 
     /// The next bytes on the wire: answers first, then one piece of each stream in turn.
     pub fn next(&mut self) -> Option<Vec<u8>> {
         if let Some(bytes) = self.control.pop_front() {
             return Some(bytes);
+        }
+        let ended = |s: &Stream| s.pending.is_empty() && s.ending.is_some();
+        let ended = self
+            .streams
+            .iter()
+            .find(|(_, s)| ended(s))
+            .map(|(channel, _)| *channel);
+        if let Some(channel) = ended {
+            let reason = self.streams.remove(&channel)?.ending?;
+            self.control(channel, Body::Close(reason.into()));
+            return self.control.pop_front();
         }
         let ready = |(_, s): &(&u32, &Stream)| s.credit > 0 && !s.pending.is_empty();
         let channels: Vec<u32> = self.streams.iter().filter(ready).map(|(c, _)| *c).collect();

@@ -1,7 +1,8 @@
 //! Our side of a connection to hc, as bytes only: the caller moves them between [`Client`] and
 //! `hc connect`, a pipe or a socket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
@@ -16,15 +17,28 @@ pub const OLDEST: [u64; 3] = [0, 1, 23];
 const WINDOW: usize = 256 * 1024;
 /// Confirm in steps, so that a slow trickle of output does not cost a frame each time.
 const CONFIRM: usize = WINDOW / 4;
-/// Input goes out in pieces, so that nothing else waits behind a big paste.
+/// Input goes out in pieces, so that other terminals do not wait behind a big paste.
 const PIECE: usize = 64 * 1024;
+/// How much a login shell may print before hc answers.
+const BANNER: usize = 64 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CallId(u64);
+/// Counts the connections of this process.
+static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 
-/// One attached terminal, or the events.
+/// Names one call, also among several connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct StreamId(u32);
+pub struct CallId {
+    connection: u64,
+    number: u64,
+}
+
+/// One attached terminal, or the events. hc counts its channels from 1 on every connection. The
+/// connection is part of the name, so that input for an old one cannot reach another terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StreamId {
+    connection: u64,
+    channel: u32,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -64,6 +78,8 @@ pub struct CallError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClientError {
     Wire(WireError),
+    /// hc refused the connection.
+    Refused(CallError),
     /// Something else than hc answered, or hc broke its protocol.
     Unexpected(&'static str),
     /// hc speaks another protocol generation.
@@ -84,6 +100,7 @@ impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Wire(error) => error.fmt(f),
+            Self::Refused(error) => write!(f, "hc refused the connection: {}", error.message),
             Self::Unexpected(what) => write!(f, "unexpected answer from hc: {what}"),
             Self::Generation(theirs) => {
                 write!(
@@ -126,20 +143,32 @@ struct Stream {
     /// Given out, and not handled yet.
     waiting: usize,
     automatic_input: bool,
+    size_control: bool,
     /// We closed it, and wait for the answer.
     closing: bool,
 }
 
 #[derive(Debug)]
 pub struct Client {
+    connection: u64,
     reader: Reader,
-    outgoing: Vec<u8>,
+    /// Lines before the answer to `hello`, in bytes.
+    skipped: usize,
     /// Empty until hc answered `hello`.
     features: Option<Vec<String>>,
     last_call: u64,
     /// Calls without an answer, and whether they open a stream.
-    calls: BTreeMap<CallId, bool>,
-    streams: BTreeMap<StreamId, Stream>,
+    calls: BTreeMap<u64, bool>,
+    streams: BTreeMap<u32, Stream>,
+    /// Frames of channels that a waiting call may have opened: hc can send the first event
+    /// before its answer.
+    early: Vec<Frame>,
+    /// Calls and confirmations, which go out first.
+    urgent: Vec<u8>,
+    /// Input and sizes, in the order of each stream.
+    queues: BTreeMap<u32, VecDeque<Vec<u8>>>,
+    /// The stream that sent last.
+    turn: u32,
 }
 
 impl Default for Client {
@@ -149,20 +178,38 @@ impl Default for Client {
             "params": { "framed": true, "generation": GENERATION },
         });
         Self {
+            connection: CONNECTIONS.fetch_add(1, Ordering::Relaxed),
             reader: Reader::default(),
-            outgoing: format!("{hello}\n").into_bytes(),
+            skipped: 0,
             features: None,
             last_call: 0,
             calls: BTreeMap::new(),
             streams: BTreeMap::new(),
+            early: Vec::new(),
+            urgent: format!("{hello}\n").into_bytes(),
+            queues: BTreeMap::new(),
+            turn: 0,
         }
     }
 }
 
 impl Client {
-    /// The bytes to send to hc now. Ask after every other call.
-    pub fn outgoing(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.outgoing)
+    /// The next bytes to send to hc, or nothing. Send them, and ask again until nothing is left,
+    /// after every other call. Streams take turns, so that no terminal waits for a paste into
+    /// another one.
+    pub fn outgoing(&mut self) -> Option<Vec<u8>> {
+        if !self.urgent.is_empty() {
+            return Some(std::mem::take(&mut self.urgent));
+        }
+        let after = self.queues.range(self.turn.saturating_add(1)..).next();
+        let channel = *after.or_else(|| self.queues.iter().next())?.0;
+        self.turn = channel;
+        let queue = self.queues.get_mut(&channel)?;
+        let bytes = queue.pop_front();
+        if queue.is_empty() {
+            self.queues.remove(&channel);
+        }
+        bytes
     }
 
     /// Takes bytes that hc sent, cut anywhere.
@@ -172,26 +219,31 @@ impl Client {
         mut emit: impl FnMut(Event),
     ) -> Result<(), ClientError> {
         self.reader.push(bytes);
-        if self.features.is_none() {
+        while self.features.is_none() {
             let Some(line) = self.reader.line()? else {
                 return Ok(());
             };
-            emit(self.hello(&line)?);
+            // A login shell can print its own lines first.
+            match serde_json::from_slice::<Value>(&line) {
+                Ok(answer) if answer["id"] == 0 => emit(self.hello(&answer)?),
+                _ => {
+                    self.skipped += line.len() + 1;
+                    if self.skipped > BANNER {
+                        return Err(ClientError::Unexpected("this is not hc"));
+                    }
+                }
+            }
         }
         while let Some(frame) = self.reader.frame()? {
-            if let Some(event) = self.frame(frame)? {
-                emit(event);
-            }
+            self.frame(frame, &mut emit)?;
         }
         Ok(())
     }
 
-    fn hello(&mut self, line: &[u8]) -> Result<Event, ClientError> {
+    fn hello(&mut self, answer: &Value) -> Result<Event, ClientError> {
         let unexpected = ClientError::Unexpected;
-        let answer: Value =
-            serde_json::from_slice(line).map_err(|_| unexpected("this is not hc"))?;
-        if answer["error"]["data"]["kind"] == "unsupported_generation" {
-            return Err(unexpected("hc does not support our protocol generation"));
+        if let Some(error) = answer.get("error") {
+            return Err(ClientError::Refused(CallError::read(error)));
         }
         let hello = &answer["result"];
         let generation = hello["generation"]
@@ -231,12 +283,12 @@ impl Client {
     }
 
     /// Calls a method of hc's API. Not for the two methods that open a stream, which have their
-    /// own functions. Only after [`Event::Ready`].
-    pub fn call(&mut self, method: &str, params: Value) -> CallId {
+    /// own functions. Only after [`Event::Ready`]. A call of more than 16 MiB is refused.
+    pub fn call(&mut self, method: &str, params: Value) -> Result<CallId, WireError> {
         self.request(method, params, false)
     }
 
-    pub fn attach(&mut self, attach: &Attach) -> CallId {
+    pub fn attach(&mut self, attach: &Attach) -> Result<CallId, WireError> {
         let Attach {
             terminal,
             cols,
@@ -256,183 +308,243 @@ impl Client {
 
     /// Asks for all changes. The answer has the list of terminals now, and the stream gives
     /// one JSON message on each line.
-    pub fn subscribe(&mut self) -> CallId {
+    pub fn subscribe(&mut self) -> Result<CallId, WireError> {
         self.request("events.subscribe", json!({}), true)
     }
 
-    fn request(&mut self, method: &str, params: Value, opens: bool) -> CallId {
+    fn request(&mut self, method: &str, params: Value, opens: bool) -> Result<CallId, WireError> {
         debug_assert!(self.features.is_some(), "a call before hc is ready");
-        self.last_call += 1;
-        let id = CallId(self.last_call);
-        self.calls.insert(id, opens);
-        let message = json!({ "jsonrpc": "2.0", "id": id.0, "method": method, "params": params });
-        self.send(RPC, Body::Data(message.to_string().into_bytes()));
-        id
+        let number = self.last_call + 1;
+        let message = json!({ "jsonrpc": "2.0", "id": number, "method": method, "params": params });
+        let body = Body::Data(message.to_string().into_bytes());
+        Frame::new(RPC, body).write(&mut self.urgent)?;
+        self.last_call = number;
+        self.calls.insert(number, opens);
+        Ok(CallId {
+            connection: self.connection,
+            number,
+        })
     }
 
-    fn send(&mut self, channel: u32, body: Body) {
-        // Only a call of more than 16 MiB is refused. It then stays without an answer.
-        let sent = Frame::new(channel, body).write(&mut self.outgoing);
-        debug_assert!(sent.is_ok(), "a call that is too long");
-    }
-
-    fn frame(&mut self, frame: Frame) -> Result<Option<Event>, ClientError> {
+    fn frame(&mut self, frame: Frame, emit: &mut impl FnMut(Event)) -> Result<(), ClientError> {
         if frame.channel == RPC {
             let Body::Data(message) = frame.body else {
-                return Ok(None);
+                return Ok(());
             };
-            return self.answer(&message);
+            return self.answer(&message, emit);
         }
-        let id = StreamId(frame.channel);
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return Ok(None);
+        let id = StreamId {
+            connection: self.connection,
+            channel: frame.channel,
         };
-        Ok(match frame.body {
+        let Some(stream) = self.streams.get_mut(&frame.channel) else {
+            return self.keep_early(frame);
+        };
+        match frame.body {
             Body::Data(bytes) => {
                 let Some(credit) = stream.credit.checked_sub(bytes.len()) else {
                     return Err(ClientError::Unexpected("more output than we allowed"));
                 };
                 stream.credit = credit;
-                if stream.closing {
-                    return Ok(None);
+                if !stream.closing {
+                    stream.waiting += bytes.len();
+                    emit(Event::Output(id, bytes));
                 }
-                stream.waiting += bytes.len();
-                Some(Event::Output(id, bytes))
             }
-            Body::SizeControl { cols, rows, leads } if !stream.closing => Some(Event::Size {
-                stream: id,
-                cols,
-                rows,
-                leads,
-            }),
+            Body::SizeControl { cols, rows, leads } if stream.size_control && !stream.closing => {
+                emit(Event::Size {
+                    stream: id,
+                    cols,
+                    rows,
+                    leads,
+                });
+            }
             Body::Close(reason) => {
-                self.streams.remove(&id);
-                Some(Event::Closed(
+                self.streams.remove(&frame.channel);
+                self.queues.remove(&frame.channel);
+                emit(Event::Closed(
                     id,
                     serde_json::from_slice(&reason).unwrap_or(Value::Null),
-                ))
+                ));
             }
-            _ => None,
-        })
+            _ => {}
+        }
+        Ok(())
     }
 
-    fn answer(&mut self, message: &[u8]) -> Result<Option<Event>, ClientError> {
+    /// Keeps a frame of an unknown channel while a call that opens one has no answer.
+    fn keep_early(&mut self, frame: Frame) -> Result<(), ClientError> {
+        if !self.calls.values().any(|opens| *opens) {
+            return Ok(());
+        }
+        let size = |frame: &Frame| match &frame.body {
+            Body::Data(bytes) | Body::Close(bytes) => bytes.len(),
+            _ => 0,
+        };
+        let kept: usize = self.early.iter().map(size).sum();
+        if kept + size(&frame) > WINDOW || self.early.len() >= 1000 {
+            return Err(ClientError::Unexpected("too much output before an answer"));
+        }
+        self.early.push(frame);
+        Ok(())
+    }
+
+    fn answer(&mut self, message: &[u8], emit: &mut impl FnMut(Event)) -> Result<(), ClientError> {
         let Ok(mut message) = serde_json::from_slice::<Value>(message) else {
             return Err(ClientError::Unexpected("a message that is no JSON"));
         };
-        let Some(call) = message["id"].as_u64().map(CallId) else {
-            return Ok(None);
+        let Some(number) = message["id"].as_u64() else {
+            return Ok(());
         };
-        let Some(opens) = self.calls.remove(&call) else {
-            return Ok(None);
+        let Some(opens) = self.calls.remove(&number) else {
+            return Ok(());
+        };
+        let call = CallId {
+            connection: self.connection,
+            number,
         };
         if let Some(error) = message.get("error") {
-            let text = |value: &Value| value.as_str().map(str::to_owned);
-            let error = CallError {
-                kind: text(&error["data"]["kind"]).unwrap_or_default(),
-                message: text(&error["message"]).unwrap_or_default(),
-                hint: text(&error["data"]["hint"]),
-            };
-            return Ok(Some(Event::Answer {
+            emit(Event::Answer {
                 call,
-                result: Err(error),
+                result: Err(CallError::read(error)),
                 stream: None,
-            }));
+            });
+        } else {
+            let result = message["result"].take();
+            let stream = if opens {
+                Some(self.open(&result)?)
+            } else {
+                None
+            };
+            emit(Event::Answer {
+                call,
+                result: Ok(result),
+                stream,
+            });
         }
-        let result = message["result"].take();
-        let mut stream = None;
         if opens {
-            let channel = result["channel"]
-                .as_u64()
-                .and_then(|c| u32::try_from(c).ok());
-            let Some(channel) = channel.filter(|c| *c != RPC) else {
-                return Err(ClientError::Unexpected("a stream without a channel"));
-            };
-            let new = Stream {
-                credit: WINDOW,
-                consumed: 0,
-                waiting: 0,
-                automatic_input: result["automatic_input"] == true
-                    && self.supports("automatic_input"),
-                closing: false,
-            };
-            if self.streams.insert(StreamId(channel), new).is_some() {
-                return Err(ClientError::Unexpected("a channel that is already open"));
+            // Those of this stream are given out now. Others wait for their own answer.
+            for frame in std::mem::take(&mut self.early) {
+                self.frame(frame, emit)?;
             }
-            stream = Some(StreamId(channel));
         }
-        Ok(Some(Event::Answer {
-            call,
-            result: Ok(result),
-            stream,
-        }))
+        Ok(())
     }
 
-    /// Tells that so many bytes of [`Event::Output`] were handled, so hc may send more. A
-    /// terminal that nobody sees can wait with this: hc then keeps its output, or a new picture
-    /// of its screen, and other streams are not slowed down.
+    fn open(&mut self, result: &Value) -> Result<StreamId, ClientError> {
+        let channel = result["channel"]
+            .as_u64()
+            .and_then(|c| u32::try_from(c).ok());
+        let Some(channel) = channel.filter(|c| *c != RPC) else {
+            return Err(ClientError::Unexpected("a stream without a channel"));
+        };
+        let has = |option: &str| result[option] == true && self.supports(option);
+        let stream = Stream {
+            credit: WINDOW,
+            consumed: 0,
+            waiting: 0,
+            automatic_input: has("automatic_input"),
+            size_control: has("size_control"),
+            closing: false,
+        };
+        if self.streams.insert(channel, stream).is_some() {
+            return Err(ClientError::Unexpected("a channel that is already open"));
+        }
+        Ok(StreamId {
+            connection: self.connection,
+            channel,
+        })
+    }
+
+    /// Tells that so many bytes of [`Event::Output`] were handled, so hc may send more. Do this
+    /// for hidden terminals too: hc tells that a program ended only after all its output.
     pub fn consumed(&mut self, id: StreamId, bytes: usize) {
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(stream) = self.open_stream(id) else {
             return;
         };
         // Never more than was received: hc would send without a limit.
         let bytes = bytes.min(stream.waiting);
         stream.waiting -= bytes;
         stream.consumed += bytes;
-        if stream.consumed >= CONFIRM && !stream.closing {
+        if stream.consumed >= CONFIRM {
             let credit = std::mem::take(&mut stream.consumed);
             stream.credit += credit;
-            self.send(id.0, Body::Credit(credit as u32));
+            let confirmed = Frame::new(id.channel, Body::Credit(credit as u32));
+            confirmed.write(&mut self.urgent).expect("a short frame");
         }
     }
 
-    /// Sends what the user typed or pasted. It makes our size count.
-    pub fn input(&mut self, id: StreamId, bytes: &[u8]) {
-        if self.is_open(id) {
-            for piece in bytes.chunks(PIECE) {
-                self.send(id.0, Body::Data(piece.to_vec()));
-            }
-        }
+    /// Sends what the user typed or pasted. It makes our size count. Returns false when the
+    /// stream is over: the input is then lost, and the user must see that.
+    #[must_use]
+    pub fn input(&mut self, id: StreamId, bytes: &[u8]) -> bool {
+        bytes
+            .chunks(PIECE)
+            .all(|piece| self.queue(id, Body::Data(piece.to_vec())))
+            && self.open_stream(id).is_some()
     }
 
     /// Sends what the terminal answers by itself, such as its cursor position.
     pub fn automatic_input(&mut self, id: StreamId, bytes: &[u8]) {
-        if !self.streams.get(&id).is_some_and(|s| s.automatic_input) {
-            // hc would ignore the other kind, and the program would wait for its answer.
-            return self.input(id, bytes);
-        }
-        if self.is_open(id) {
-            for piece in bytes.chunks(PIECE) {
-                self.send(id.0, Body::AutomaticInput(piece.to_vec()));
-            }
+        // Without the feature, hc would ignore the other kind, and the program would wait for
+        // its answer.
+        let tagged = self
+            .open_stream(id)
+            .is_some_and(|stream| stream.automatic_input);
+        let body = if tagged {
+            Body::AutomaticInput
+        } else {
+            Body::Data
+        };
+        for piece in bytes.chunks(PIECE) {
+            self.queue(id, body(piece.to_vec()));
         }
     }
 
     pub fn resize(&mut self, id: StreamId, cols: u16, rows: u16) {
-        if self.is_open(id) {
-            self.send(id.0, Body::Resize { cols, rows });
-        }
+        self.queue(id, Body::Resize { cols, rows });
     }
 
     pub fn focus(&mut self, id: StreamId, focused: bool) {
-        if self.is_open(id) {
-            self.send(id.0, Body::Focus(focused));
-        }
+        self.queue(id, Body::Focus(focused));
     }
 
-    /// Stops a stream. The program keeps running. [`Event::Closed`] follows, without output
-    /// before it.
+    /// Stops a stream after the input that waits. The program keeps running. No more output
+    /// comes, and then [`Event::Closed`].
     pub fn close(&mut self, id: StreamId) {
-        if self.is_open(id) {
-            self.send(id.0, Body::Close(Vec::new()));
-        }
-        if let Some(stream) = self.streams.get_mut(&id) {
+        self.queue(id, Body::Close(Vec::new()));
+        if let Some(stream) = self.open_stream(id) {
             stream.closing = true;
         }
     }
 
-    fn is_open(&self, id: StreamId) -> bool {
-        self.streams.get(&id).is_some_and(|s| !s.closing)
+    /// Returns whether the stream is open.
+    fn queue(&mut self, id: StreamId, body: Body) -> bool {
+        if self.open_stream(id).is_none() {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        Frame::new(id.channel, body)
+            .write(&mut bytes)
+            .expect("a piece is a short frame");
+        self.queues.entry(id.channel).or_default().push_back(bytes);
+        true
+    }
+
+    fn open_stream(&mut self, id: StreamId) -> Option<&mut Stream> {
+        let stream = self.streams.get_mut(&id.channel)?;
+        (id.connection == self.connection && !stream.closing).then_some(stream)
+    }
+}
+
+impl CallError {
+    fn read(error: &Value) -> Self {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        Self {
+            kind: text(&error["data"]["kind"]).unwrap_or_default(),
+            message: text(&error["message"]).unwrap_or_default(),
+            hint: text(&error["data"]["hint"]),
+        }
     }
 }
 
