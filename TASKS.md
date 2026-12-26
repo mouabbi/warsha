@@ -267,7 +267,7 @@ Depends on: T21. Features: F10
 
 ### T23 Drag and dock
 Depends on: T22. Features: F11
-- [ ] T23.1 Port Govi's drop zone rule and its tests
+- [x] T23.1 Port Govi's drop zone rule and its tests
 - [ ] T23.2 Drag from the pane header and from the sidebar
 - [ ] T23.3 Preview, drop, Escape, and move between workspaces and windows
 
@@ -314,7 +314,7 @@ Depends on: T22, T26. Features: F17
 
 ### T30 hc connection
 Depends on: T27. Features: F24
-- [ ] T30.1 Framed protocol reader and writer, tested with recorded traffic
+- [x] T30.1 Framed protocol reader and writer, tested with recorded traffic
 - [ ] T30.2 Feature negotiation, credit flow and repaint after falling behind
 - [ ] T30.3 List, start, attach, end and events
 - [ ] T30.4 Guided installation with consent and SHA-256 check
