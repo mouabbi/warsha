@@ -133,7 +133,12 @@ fn there_is_always_a_number_for_the_next_pane() {
         Some(Problem::Damaged { .. })
     ));
     assert!(file((1 << 53) + 1).problem.is_some());
-    assert_eq!(file(1 << 53).content.next_pane(), PaneId((1 << 53) + 1));
+    assert_eq!(file(7).content.next_pane(), PaneId(8));
+    assert_eq!(
+        file(1 << 53).content.next_pane(),
+        PaneId(1),
+        "the next file must be readable too"
+    );
 }
 
 #[test]

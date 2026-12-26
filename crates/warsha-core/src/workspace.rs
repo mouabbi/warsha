@@ -9,10 +9,10 @@ use serde_json::{Map, Value};
 use crate::document::Document;
 use crate::layout::{Layout, PaneId};
 
-/// The file is `workspaces\open.json` (SPEC.md, section 9).
-/// Far from the end of the numbers, so that there is always one for the next pane.
+/// The largest number that a pane can have. Every JSON reader keeps it exactly.
 const LARGEST_PANE: u64 = 1 << 53;
 
+/// The file is `workspaces\open.json` (SPEC.md, section 9).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenWindows {
@@ -62,9 +62,16 @@ pub struct Pane {
 impl OpenWindows {
     /// A number that no pane has.
     pub fn next_pane(&self) -> PaneId {
-        let workspaces = self.windows.iter().flat_map(|w| &w.workspaces);
-        let last = workspaces.flat_map(|w| w.layout.panes()).max();
-        PaneId(last.map_or(1, |p| p.0.saturating_add(1)))
+        let used: BTreeSet<_> = (self.windows.iter())
+            .flat_map(|window| &window.workspaces)
+            .flat_map(|workspace| workspace.layout.panes())
+            .collect();
+        let next = used.last().map_or(1, |pane| pane.0 + 1);
+        if next <= LARGEST_PANE {
+            return PaneId(next);
+        }
+        let free = (1..).map(PaneId).find(|pane| !used.contains(pane));
+        free.expect("a file has far fewer panes than numbers")
     }
 }
 
