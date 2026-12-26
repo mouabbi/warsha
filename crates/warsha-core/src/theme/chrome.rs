@@ -1,6 +1,6 @@
 //! `GoviChromePalette`, kept step by step so that the results are equal.
 
-use super::Rgb;
+use super::{Rgb, Theme};
 
 /// How light the interface is, whatever the terminal theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +73,19 @@ impl ChromePalette {
             selection,
         }
     }
+
+    /// The accent of the interface for `theme`, with a contrast of at least 3:1.
+    pub fn accent(&self, theme: &Theme) -> Rgb {
+        // An accent too close to the text colour would not stand out. Paper and Graphite are such
+        // themes; they give their blue.
+        let unclear = contrast(theme.accent, theme.foreground) < 1.5;
+        let seed = if unclear {
+            theme.palette[4]
+        } else {
+            theme.accent
+        };
+        readable(seed, &[self.surface, self.canvas], 3.0)
+    }
 }
 
 /// The contrast ratio of two colours, from 1 to 21, as WCAG defines it.
@@ -82,6 +95,7 @@ pub fn contrast(a: Rgb, b: Rgb) -> f64 {
 }
 
 /// `seed`, moved towards black or white only as far as needed to be readable on every background.
+/// When no colour is, such as on black and white together, the result is black or white.
 pub fn readable(seed: Rgb, backgrounds: &[Rgb], minimum: f64) -> Rgb {
     let score = |color| {
         backgrounds

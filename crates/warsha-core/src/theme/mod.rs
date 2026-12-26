@@ -8,13 +8,23 @@ mod presets;
 pub use chrome::{ChromeMode, ChromePalette, contrast, readable};
 pub use presets::PRESETS;
 
-/// A colour written as `0xRRGGBB`.
+/// An opaque colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Rgb(pub u32);
+pub struct Rgb(u32);
 
 impl Rgb {
     pub const BLACK: Rgb = Rgb(0x000000);
     pub const WHITE: Rgb = Rgb(0xffffff);
+
+    /// From `0xRRGGBB`. A higher byte, such as an alpha value, is dropped.
+    pub const fn new(value: u32) -> Self {
+        Self(value & 0xffffff)
+    }
+
+    /// As `0xRRGGBB`.
+    pub const fn value(self) -> u32 {
+        self.0
+    }
 
     fn channels(self) -> [u8; 3] {
         let [_, r, g, b] = self.0.to_be_bytes();
@@ -36,16 +46,4 @@ pub struct Theme {
     pub accent: Rgb,
     /// The 16 ANSI colours.
     pub palette: [Rgb; 16],
-}
-
-impl Theme {
-    /// The accent of the interface. An accent too close to the text colour would not stand out,
-    /// so such themes (Paper and Graphite among them) give their blue.
-    pub fn chrome_accent(&self) -> Rgb {
-        if contrast(self.accent, self.foreground) < 1.5 {
-            self.palette[4]
-        } else {
-            self.accent
-        }
-    }
 }
