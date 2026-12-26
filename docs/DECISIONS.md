@@ -47,3 +47,5 @@ the maintainer.
 | 2026-12-26 | Clipboard codes | OSC 52 is off, for reading and writing | SPEC section 10 |
 | 2026-12-26 | Shift+Enter | Sends Alt+Enter (`ESC CR`) | Agents take it as a new line; to be checked with real agents in T05 |
 | 2026-12-26 | Engine trait (T10.1) | A type, `Engine`, instead of a trait. Only `Engine` and its painter use `alacritty_terminal` | One engine exists; another one can take its place behind the same functions |
+| 2026-12-26 | Console host | Microsoft's package `Microsoft.Windows.Console.ConPTY` 1.25.261218001, fixed by its SHA-256. A local shell does not start when `conpty.dll` is not beside the program | Without it, Windows would look for a file of that name in other folders |
+| 2026-12-26 | Reading a local shell | One thread of our own drives `alacritty_terminal`'s console, which needs `unsafe` in one place to register it | The other choice is a second console crate |
