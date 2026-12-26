@@ -7208,6 +7208,7 @@ version = "0.0.0"
 name = "warsha-core"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "glob",
  "proptest",
  "serde",
@@ -7218,6 +7219,9 @@ dependencies = [
 [[package]]
 name = "warsha-services"
 version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "warsha-session"
