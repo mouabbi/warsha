@@ -29,6 +29,34 @@ pub enum Key {
     F(u8),
 }
 
+impl Key {
+    /// From the name that GPUI gives to a key.
+    pub fn named(name: &str) -> Option<Self> {
+        let mut letters = name.chars();
+        if let (Some(letter), None) = (letters.next(), letters.next()) {
+            return Some(Self::Char(letter));
+        }
+        Some(match name {
+            "space" => Self::Char(' '),
+            "enter" => Self::Enter,
+            "tab" => Self::Tab,
+            "backspace" => Self::Backspace,
+            "escape" => Self::Escape,
+            "up" => Self::Up,
+            "down" => Self::Down,
+            "right" => Self::Right,
+            "left" => Self::Left,
+            "home" => Self::Home,
+            "end" => Self::End,
+            "pageup" => Self::PageUp,
+            "pagedown" => Self::PageDown,
+            "insert" => Self::Insert,
+            "delete" => Self::Delete,
+            _ => Self::F(name.strip_prefix('f')?.parse().ok()?),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mods {
     pub shift: bool,

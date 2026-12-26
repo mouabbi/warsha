@@ -64,6 +64,21 @@ fn keys_are_sent_as_xterm_does() {
 }
 
 #[test]
+fn keys_have_names() {
+    let names = ["a", "é", "space", "enter", "pageup", "f12"].map(Key::named);
+    let keys = [
+        Key::Char('a'),
+        Key::Char('é'),
+        Key::Char(' '),
+        Key::Enter,
+        Key::PageUp,
+        Key::F(12),
+    ];
+    assert_eq!(names, keys.map(Some));
+    assert_eq!(["", "menu", "forward", "f1x"].map(Key::named), [None; 4]);
+}
+
+#[test]
 fn arrows_follow_the_mode_of_the_program() {
     let sent = |mods| encode(Key::Up, mods, Mode::APP_CURSOR).unwrap();
     assert_eq!(sent(NONE), b"\x1bOA");

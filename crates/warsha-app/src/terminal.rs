@@ -1,0 +1,363 @@
+//! One terminal on the screen: it connects a program, the engine and the window.
+
+mod element;
+
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use gpui_kit::{
+    App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, NoAction,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled, Task, UTF16Selection,
+    Window, div,
+};
+use warsha_core::theme::PRESETS;
+use warsha_session::local::{self, Event, Local, Program};
+use warsha_term::engine::{Engine, Happened, Size};
+use warsha_term::frame::Palette;
+use warsha_term::keys::{self, Key, Mods, Wheel};
+
+use element::{Grid, TerminalElement};
+
+/// Lines kept above the screen.
+const HISTORY: usize = 10_000;
+const CONTEXT: &str = "Terminal";
+
+/// The component library uses these keys to move between fields and to copy. Here they belong to
+/// the program in the terminal.
+pub fn init(cx: &mut App) {
+    let keys = ["tab", "shift-tab", "ctrl-c", "shift-f10"];
+    cx.bind_keys(keys.map(|key| KeyBinding::new(key, NoAction {}, Some(CONTEXT))));
+}
+
+pub struct Terminal {
+    engine: Arc<Mutex<Engine>>,
+    /// Waits for the first picture, when the size is known.
+    program: Option<Program>,
+    local: Option<Local>,
+    /// Tells the window that there is something new. One message is enough for any amount.
+    wake: async_channel::Sender<()>,
+    focus: FocusHandle,
+    grid: Grid,
+    /// Parts of lines that the wheel or a touchpad moved.
+    wheel: f32,
+    /// What an input method shows before it is final.
+    composing: String,
+    held: Option<Task<()>>,
+}
+
+impl Terminal {
+    pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let size = Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let engine = Engine::new(size, HISTORY, palette());
+        let (wake, woken) = async_channel::bounded(1);
+        cx.spawn(async move |this, cx| {
+            while woken.recv().await.is_ok() {
+                // GPUI draws once for all calls before the next frame.
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            engine: Arc::new(Mutex::new(engine)),
+            program: Some(program),
+            local: None,
+            wake,
+            focus,
+            grid: Grid::default(),
+            wheel: 0.0,
+            composing: String::new(),
+            held: None,
+        }
+    }
+
+    fn engine(&self) -> MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Before each picture: tells the program its size, and starts it the first time.
+    fn fit(&mut self, size: Size) {
+        let before = self.engine().size();
+        let size = self.engine().resize(size);
+        let cells = local::Size {
+            cols: size.cols,
+            rows: size.rows,
+        };
+        if let Some(program) = self.program.take() {
+            self.start(&program, cells);
+        } else if let Some(local) = &self.local
+            && (before.cols, before.rows) != (size.cols, size.rows)
+        {
+            local.resize(cells);
+        }
+    }
+
+    fn start(&mut self, program: &Program, size: local::Size) {
+        let engine = Arc::clone(&self.engine);
+        let wake = self.wake.clone();
+        let started = Local::start(program, size, move |event| {
+            let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+            let was_held = engine.held_until().is_some();
+            let happened = match event {
+                Event::Output(bytes) => engine.feed(bytes),
+                Event::Ended(Some(code)) => {
+                    engine.feed(ended(&format!("ended with code {code}")).as_bytes())
+                }
+                Event::Ended(None) => engine.feed(ended("ended").as_bytes()),
+            };
+            // A picture that is not complete is not worth drawing.
+            if !(was_held && engine.held_until().is_some()) {
+                let _ = wake.try_send(());
+            }
+            replies(happened)
+        });
+        match started {
+            Ok(local) => self.local = Some(local),
+            Err(error) => {
+                let text = ended(&format!("did not start: {error}"));
+                self.engine().feed(text.as_bytes());
+            }
+        }
+    }
+
+    /// A program can hold its picture back, but not forever.
+    fn show_held_later(&mut self, cx: &mut Context<Self>) {
+        let Some(until) = self.engine().held_until() else {
+            self.held = None;
+            return;
+        };
+        if self.held.is_some() {
+            return;
+        }
+        let wait = until.saturating_duration_since(Instant::now());
+        self.held = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.held = None;
+                let is_over = this
+                    .engine()
+                    .held_until()
+                    .is_some_and(|until| until <= Instant::now());
+                if is_over {
+                    let happened = this.engine().show_held();
+                    this.send(replies(happened));
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn send(&self, bytes: Vec<u8>) {
+        if let Some(local) = &self.local
+            && !bytes.is_empty()
+        {
+            local.input(bytes);
+        }
+    }
+
+    /// Input of the user. It brings back the end of the output.
+    fn type_in(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.engine().scroll_to_end();
+        self.send(bytes);
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
+        if event.prefer_character_input {
+            return;
+        }
+        let Some(bytes) = self.encode(&event.keystroke, cx) else {
+            return;
+        };
+        cx.stop_propagation();
+        self.type_in(bytes, cx);
+    }
+
+    fn encode(&self, stroke: &Keystroke, cx: &App) -> Option<Vec<u8>> {
+        let mods = stroke.modifiers;
+        if mods.platform {
+            return None;
+        }
+        let mode = self.engine().mode();
+        let is_paste = (stroke.key == "v" && mods.control && !mods.alt)
+            || (stroke.key == "insert" && mods.shift && !mods.control && !mods.alt);
+        if is_paste
+            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+            && !text.is_empty()
+        {
+            return Some(keys::paste(&text, mode));
+        }
+        let key = match Key::named(&stroke.key)? {
+            Key::Char(_) if !mods.control && !mods.alt => return None,
+            // Alt+Shift+A is a large letter.
+            Key::Char(letter) if !mods.control => {
+                let mut typed = stroke.key_char.iter().flat_map(|text| text.chars());
+                Key::Char(typed.next().unwrap_or(letter))
+            }
+            key => key,
+        };
+        keys::encode(key, to_mods(mods), mode)
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.wheel += match event.delta {
+            // In the user's own number of lines. With Shift, Windows means sideways.
+            ScrollDelta::Lines(lines) => lines.y + lines.x,
+            ScrollDelta::Pixels(pixels) => pixels.y / self.grid.cell_height(),
+        };
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        if lines == 0.0 {
+            return;
+        }
+        let (col, row) = self.grid.cell_at(event.position);
+        let mode = self.engine().mode();
+        match keys::wheel(lines as i32, col, row, to_mods(event.modifiers), mode) {
+            Wheel::Scroll(lines) => self.engine().scroll(lines),
+            Wheel::Send(bytes) => self.send(bytes),
+        }
+        cx.notify();
+    }
+}
+
+impl Focusable for Terminal {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Terminal {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_scroll(cx.listener(Self::scroll))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+            )
+            .child(TerminalElement::new(cx.entity()))
+    }
+}
+
+/// Text from the keyboard, also from an input method for Arabic, Chinese and others.
+impl EntityInputHandler for Terminal {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let length = self.composing.encode_utf16().count();
+        (length > 0).then_some(0..length)
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.composing.clear();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing.clear();
+        self.type_in(text.into(), cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing = text.into();
+        cx.notify();
+    }
+
+    /// Where an input method shows its window.
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(self.grid.cursor())
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+/// The answers of the terminal. Status, titles and the bell get their place with the interface.
+fn replies(happened: Vec<Happened>) -> Vec<u8> {
+    let replies = happened.into_iter().filter_map(|happened| match happened {
+        Happened::Reply(bytes) => Some(bytes),
+        _ => None,
+    });
+    replies.flatten().collect()
+}
+
+fn ended(how: &str) -> String {
+    format!("\x1b[0m\r\n[The program {how}]\r\n")
+}
+
+fn to_mods(modifiers: Modifiers) -> Mods {
+    Mods {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        ctrl: modifiers.control,
+    }
+}
+
+fn palette() -> Palette {
+    let theme = &PRESETS[0];
+    Palette {
+        foreground: theme.foreground.value(),
+        background: theme.background.value(),
+        cursor: theme.foreground.value(),
+        ansi: theme.palette.map(|color| color.value()),
+    }
+}

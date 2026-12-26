@@ -12,12 +12,15 @@ publish = false
 
 [workspace.dependencies]
 warsha-core = { path = "crates/warsha-core" }
+warsha-session = { path = "crates/warsha-session" }
+warsha-term = { path = "crates/warsha-term" }
 
 # Exact versions of the two parts that everything rests on: an update is a pull request of its own.
 alacritty_terminal = "=0.26.0"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
 # Cargo.lock fixes the exact version of these.
+async-channel = "2"
 base64 = "0.22"
 memchr = "2"
 polling = "3"

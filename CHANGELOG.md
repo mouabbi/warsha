@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The window shows one real terminal: PowerShell, or the program given after `warsha.exe`.
+  Checked on GitHub's Windows machines, not yet by a person on a PC.
 - Terminal engine: reads output, answers programs, and gives a picture of the screen, with
   keys, wheel and pasted text as input. No window uses it yet.
 - Local shells through Microsoft's newer console host, which is now part of the download.
