@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use warsha_core::layout::{
-    Axis, Divider, History, Layout, LayoutError, MAX_PANES, MIN_PANE, PaneId, Rect, Side, Snapshot,
+    Axis, Divider, DropZone, History, Layout, LayoutError, MAX_PANES, MIN_PANE, PaneId, Rect, Side,
+    Snapshot,
 };
 
 const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
@@ -516,7 +517,7 @@ fn run(seed: u64, steps: usize) {
     let mut expected = BTreeSet::from([p(0)]);
     let mut model = Model::default();
     let mut next = 1;
-    let mut counts = [0; 9];
+    let mut counts = [0; 10];
     let mut old_divider = None;
     for step in 0..steps {
         // Small layouts have the special cases, so spend most of the time there.
@@ -537,7 +538,7 @@ fn run(seed: u64, steps: usize) {
             layout: layout.clone(),
             focus: None,
         };
-        let operation = random.below(9);
+        let operation = random.below(10);
         counts[operation] += 1;
         if operation < 3 {
             history.record(before.clone());
@@ -612,6 +613,11 @@ fn run(seed: u64, steps: usize) {
                     to.push(now);
                     (layout, expected) = state;
                 }
+            }
+            9 => {
+                let target = panes[random.below(panes.len())];
+                let zone = [DropZone::Edge(side), DropZone::Centre][random.below(2)];
+                layout.dock(pane, target, zone).expect("known panes");
             }
             _ => unreachable!(),
         }
