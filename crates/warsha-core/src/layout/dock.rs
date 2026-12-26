@@ -15,12 +15,13 @@ pub enum DropZone {
 impl DropZone {
     /// The zone under the pointer, in the same coordinates as `pane`.
     pub fn at(x: f64, y: f64, pane: Rect) -> Self {
-        let x = ((x - pane.left) / pane.width()).clamp(0.0, 1.0);
-        let y = ((y - pane.top) / pane.height()).clamp(0.0, 1.0);
-        // A pane without a size.
+        let x = (x - pane.left) / pane.width();
+        let y = (y - pane.top) / pane.height();
+        // A pane without a size, or a pointer that is nowhere.
         if !x.is_finite() || !y.is_finite() {
             return Self::Centre;
         }
+        let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
         let mut nearest = (Side::Left, x);
         for edge in [
             (Side::Right, 1.0 - x),
@@ -75,7 +76,7 @@ impl Layout {
         Ok(())
     }
 
-    /// Puts `new` in the place of `old`.
+    /// Puts `new` in the place of `old`, zoomed if `old` was.
     pub fn replace(&mut self, old: PaneId, new: PaneId) -> Result<(), LayoutError> {
         if self.contains(new) {
             return Err(LayoutError::DuplicatePane(new));
@@ -83,7 +84,10 @@ impl Layout {
         if !self.contains(old) {
             return Err(LayoutError::UnknownPane(old));
         }
-        self.rename(|pane| if pane == old { new } else { pane });
+        let change = |pane| if pane == old { new } else { pane };
+        let zoomed = self.zoomed.map(change);
+        self.rename(change);
+        self.zoomed = zoomed;
         Ok(())
     }
 

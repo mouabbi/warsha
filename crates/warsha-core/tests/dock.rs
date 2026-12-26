@@ -205,4 +205,18 @@ fn the_zone_is_the_nearest_edge_within_a_quarter() {
         assert_eq!(DropZone::at(x + 300.0, y + 100.0, moved), zone, "{x} {y}");
     }
     assert_eq!(DropZone::at(0.0, 0.0, Rect::new(0.0, 0.0)), Centre);
+    assert_eq!(DropZone::at(5.0, 5.0, Rect::new(0.0, 0.0)), Centre);
+    assert_eq!(DropZone::at(f64::INFINITY, 5.0, AREA), Centre);
+    assert_eq!(DropZone::at(5.0, f64::NAN, AREA), Centre);
+}
+
+#[test]
+fn replacing_a_pane_keeps_the_zoom_on_its_place() {
+    let mut l = Layout::new(PaneId(1));
+    l.split(PaneId(1), PaneId(2), Side::Right).unwrap();
+    l.toggle_zoom(PaneId(1)).unwrap();
+    l.replace(PaneId(1), PaneId(3)).unwrap();
+    assert_eq!(l.zoomed(), Some(PaneId(3)));
+    l.replace(PaneId(2), PaneId(4)).unwrap();
+    assert_eq!(l.zoomed(), Some(PaneId(3)));
 }

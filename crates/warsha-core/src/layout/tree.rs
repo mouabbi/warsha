@@ -66,7 +66,7 @@ pub struct Divider {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     root: Option<Node>,
-    zoomed: Option<PaneId>,
+    pub(super) zoomed: Option<PaneId>,
 }
 
 impl Layout {
