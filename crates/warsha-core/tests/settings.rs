@@ -504,6 +504,46 @@ fn older_versions_that_cannot_be_read_are_no_first_start() {
 }
 
 #[test]
+fn older_versions_of_a_newer_app_are_not_pushed_out() {
+    let folder = Folder::new();
+    let older = |n: u8| {
+        folder
+            .path()
+            .with_file_name(format!("settings.json.older-{n}"))
+    };
+    fs::create_dir_all(older(1).parent().unwrap()).unwrap();
+    fs::write(older(1), r#"{"version":99}"#).unwrap();
+    fs::write(older(2), r#"{"version":1}"#).unwrap();
+    let mut loaded = folder.load();
+    assert!(matches!(
+        loaded.problem,
+        Some(Problem::Newer { version: 99 })
+    ));
+    let result = loaded.file.save_and_keep_older(&loaded.content);
+    assert!(matches!(result, Err(SaveError::NotReplaced)));
+}
+
+#[test]
+fn a_damaged_file_without_a_copy_is_not_replaced() {
+    let folder = Folder::new();
+    let mut file = folder.load().file;
+    file.save_and_keep_older(&themed("1")).unwrap();
+    file.save_and_keep_older(&themed("2")).unwrap();
+    fs::write(folder.path(), "{").unwrap();
+    // Stands for a full disk.
+    fs::create_dir(folder.path().with_file_name("settings.json.damaged-1")).unwrap();
+    let mut loaded = folder.load();
+    assert!(matches!(loaded.problem, Some(Problem::Unreadable(_))));
+    assert_eq!(
+        loaded.content,
+        themed("1"),
+        "the older version is still shown"
+    );
+    assert!(loaded.file.save_and_keep_older(&themed("3")).is_err());
+    assert_eq!(fs::read_to_string(folder.path()).unwrap(), "{");
+}
+
+#[test]
 fn a_file_that_appears_after_the_start_is_kept() {
     let folder = Folder::new();
     let mut file = folder.load().file;
