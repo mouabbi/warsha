@@ -46,6 +46,8 @@ pub struct Terminal {
     wheel: f32,
     /// What an input method shows before it is final.
     composing: String,
+    /// An accent that was sent before Windows delivers it.
+    sent_accent: String,
     held: Option<Task<()>>,
 }
 
@@ -79,6 +81,7 @@ impl Terminal {
             grid: Grid::default(),
             wheel: 0.0,
             composing: String::new(),
+            sent_accent: String::new(),
             held: None,
         }
     }
@@ -180,30 +183,44 @@ impl Terminal {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
-        if event.prefer_character_input {
+        self.sent_accent.clear();
+        let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
+        if let Some(accent) = keys::accent_before(typed) {
+            // An accent waits, and this key is no letter for it. Windows forgets the accent only
+            // when it handles the key too, and delivers it then, which is too late for its place.
+            self.type_in(accent.into(), cx);
+            self.sent_accent = accent.into();
+            self.press(&event.keystroke, window, cx);
             return;
         }
-        let (key, mods) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
+        if !event.prefer_character_input && self.press(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Returns whether the key was for the terminal, and is no text.
+    fn press(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (key, mods) = (stroke.key.as_str(), stroke.modifiers);
         // Windows closes the window and opens its menu with these.
         if mods.alt && !mods.control && matches!(key, "f4" | "space") {
-            return;
+            return false;
         }
         let is_paste = (key == "v" && mods.control && !mods.alt)
             || (key == "insert" && mods.shift && !mods.control && !mods.alt);
         if is_paste {
-            cx.stop_propagation();
-            return self.paste(window, cx);
+            self.paste(window, cx);
+            return true;
         }
         // This will copy (T14). Until then it must not end the program, as Ctrl+C does.
         if key == "c" && mods.control && mods.shift {
-            return cx.stop_propagation();
+            return true;
         }
-        let Some(bytes) = self.encode(&event.keystroke) else {
-            return;
+        let Some(bytes) = self.encode(stroke) else {
+            return false;
         };
-        cx.stop_propagation();
         self.type_in(bytes, cx);
+        true
     }
 
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,7 +284,12 @@ impl Terminal {
             return;
         }
         let (col, row) = self.grid.cell_at(event.position);
-        let mode = self.engine().mode();
+        let (mode, size) = {
+            let engine = self.engine();
+            (engine.mode(), engine.size())
+        };
+        // There is a border around the cells.
+        let (col, row) = (col.min(size.cols - 1), row.min(size.rows - 1));
         match keys::wheel(lines as i32, col, row, to_mods(event.modifiers), mode) {
             Wheel::Scroll(lines) => self.engine().scroll(lines),
             Wheel::Send(bytes) => self.send(bytes),
@@ -340,7 +362,10 @@ impl EntityInputHandler for Terminal {
         cx: &mut Context<Self>,
     ) {
         self.composing.clear();
-        self.type_in(text.into(), cx);
+        let accent = std::mem::take(&mut self.sent_accent);
+        if accent.is_empty() || accent != text {
+            self.type_in(text.into(), cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -352,6 +377,8 @@ impl EntityInputHandler for Terminal {
         cx: &mut Context<Self>,
     ) {
         self.composing = text.into();
+        // It is shown at the cursor.
+        self.engine().scroll_to_end();
         cx.notify();
     }
 
