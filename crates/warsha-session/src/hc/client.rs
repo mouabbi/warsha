@@ -21,6 +21,8 @@ const CONFIRM: usize = WINDOW / 4;
 const PIECE: usize = 64 * 1024;
 /// How much a login shell may print before hc answers.
 const BANNER: usize = 64 * 1024;
+/// How many braces of one line are tried as the start of its answer.
+const BRACES: usize = 64;
 
 /// Counts the connections of this process.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
@@ -234,9 +236,9 @@ impl Client {
                 return Ok(());
             };
             // A login shell can print its own lines first.
-            match serde_json::from_slice::<Value>(without_prompt(&line)) {
-                Ok(answer) if is_hello(&answer) => emit(self.hello(&answer)?),
-                _ => {
+            match find_hello(&line) {
+                Some(answer) => emit(self.hello(&answer)?),
+                None => {
                     self.skipped += line.len() + 1;
                     if self.skipped > BANNER {
                         return Err(ClientError::Unexpected("this is not hc"));
@@ -575,10 +577,15 @@ fn is_hello(answer: &Value) -> bool {
     answer["id"] == 0 && answer.get("method").is_none()
 }
 
-/// A login shell can print something without ending the line, before the answer of hc.
-fn without_prompt(line: &[u8]) -> &[u8] {
-    let start = line.windows(2).position(|two| two == b"{\"");
-    &line[start.unwrap_or(0)..]
+/// A login shell can print something without ending the line, before the answer of hc. That can
+/// contain braces too. The answer is the rest of the line from one of them.
+fn find_hello(line: &[u8]) -> Option<Value> {
+    // A line with very many braces would take long, and no prompt has them.
+    let braces = line.iter().enumerate().filter(|(_, byte)| **byte == b'{');
+    braces
+        .take(BRACES)
+        .filter_map(|(at, _)| serde_json::from_slice(&line[at..]).ok())
+        .find(is_hello)
 }
 
 /// The numbers of a version such as `0.1.23` or `0.2.0-beta`.
