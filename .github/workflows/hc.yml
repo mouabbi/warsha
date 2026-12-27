@@ -59,7 +59,25 @@ jobs:
         run: |
           program=$(find "$PWD/hc" -type f \( -name herdr-core -o -name herdr-core.exe \) | head -1)
           [ "$RUNNER_OS" = Windows ] && program=$(cygpath -w "$program")
-          HC_PROGRAM="$program" cargo test --locked -p warsha-session --test hc_connection -- --ignored --nocapture
+          HC_PROGRAM="$program" cargo test --locked -p warsha-session --test hc_connection -- \
+            --ignored --nocapture --test-threads=1 --skip ssh_connection
+      # This machine is also the server. Its own SSH server needs no password and no administrator.
+      - name: Test it again through SSH
+        if: runner.os == 'Linux'
+        run: |
+          program=$(find "$PWD/hc" -type f -name herdr-core | head -1)
+          ssh="$RUNNER_TEMP/ssh"; mkdir -m 700 "$ssh"
+          ssh-keygen -q -t ed25519 -N '' -f "$ssh/host"
+          ssh-keygen -q -t ed25519 -N '' -f "$ssh/key"
+          cp "$ssh/key.pub" "$ssh/allowed"
+          printf '%s\n' 'Port 2222' 'ListenAddress 127.0.0.1' "HostKey $ssh/host" \
+            "AuthorizedKeysFile $ssh/allowed" "PidFile $ssh/pid" 'StrictModes no' 'UsePAM no' > "$ssh/server"
+          printf '%s\n' 'Host warsha-test' 'HostName 127.0.0.1' 'Port 2222' "User $USER" "IdentityFile $ssh/key" \
+            'IdentitiesOnly yes' 'BatchMode yes' "UserKnownHostsFile $ssh/known" > "$ssh/client"
+          echo "[127.0.0.1]:2222 $(cut -d' ' -f1,2 "$ssh/host.pub")" > "$ssh/known"
+          /usr/sbin/sshd -f "$ssh/server" -E "$ssh/log"
+          HC_PROGRAM="$program" HC_SSH="$ssh/client" cargo test --locked -p warsha-session --test hc_connection -- \
+            --ignored --nocapture --test-threads=1 || { cat "$ssh/log"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hc-${{ matrix.os }}
