@@ -485,26 +485,49 @@ proptest! {
 
     #[test]
     fn output_can_be_cut_anywhere(bytes in output(), cuts in prop::collection::vec(1..20_usize, 1..40)) {
-        let mut whole = engine(12, 5);
-        let mut parts = engine(12, 5);
-        let mut replies = whole.feed(&bytes);
-        let mut other = Vec::new();
-        let mut rest = bytes.as_slice();
-        for cut in cuts.iter().cycle() {
-            if rest.is_empty() {
-                break;
-            }
-            let (piece, next) = rest.split_at(rest.len().min(*cut));
-            other.extend(parts.feed(piece));
-            rest = next;
-        }
-        prop_assert_eq!(whole.frame(), parts.frame());
-        // Status events come before the engine's own for each piece, so only their order can differ.
-        let key = |happened: &Happened| format!("{happened:?}");
-        replies.sort_by_key(key);
-        other.sort_by_key(key);
-        prop_assert_eq!(replies, other);
+        same_in_pieces(&bytes, &cuts)?;
     }
+}
+
+/// Reads the output at once and in pieces, and compares.
+fn same_in_pieces(bytes: &[u8], cuts: &[usize]) -> Result<(), TestCaseError> {
+    let mut whole = engine(12, 5);
+    let mut parts = engine(12, 5);
+    let mut replies = whole.feed(bytes);
+    let mut other = Vec::new();
+    let mut rest = bytes;
+    for cut in cuts.iter().cycle() {
+        if rest.is_empty() {
+            break;
+        }
+        let (piece, next) = rest.split_at(rest.len().min(*cut));
+        other.extend(parts.feed(piece));
+        rest = next;
+    }
+    // A damaged character between two held pictures can belong to the second one, and then it is
+    // shown a moment later.
+    if std::str::from_utf8(bytes).is_ok() {
+        prop_assert_eq!(whole.frame(), parts.frame());
+    }
+    replies.extend(whole.show_held());
+    other.extend(parts.show_held());
+    prop_assert_eq!(whole.frame(), parts.frame());
+    // Status events come before the engine's own for each piece, so only their order can differ.
+    let key = |happened: &Happened| format!("{happened:?}");
+    replies.sort_by_key(key);
+    other.sort_by_key(key);
+    prop_assert_eq!(replies, other);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_character_between_held_pictures_is_not_lost() {
+    let bytes = b"\x1b[?2026h\x1b[?2026l\xc2\x1b[?2026h";
+    same_in_pieces(bytes, &[1]).unwrap();
+    let mut engine = engine(12, 5);
+    engine.feed(bytes);
+    engine.show_held();
+    assert_eq!(engine.frame().rows[0].runs[0].text, "\u{fffd}");
 }
 
 #[test]

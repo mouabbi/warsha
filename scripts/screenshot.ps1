@@ -75,7 +75,9 @@ if (-not $process.WaitForExit(10000)) {
 }
 if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode) when it was closed." }
 Start-Sleep -Seconds 3
-$left = Get-Process OpenConsole -ErrorAction Ignore
+# Others, such as Windows Terminal, have one too.
+$folder = Split-Path (Resolve-Path $program).Path
+$left = Get-Process OpenConsole -ErrorAction Ignore | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $folder }
 if ($left) { throw "The console host still runs after the window closed." }
 if (-not $hasLayout) { throw 'The keyboard for the accent test is missing.' }
 $accent = Get-Content $typed -ErrorAction Ignore
