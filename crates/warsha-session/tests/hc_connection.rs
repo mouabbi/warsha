@@ -350,7 +350,10 @@ fn a_forced_end_spares_the_programs(program: &std::ffi::OsStr) {
     std::thread::sleep(Duration::from_secs(3));
     let start = Instant::now();
     session.connection.close();
-    println!("closed after {:?}", start.elapsed());
+    let time = start.elapsed();
+    println!("closed after {time:?}");
+    // It ended by itself otherwise, and this test would prove nothing.
+    assert!(time >= Duration::from_secs(2), "{time:?}");
     drop(release);
 
     let mut session = Session::start(Command::new(program).arg("connect"));
