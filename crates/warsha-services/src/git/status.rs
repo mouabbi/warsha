@@ -1,6 +1,6 @@
 //! Changed files, from `git status --porcelain=v2` and `git diff --numstat`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -11,6 +11,8 @@ use crate::process::Cancel;
 /// Lines of new files are counted by reading them. Larger files and more files are not counted.
 const LARGEST_COUNTED: u64 = 2_000_000;
 const MOST_COUNTED: usize = 1000;
+/// Each renamed file with changes needs a command of its own.
+const MOST_RENAMED: usize = 50;
 /// Git looks for a zero byte in this part to know a binary file.
 const BINARY_PART: usize = 8000;
 
@@ -68,6 +70,8 @@ pub struct File {
     pub untracked: bool,
     pub conflict: bool,
     pub lines: Lines,
+    /// What Git calls the mode of a renamed file on disk, such as `100755`.
+    pub mode: Option<String>,
 }
 
 impl Repository {
@@ -89,15 +93,22 @@ impl Repository {
             let mut arguments = vec!["diff", "--numstat", "-z"];
             arguments.extend(SAFE_DIFF);
             // A file can have the name of the base.
-            arguments.extend([self.base(&status), "--"]);
+            let base = self.base(&status);
+            arguments.extend([base, "--"]);
             let output = read(&arguments)?.output;
             let mut counts = parse_counts(&output).ok_or_else(|| unreadable("diff"))?;
-            let removed_before = removed_before(&status.files, &counts);
-            for file in status.files.iter_mut().filter(|file| !file.untracked) {
-                file.lines = counts.remove(&file.path).unwrap_or_default();
-                if let Lines::Text { removed, .. } = &mut file.lines {
-                    *removed += removed_before.get(&file.path).copied().unwrap_or(0);
+            let is_open = |file: &&mut File| !file.untracked && file.lines == Lines::Unknown;
+            for file in status.files.iter_mut().filter(is_open) {
+                if file.old_path.is_none() {
+                    file.lines = counts.remove(&file.path).unwrap_or_default();
                 }
+            }
+            let renamed = status.files.iter_mut().filter(is_open);
+            for file in renamed
+                .filter(|file| file.old_path.is_some())
+                .take(MOST_RENAMED)
+            {
+                file.lines = self.count_renamed(base, file, &settings, cancel)?;
             }
         }
         for file in status
@@ -115,27 +126,14 @@ impl Repository {
     }
 }
 
-/// A file that was renamed and then changed a lot counts as a deleted and a new one. These are the
-/// lines of the deleted one, under the new name.
-fn removed_before(files: &[File], counts: &HashMap<String, Lines>) -> HashMap<String, u32> {
-    let listed: HashSet<_> = files.iter().map(|file| &file.path).collect();
-    let removed = |file: &File| {
-        let old = file.old_path.as_ref().filter(|old| !listed.contains(old))?;
-        match counts.get(old)? {
-            Lines::Text { removed, .. } => Some((file.path.clone(), *removed)),
-            _ => None,
-        }
-    };
-    files.iter().filter_map(removed).collect()
-}
-
 /// Options of `git diff` for repositories that nobody checked: no programs from their settings,
 /// also not from those of a submodule, which is read only when Git looks into it.
 pub(super) const SAFE_DIFF: [&str; 6] = [
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
-    "--find-renames",
+    // Which file was renamed is the word of `git status`. A second search could find others.
+    "--no-renames",
     "--submodule=short",
     "--ignore-submodules=dirty",
 ];
@@ -164,6 +162,15 @@ pub fn parse_status(output: &[u8]) -> Option<Status> {
             "2" => {
                 let mut file = tracked(rest, 8)?;
                 file.old_path = Some(entries.next()?.to_owned());
+                let values: Vec<_> = rest.splitn(9, ' ').collect();
+                file.mode = Some(values[4].to_owned());
+                // The same content in the last commit, in the next one, and on disk.
+                if file.unstaged.is_none() && values[5] == values[6] {
+                    file.lines = Lines::Text {
+                        added: 0,
+                        removed: 0,
+                    };
+                }
                 status.files.push(file);
             }
             "u" => status.files.push(File {
@@ -220,6 +227,7 @@ fn file(path: &str) -> File {
         untracked: false,
         conflict: false,
         lines: Lines::Unknown,
+        mode: None,
     }
 }
 

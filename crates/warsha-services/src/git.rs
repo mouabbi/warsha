@@ -238,18 +238,9 @@ impl Repository {
         // `git diff` writes the index otherwise, and that starts a hook of the repository.
         git.args(["-c", "diff.autoRefreshIndex=false"])
             .args(["-c", "core.hooksPath=/dev/null"]);
-        for setting in [
-            // The list of files, the counts and the differences have to agree on what a renamed
-            // file is.
-            "status.renames=true",
-            "diff.renames=true",
-            "status.renameLimit=1000",
-            "diff.renameLimit=1000",
-            // A repository can name a file without an end here.
-            "diff.orderFile=/dev/null",
-        ] {
-            git.args(["-c", setting]);
-        }
+        // A repository can name a file without an end as the order. Copies would look like renames.
+        git.args(["-c", "diff.orderFile=/dev/null"])
+            .args(["-c", "status.renames=true"]);
         // Reading a missing file of a partial clone would start the network.
         git.env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_ALLOW_PROTOCOL", "none");

@@ -10,7 +10,9 @@ pub struct Branch {
     pub name: String,
     /// Checked out in this worktree.
     pub current: bool,
-    /// The worktree that has it checked out. Git refuses to do so in a second one.
+    /// Checked out in any worktree. Git refuses to do so in a second one.
+    pub checked_out: bool,
+    /// The folder of that worktree, if Git knows it.
     pub worktree: Option<String>,
 }
 
@@ -39,8 +41,16 @@ impl Repository {
         let format = "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)%00";
         let answer = self.read(&["for-each-ref", format, "refs/heads"], cancel)?;
         let mut items = parse_branches(&answer.output).ok_or_else(|| unreadable("for-each-ref"))?;
-        for branch in items.iter_mut().filter(|branch| branch.current) {
-            branch.worktree = Some(self.root_text());
+        for branch in &mut items {
+            if branch.current {
+                branch.worktree = Some(self.root_text());
+            } else if branch
+                .worktree
+                .as_deref()
+                .is_some_and(|w| self.is_shared(w))
+            {
+                branch.worktree = None;
+            }
         }
         Ok(Listed {
             items,
@@ -57,7 +67,7 @@ impl Repository {
         if let Some(main) = items.first_mut().filter(|main| !main.bare) {
             if self.git_folder == self.shared_folder {
                 main.path = self.root_text();
-            } else if Path::new(&main.path) == self.shared_folder {
+            } else if self.is_shared(&main.path) {
                 main.missing = true;
             }
         }
@@ -65,6 +75,11 @@ impl Repository {
             items,
             warning: answer.warning,
         })
+    }
+
+    /// Git names its own folder when it does not know where the files are.
+    fn is_shared(&self, path: &str) -> bool {
+        Path::new(path) == self.shared_folder
     }
 
     fn root_text(&self) -> String {
@@ -76,10 +91,12 @@ impl Repository {
 pub fn parse_branches(output: &[u8]) -> Option<Vec<Branch>> {
     let branch = |line: &str| {
         let mut values = line.splitn(3, '\0');
+        let (name, current, worktree) = (values.next()?, values.next()?, values.next()?);
         Some(Branch {
-            name: values.next()?.to_owned(),
-            current: values.next()? == "*",
-            worktree: Some(values.next()?.to_owned()).filter(|path| !path.is_empty()),
+            name: name.to_owned(),
+            current: current == "*",
+            checked_out: !worktree.is_empty(),
+            worktree: Some(worktree.to_owned()).filter(|path| !path.is_empty()),
         })
     };
     let output = text(output);

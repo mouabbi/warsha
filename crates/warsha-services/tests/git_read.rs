@@ -907,6 +907,9 @@ fn the_folder_of_a_worktree_is_right_when_its_git_folder_is_elsewhere() {
     let worktrees = there.worktrees(&cancel).unwrap().items;
     assert!(worktrees[0].missing, "{worktrees:?}");
     assert!(!worktrees[1].missing);
+    let branches = there.branches(&cancel).unwrap().items;
+    let main = branches.iter().find(|b| b.name == "main").unwrap();
+    assert_eq!((main.checked_out, &main.worktree), (true, &None));
 }
 
 #[cfg(target_os = "linux")]
@@ -922,4 +925,122 @@ fn files_without_an_end_are_not_read() {
     assert_eq!(repo.file("a").lines, text(1, 1));
     assert_eq!(repo.diff("a").len(), 3);
     assert!(start.elapsed().as_secs() < 5);
+}
+
+/// Adds up the lines that a difference shows.
+fn shown(repo: &Repo, path: &str) -> Lines {
+    let lines = repo.diff(path);
+    let count = |sign| lines.iter().filter(|line| line.starts_with(sign)).count() as u32;
+    text(count('+'), count('-'))
+}
+
+#[test]
+fn the_counts_of_renamed_files_are_those_of_the_differences() {
+    let numbers = |name: &str| -> String { (0..20).map(|n| format!("{name} {n}\n")).collect() };
+    // The old name came back.
+    let repo = Repo::new();
+    repo.write("a", numbers("a"));
+    repo.commit();
+    repo.git(&["mv", "a", "b"]);
+    repo.write("a", "zzz\n");
+    repo.git(&["add", "-N", "a"]);
+    assert_eq!(repo.file("b").lines, text(0, 0));
+    assert_eq!(shown(&repo, "b"), text(0, 0));
+
+    // Renamed twice, the second time without Git.
+    let repo = Repo::new();
+    repo.write("a", numbers("a"));
+    repo.commit();
+    repo.git(&["mv", "a", "b"]);
+    fs::rename(repo.path().join("b"), repo.path().join("c")).unwrap();
+    repo.git(&["add", "-N", "c"]);
+    assert_eq!(repo.file("c").lines, shown(&repo, "c"));
+
+    // The new content is more like another file that is gone.
+    let repo = Repo::new();
+    repo.write("a1", numbers("one"));
+    repo.write("a2", numbers("two"));
+    repo.commit();
+    repo.git(&["mv", "a1", "b"]);
+    repo.git(&["rm", "-q", "a2"]);
+    repo.write("b", numbers("two") + "more\n");
+    assert_eq!(repo.file("b").lines, text(21, 20));
+    assert_eq!(shown(&repo, "b"), text(21, 20));
+}
+
+#[test]
+fn an_old_name_is_not_taken_for_something_else() {
+    let repo = Repo::new();
+    repo.write("secret", "secret\n");
+    repo.write("a", "x\n");
+    repo.commit();
+    repo.git(&["branch", "b"]);
+    let object = Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["rev-parse", "--short", "HEAD:secret"])
+        .output()
+        .unwrap()
+        .stdout;
+    let describes = format!("log-g{}", String::from_utf8(object).unwrap().trim());
+    for (n, old) in [describes.as_str(), "a..b", "a...b"]
+        .into_iter()
+        .enumerate()
+    {
+        let new = format!("moved {n}");
+        repo.write(old, format!("{n}\n2\n3\n4\n"));
+        repo.commit();
+        repo.git(&["mv", old, &new]);
+        repo.write(&new, format!("{n}\n2\n3\n4\n5\n"));
+        assert_eq!(repo.file(&new).old_path.as_deref(), Some(old));
+        assert_eq!(repo.file(&new).lines, text(1, 0));
+        assert_eq!(repo.diff(&new)[1..], [" 2", " 3", " 4", "+5"]);
+        repo.commit();
+    }
+}
+
+#[test]
+fn other_things_than_files_can_be_renamed() {
+    let repo = Repo::new();
+    repo.write("a", "1\n2\n3\n");
+    let inner = Repo::new();
+    inner.write("x", "x");
+    inner.commit();
+    let source = inner.path().to_str().unwrap();
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        source,
+        "sub",
+    ]);
+    repo.commit();
+    repo.git(&["mv", "sub", "sub2"]);
+    let file = repo.file("sub2");
+    assert_eq!(
+        (file.old_path.as_deref(), file.lines),
+        (Some("sub"), text(0, 0))
+    );
+    assert_eq!(repo.diff("sub2"), [""; 0]);
+
+    // The new name is a folder now.
+    repo.git(&["mv", "a", "b"]);
+    fs::remove_file(repo.path().join("b")).unwrap();
+    repo.write("b/c", "other\n");
+    assert_eq!(repo.diff("b"), ["!This file is not on the disk any more."]);
+    assert_eq!(repo.file("b").lines, Lines::Unknown);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_renamed_file_can_have_another_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    repo.write("a", "1\n2\n3\n");
+    repo.commit();
+    repo.git(&["mv", "a", "b"]);
+    fs::set_permissions(repo.path().join("b"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(repo.diff("b"), ["!The file mode is now 100755."]);
 }

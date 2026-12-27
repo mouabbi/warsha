@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use super::status::{SAFE_DIFF, Status};
-use super::{File, GitError, Repository, text};
+use super::status::{Lines, SAFE_DIFF, Status, parse_counts};
+use super::{File, GitError, Repository, text, unreadable};
 use crate::process::Cancel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,10 +39,13 @@ impl Repository {
         if is_damaged(&file.path) || file.old_path.as_deref().is_some_and(is_damaged) {
             return Err(GitError::UnreadableName);
         }
-        let on_disk = fs::symlink_metadata(self.root.join(&file.path));
         // Another repository inside this one, or a link to a folder.
         if file.untracked && self.root.join(&file.path).is_dir() {
             return Ok(vec![note("This is a folder.")]);
+        }
+        // A renamed repository inside this one.
+        if file.mode.as_deref() == Some("160000") && file.lines == NOTHING {
+            return Ok(Vec::new());
         }
         let settings = self.without_filters(cancel)?;
         let read = |codes: &[i32], end: &[&str]| {
@@ -52,45 +55,102 @@ impl Repository {
             self.read_allowing(codes, &settings, &arguments, cancel)
         };
         let base = self.base(status);
-        let answer = if file.untracked {
+        if file.untracked {
             // A file with the name `-` would be the input.
             let new = format!("./{}", file.path);
             // 1 means that there are differences.
-            read(&[0, 1], &["--no-index", "--", "/dev/null", &new])?
-        } else if let Some(old) = self.old_file(base, file, cancel)? {
-            // Exactly these two. Git would look for the old file of a renamed one again, and could
-            // find another one or show other files.
-            if !on_disk.is_ok_and(|about| !about.is_dir()) {
-                return Ok(vec![note(GONE)]);
+            let answer = read(&[0, 1], &["--no-index", "--", "/dev/null", &new])?;
+            return Ok(parse_diff(&answer.output));
+        }
+        let mut notes = Vec::new();
+        let old = match self.renamed(base, file, cancel)? {
+            Renamed::No => base.to_owned(),
+            Renamed::Gone => return Ok(vec![note(GONE)]),
+            Renamed::From { mode, object } => {
+                if let Some(new) = file.mode.as_ref().filter(|new| **new != mode) {
+                    notes.push(mode_note(new));
+                }
+                object
             }
-            read(&[0], &[&old, "--", &file.path])?
-        } else {
-            let answer = read(&[0], &["--no-renames", base, "--", &file.path])?;
-            if answer.output.is_empty() && on_disk.is_err() {
-                return Ok(vec![note(GONE)]);
-            }
-            answer
         };
-        Ok(parse_diff(&answer.output))
+        let answer = read(&[0], &[&old, "--", &file.path])?;
+        let is_gone = || fs::symlink_metadata(self.root.join(&file.path)).is_err();
+        if answer.output.is_empty() && is_gone() {
+            return Ok(vec![note(GONE)]);
+        }
+        notes.extend(parse_diff(&answer.output));
+        Ok(notes)
     }
 
-    /// The content that a renamed file had in the last commit, as a name for Git. `None` if the
-    /// file was not renamed, or was not a file there.
-    fn old_file(
+    /// Counts what [`Self::diff`] shows of a renamed file.
+    pub(super) fn count_renamed(
         &self,
         base: &str,
         file: &File,
+        settings: &[(String, String)],
         cancel: &Cancel,
-    ) -> Result<Option<String>, GitError> {
+    ) -> Result<Lines, GitError> {
+        let old = match self.renamed(base, file, cancel)? {
+            Renamed::No => base.to_owned(),
+            Renamed::Gone => return Ok(Lines::Unknown),
+            Renamed::From { object, .. } => object,
+        };
+        let mut arguments = vec!["diff", "--numstat", "-z"];
+        arguments.extend(SAFE_DIFF);
+        arguments.extend([&old, "--", &file.path]);
+        let output = self
+            .read_allowing(&[0], settings, &arguments, cancel)?
+            .output;
+        let mut counts = parse_counts(&output).ok_or_else(|| unreadable("diff"))?;
+        Ok(counts.remove(&file.path).unwrap_or(NOTHING))
+    }
+
+    /// Finds the content that a renamed file had in the last commit. By its number, because a
+    /// name can also mean something else to Git.
+    fn renamed(&self, base: &str, file: &File, cancel: &Cancel) -> Result<Renamed, GitError> {
         let Some(old) = &file.old_path else {
-            return Ok(None);
+            return Ok(Renamed::No);
         };
         let entry = self.read(&["ls-tree", "-z", base, "--", old], cancel)?;
-        let is_file = text(&entry.output).split(' ').nth(1) == Some("blob");
-        Ok(is_file.then(|| format!("{base}:{old}")))
+        let entry = text(&entry.output);
+        // The mode, `blob`, the number, and the name after a tab.
+        let mut values = entry.split([' ', '\t']);
+        let (Some(mode), Some("blob"), Some(object)) =
+            (values.next(), values.next(), values.next())
+        else {
+            return Ok(Renamed::No);
+        };
+        let about = fs::symlink_metadata(self.root.join(&file.path));
+        if !about.is_ok_and(|about| !about.is_dir()) {
+            return Ok(Renamed::Gone);
+        }
+        Ok(Renamed::From {
+            mode: mode.to_owned(),
+            object: object.to_owned(),
+        })
     }
 }
 
+enum Renamed {
+    /// Compare the file with the last commit under its own name. Also when the old one was not in
+    /// it, or was another repository.
+    No,
+    /// Nothing is left to compare.
+    Gone,
+    From {
+        mode: String,
+        object: String,
+    },
+}
+
+fn mode_note(mode: &str) -> DiffLine {
+    note(&format!("The file mode is now {mode}."))
+}
+
+const NOTHING: Lines = Lines::Text {
+    added: 0,
+    removed: 0,
+};
 const GONE: &str = "This file is not on the disk any more.";
 
 fn note(text: &str) -> DiffLine {
@@ -126,8 +186,7 @@ pub fn parse_diff(output: &[u8]) -> Vec<DiffLine> {
             if line.starts_with("Binary files") {
                 push(LineKind::Note, None, None, line);
             } else if let Some(mode) = line.strip_prefix("new mode ") {
-                let text = format!("The file mode is now {mode}.");
-                push(LineKind::Note, None, None, &text);
+                lines.push(mode_note(mode));
             }
         } else if let Some(text) = line.strip_prefix('+') {
             push(LineKind::Added, None, Some(new), text);
