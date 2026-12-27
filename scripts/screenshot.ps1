@@ -46,6 +46,11 @@ $thread = [Warsha.Native]::GetWindowThreadProcessId($window, [IntPtr]::Zero)
 $hasLayout = [Warsha.Native]::GetKeyboardLayout($thread) -eq $layout
 Send-Key 0x10 $false; Send-Key 0xC0 $false; Send-Key 0xC0 $true; Send-Key 0x10 $true
 Send-Key 0x0D $false; Send-Key 0x0D $true
+Start-Sleep -Seconds 1
+# This one fails when the accent came a second time, after Enter.
+$next = 'next.txt'
+Remove-Item $next -ErrorAction Ignore
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content $next once~")
 Start-Sleep -Seconds 3
 $process.Refresh()
 if ($process.HasExited) {
@@ -82,6 +87,7 @@ if ($left) { throw "The console host still runs after the window closed." }
 if (-not $hasLayout) { throw 'The keyboard for the accent test is missing.' }
 $accent = Get-Content $typed -ErrorAction Ignore
 if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
+if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }
