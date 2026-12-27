@@ -106,6 +106,33 @@ impl Session {
         }
     }
 
+    /// The lines of the stream `events` start here, because nothing else reads them.
+    fn wait_for_event(&mut self, events: StreamId, is_wanted: impl Fn(&Value) -> bool) {
+        let mut text = Vec::new();
+        let mut done = 0;
+        let end = Instant::now() + LIMIT;
+        loop {
+            assert!(
+                Instant::now() < end,
+                "no such event in {}",
+                String::from_utf8_lossy(&text)
+            );
+            if let Update::Hc(Event::Output(stream, bytes)) = self.next()
+                && stream == events
+            {
+                text.extend(bytes);
+            }
+            while let Some(length) = text[done..].iter().position(|byte| *byte == b'\n') {
+                let line = &text[done..done + length];
+                done += length + 1;
+                // The first line can be the rest of an older message.
+                if serde_json::from_slice(line).is_ok_and(|event| is_wanted(&event)) {
+                    return;
+                }
+            }
+        }
+    }
+
     fn type_in(&self, stream: StreamId, text: &str) {
         let link = self.connection.link();
         assert!(link.with(|client| client.input(stream, text.as_bytes())));
@@ -410,6 +437,13 @@ fn a_program_of_a_real_hc_outlives_the_connection() {
         "-42"
     };
     session.wait_for(answer);
+    if cfg!(unix) {
+        // What a program reports comes as an event. hc writes one JSON message on each line.
+        session.type_in(stream, "printf '\\033]7501;state=working\\033\\\\'\r");
+        session.wait_for_event(events, |event| {
+            event["params"]["event"] == "status" && event.to_string().contains("working")
+        });
+    }
     // The window closes, and the program does not know.
     drop(session);
 
@@ -534,6 +568,7 @@ fn a_frozen_and_a_lost_ssh_connection() {
     let id = ran["address"].as_str().expect("an address").to_owned();
     session.attach(&id);
     session.wait_for("line-100\r");
+    let before = Instant::now();
 
     signal("-STOP");
     let start = Instant::now();
@@ -547,11 +582,13 @@ fn a_frozen_and_a_lost_ssh_connection() {
     let start = Instant::now();
     session.wait_for("line-");
     println!(
-        "after 60 s without a network, output came back in {:?}",
+        "after 60 s with the SSH server stopped, output came back in {:?}",
         start.elapsed()
     );
-    // The program went on meanwhile, and hc catches up with it.
     session.wait_for("line-8000\r");
+    // Each line takes at least 10 ms. A program that stood still too would need 60 s more.
+    println!("line 8000 came {:?} after line 100", before.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(60), "it stood still");
 
     signal("-KILL");
     let start = Instant::now();
