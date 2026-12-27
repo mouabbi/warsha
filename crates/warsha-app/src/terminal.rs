@@ -2,6 +2,8 @@
 
 mod element;
 
+use std::fs::File;
+use std::io::Write as _;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -17,6 +19,7 @@ use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
 use warsha_term::keys::{self, Key, Mods, Wheel};
+use warsha_term::record;
 
 use crate::measure;
 use element::{Grid, TerminalElement};
@@ -50,6 +53,8 @@ pub struct Terminal {
     /// An accent that was sent before Windows delivers it.
     sent_accent: String,
     held: Option<Task<()>>,
+    record: Arc<Mutex<Record>>,
+    began: Instant,
 }
 
 impl Terminal {
@@ -84,6 +89,8 @@ impl Terminal {
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
+            record: Arc::default(),
+            began: Instant::now(),
         }
     }
 
@@ -111,6 +118,13 @@ impl Terminal {
     fn start(&mut self, program: &Program, size: local::Size) {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
+        let (record, began) = (Arc::clone(&self.record), self.began);
+        // In place of the program. Its first output could cover the message otherwise, and the user
+        // would believe that it is recorded.
+        if let Some(problem) = lock(&record).open() {
+            self.engine().feed(ended(&problem).as_bytes());
+            return;
+        }
         let started = Local::start(program, size, move |event| {
             match event {
                 Event::Output(_) => measure::output(),
@@ -130,11 +144,11 @@ impl Terminal {
             };
             // In pieces, so that keys and pictures do not wait for all of it.
             let pieces = output.chunks(PIECE);
-            replies(
-                pieces
-                    .flat_map(|piece| read(&engine, &wake, piece))
-                    .collect(),
-            )
+            let happened: Vec<_> = pieces
+                .flat_map(|piece| read(&engine, &wake, piece))
+                .collect();
+            lock(&record).write(began, &happened);
+            replies(happened)
         });
         match started {
             Ok(local) => self.local = Some(local),
@@ -165,6 +179,7 @@ impl Terminal {
                     .is_some_and(|until| until <= Instant::now());
                 if is_over {
                     let happened = this.engine().show_held();
+                    lock(&this.record).write(this.began, &happened);
                     this.send(replies(happened));
                 }
                 cx.notify();
@@ -410,6 +425,52 @@ impl EntityInputHandler for Terminal {
     ) -> Option<usize> {
         None
     }
+}
+
+/// What the program reports about itself, without its text, for `WARSHA_RECORD=<file>`.
+#[derive(Default)]
+struct Record {
+    file: Option<File>,
+    lines: usize,
+}
+
+/// A program could fill the disk otherwise.
+const MOST_NOTES: usize = 20_000;
+
+impl Record {
+    /// Opens a new file, never one that has something in it. Returns what to tell the user.
+    fn open(&mut self) -> Option<String> {
+        let path = std::env::var_os("WARSHA_RECORD")?;
+        match File::create_new(&path) {
+            Ok(file) => {
+                self.file = Some(file);
+                None
+            }
+            Err(error) => Some(format!(
+                "did not start: the file for WARSHA_RECORD cannot be created: {error}"
+            )),
+        }
+    }
+
+    fn write(&mut self, began: Instant, happened: &[Happened]) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        for note in happened.iter().filter_map(record::note) {
+            let time = began.elapsed().as_millis();
+            self.lines += 1;
+            let is_full = self.lines > MOST_NOTES;
+            let note = if is_full { "the record is full" } else { &note };
+            if writeln!(file, "{time:>8} ms  {note}").is_err() || is_full {
+                self.file = None;
+                return;
+            }
+        }
+    }
+}
+
+fn lock(record: &Mutex<Record>) -> MutexGuard<'_, Record> {
+    record.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) -> Vec<Happened> {
