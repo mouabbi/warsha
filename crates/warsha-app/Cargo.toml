@@ -20,4 +20,7 @@ warsha-core.workspace = true
 
 # GPUI is only built for Windows, so the rest of the workspace builds anywhere.
 [target.'cfg(windows)'.dependencies]
+async-channel.workspace = true
 gpui-kit.workspace = true
+warsha-session.workspace = true
+warsha-term.workspace = true

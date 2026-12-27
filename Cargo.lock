@@ -7193,8 +7193,11 @@ dependencies = [
 name = "warsha-app"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "warsha-core",
+ "warsha-session",
+ "warsha-term",
 ]
 
 [[package]]
