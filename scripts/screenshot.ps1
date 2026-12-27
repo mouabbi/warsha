@@ -1,0 +1,93 @@
+# Starts the release program with the demo, types a command, takes a picture of the screen and ends
+# the program. GitHub runners have a desktop without a person. The picture is for a person to look
+# at. The script itself checks that the window is not empty, that an accent key before Enter arrives,
+# and that everything ends without an error.
+param([string]$Out = 'screenshot.png', [int]$Seconds = 6)
+$ErrorActionPreference = 'Stop'
+$program = Join-Path $PSScriptRoot '../target/release/warsha.exe'
+$demo = (Resolve-Path (Join-Path $PSScriptRoot 'demo.ps1')).Path
+$arguments = 'powershell.exe', '-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', $demo
+$process = Start-Process -FilePath $program -ArgumentList $arguments -PassThru -RedirectStandardError 'warsha-errors.txt'
+# Without this, Windows PowerShell does not know the exit code later.
+$null = $process.Handle
+Start-Sleep -Seconds $Seconds
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Warsha -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string name, uint flags);
+[DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint thread);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+[DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
+'@
+function Send-Key([byte]$Key, [bool]$Up) {
+    [Warsha.Native]::keybd_event($Key, [byte][Warsha.Native]::MapVirtualKey($Key, 0), $(if ($Up) { 2 } else { 0 }), [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+}
+[System.Windows.Forms.Clipboard]::SetText('pasted')
+# Text, Tab (completes to Get-Help), and Ctrl+C, which ends the sleep. SendKeys wants `{(}` for `(`.
+foreach ($keys in 'echo "typed ${(}6*7{)}"~', 'Get-Hel{TAB}', '^c', 'sleep 60~', '^c', 'echo ', '^v', '~') {
+    [System.Windows.Forms.SendKeys]::SendWait($keys)
+    Start-Sleep -Seconds 3
+}
+# On the keyboard `US International`, `~` waits for a letter. Enter comes instead.
+$typed = 'typed.txt'
+Remove-Item $typed -ErrorAction Ignore
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content $typed ")
+Start-Sleep -Seconds 1
+$process.Refresh()
+$window = $process.MainWindowHandle
+$layout = [Warsha.Native]::LoadKeyboardLayout('00020409', 1)
+$null = [Warsha.Native]::PostMessage($window, 0x50, [IntPtr]::Zero, $layout)
+Start-Sleep -Seconds 2
+$thread = [Warsha.Native]::GetWindowThreadProcessId($window, [IntPtr]::Zero)
+$hasLayout = [Warsha.Native]::GetKeyboardLayout($thread) -eq $layout
+Send-Key 0x10 $false; Send-Key 0xC0 $false; Send-Key 0xC0 $true; Send-Key 0x10 $true
+Send-Key 0x0D $false; Send-Key 0x0D $true
+Start-Sleep -Seconds 1
+# This one fails when the accent came a second time, after Enter.
+$next = 'next.txt'
+Remove-Item $next -ErrorAction Ignore
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content $next once~")
+Start-Sleep -Seconds 3
+$process.Refresh()
+if ($process.HasExited) {
+    Get-Content 'warsha-errors.txt' | Write-Output
+    throw "The program ended by itself with code $($process.ExitCode)."
+}
+$title = $process.MainWindowTitle
+$area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) $Out), [System.Drawing.Imaging.ImageFormat]::Png)
+$colors = @{}
+$rect = New-Object Warsha.Native+Rect
+$null = [Warsha.Native]::GetWindowRect($window, [ref]$rect)
+$stepX = ($rect.Right - $rect.Left - 40) / 100; $stepY = ($rect.Bottom - $rect.Top - 60) / 70
+foreach ($x in 0..99) { foreach ($y in 0..69) { 
+    $left = [Math]::Max(0, [Math]::Min($image.Width - 1, [int]($rect.Left + 20 + $x * $stepX)))
+    $top = [Math]::Max(0, [Math]::Min($image.Height - 1, [int]($rect.Top + 50 + $y * $stepY)))
+    $colors[$image.GetPixel($left, $top).ToArgb()] = $true
+ } }
+$graphics.Dispose(); $image.Dispose()
+[System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+if (-not $process.WaitForExit(10000)) {
+    Stop-Process -Id $process.Id
+    throw 'Alt+F4 did not close the program.'
+}
+if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode) when it was closed." }
+Start-Sleep -Seconds 3
+# Others, such as Windows Terminal, have one too.
+$folder = Split-Path (Resolve-Path $program).Path
+$left = Get-Process OpenConsole -ErrorAction Ignore | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $folder }
+if ($left) { throw "The console host still runs after the window closed." }
+if (-not $hasLayout) { throw 'The keyboard for the accent test is missing.' }
+$accent = Get-Content $typed -ErrorAction Ignore
+if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
+if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
+Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
+if (-not $title) { throw 'The program runs, but has no window.' }
+if ($colors.Count -lt 20) { throw 'The window is empty.' }

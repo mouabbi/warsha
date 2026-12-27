@@ -176,7 +176,7 @@ Depends on: T01 to T05
 
 ### T10 Engine and status reader
 Depends on: T06. Features: F01, F42
-- [ ] T10.1 Define the engine trait and wrap `alacritty_terminal`
+- [x] T10.1 Define the engine trait and wrap `alacritty_terminal`
 - [x] T10.2 Write the status reader for OSC 7, 9, 9;4, 133, 777 and 7501
 - [x] T10.3 Test every sequence cut at every byte position
 - [x] T10.4 Enforce the 8 KB limit and test invalid input with random data
@@ -439,7 +439,7 @@ Depends on: T10, T30. Features: F42, F43
 ### T52 Git service
 Depends on: T27
 - [x] T52.1 Run Git with an argument list, time limit, output limit and cancel
-- [ ] T52.2 Read status, diff, branches and worktrees from machine-readable output
+- [x] T52.2 Read status, diff, branches and worktrees from machine-readable output
 - [ ] T52.3 Watch files and refresh only visible repositories
 - [ ] T52.4 Read remote repositories through the host connection
 

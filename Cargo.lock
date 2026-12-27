@@ -7193,8 +7193,11 @@ dependencies = [
 name = "warsha-app"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "warsha-core",
+ "warsha-session",
+ "warsha-term",
 ]
 
 [[package]]
@@ -7217,6 +7220,7 @@ dependencies = [
 name = "warsha-services"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "tempfile",
 ]
 
@@ -7224,8 +7228,11 @@ dependencies = [
 name = "warsha-session"
 version = "0.0.0"
 dependencies = [
+ "alacritty_terminal",
+ "polling",
  "proptest",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -7236,6 +7243,7 @@ dependencies = [
  "base64 0.22.1",
  "memchr",
  "proptest",
+ "unicode-width",
 ]
 
 [[package]]
