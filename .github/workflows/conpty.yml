@@ -1,0 +1,38 @@
+name: console test
+
+# Risk R2: which status codes pass through the console host of Windows, and through the newer one.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - spikes/conpty/**
+      - scripts/conpty.ps1
+      - .github/workflows/conpty.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conpty-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conpty:
+    name: status codes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Server 2022 (build 20348) and 2025 (build 26100, as Windows 11 24H2). The host of Windows 10 is older.
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: ./scripts/conpty.ps1
+      - run: cargo build --release --locked
+        working-directory: spikes/conpty
+      - run: ./spikes/conpty/run.ps1
+      - run: Get-Content spikes/conpty/target/results.md | Add-Content $env:GITHUB_STEP_SUMMARY
