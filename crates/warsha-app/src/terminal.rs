@@ -18,6 +18,7 @@ use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
 use warsha_term::keys::{self, Key, Mods, Wheel};
 
+use crate::measure;
 use element::{Grid, TerminalElement};
 
 /// Lines kept above the screen.
@@ -111,6 +112,10 @@ impl Terminal {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
         let started = Local::start(program, size, move |event| {
+            match event {
+                Event::Output(_) => measure::output(),
+                Event::Ended(_) => measure::ended(),
+            }
             let text;
             let output = match event {
                 Event::Output(bytes) => bytes,
@@ -201,6 +206,7 @@ impl Terminal {
 
     /// Returns whether the key was for the terminal, and is no text.
     fn press(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let pressed = Instant::now();
         let (key, mods) = (stroke.key.as_str(), stroke.modifiers);
         // Windows closes the window and opens its menu with these.
         if mods.alt && !mods.control && matches!(key, "f4" | "space") {
@@ -220,6 +226,7 @@ impl Terminal {
             return false;
         };
         self.type_in(bytes, cx);
+        measure::key(pressed);
         true
     }
 
@@ -361,10 +368,12 @@ impl EntityInputHandler for Terminal {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pressed = Instant::now();
         self.composing.clear();
         let accent = std::mem::take(&mut self.sent_accent);
         if accent.is_empty() || accent != text {
             self.type_in(text.into(), cx);
+            measure::key(pressed);
         }
     }
 
