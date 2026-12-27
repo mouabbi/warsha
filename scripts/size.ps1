@@ -7,6 +7,6 @@ Write-Output $line
 if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $line }
 if ($file.Length -gt $limit) { throw 'The program is larger than limit P1.' }
 
-# A new Windows does not have this file, and the program would not start there.
+# A new Windows does not have these files, and the program would not start there.
 $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($file.FullName))
-if ($text -match '(?i)vcruntime\d+(_\d+)?\.dll') { throw "The program needs $($Matches[0])." }
+if ($text -match '(?i)(vcruntime|msvcp)\d+(_\w+)?\.dll') { throw "The program needs $($Matches[0])." }
