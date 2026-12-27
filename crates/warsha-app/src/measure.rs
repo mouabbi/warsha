@@ -21,6 +21,7 @@ struct Measure {
     /// Milliseconds since 1970, to compare with the start time that Windows knows.
     first_picture: Option<u128>,
     pictures: u32,
+    /// Without the first picture, which also looks for the fonts and starts the shell.
     longest_drawing: Duration,
     /// Since when output waits for its picture.
     waiting: Option<Instant>,
@@ -66,9 +67,10 @@ pub fn painted(began: Instant) {
     if is_first {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         measure.first_picture = Some(now.unwrap_or_default().as_millis());
+    } else {
+        measure.longest_drawing = measure.longest_drawing.max(began.elapsed());
     }
     measure.pictures += 1;
-    measure.longest_drawing = measure.longest_drawing.max(began.elapsed());
     // Output that came during the drawing waits for the next picture, and counts from there.
     if let Some(since) = measure.waiting.take_if(|since| *since <= began) {
         let wait = since.elapsed();

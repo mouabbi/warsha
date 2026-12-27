@@ -8,6 +8,7 @@ on:
     paths:
       - crates/warsha-term/src/engine.rs
       - crates/warsha-term/src/frame.rs
+      - crates/warsha-term/src/guard.rs
       - crates/warsha-term/src/status/**
       - crates/warsha-core/src/document.rs
       - crates/warsha-core/src/layout/**

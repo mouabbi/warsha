@@ -1,12 +1,12 @@
 # Measures the release program: size, start, memory, idle use, printing and typing. The results
-# go to target/bench as JSON and as a table. Leave the keyboard and mouse alone while it runs.
+# go to a new folder in target/bench as JSON and as a table. Leave the keyboard and mouse alone
+# while it runs: it types into its own window, and stops when another one comes to the front.
 # Only numbers of the reference laptop count for the limits P1 to P10.
 param([int]$Megabytes = 100, [int]$Runs = 5, [int]$IdleSeconds = 60)
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/warsha.exe')).Path
 $print = (Resolve-Path (Join-Path $PSScriptRoot 'print.ps1')).Path
-$folder = Join-Path $PSScriptRoot '../target/bench'
-if (Test-Path $folder) { Remove-Item -Recurse $folder }
+$folder = Join-Path $PSScriptRoot "../target/bench/$((Get-Date).ToString('yyyy-MM-dd-HHmmss'))"
 $folder = (New-Item -ItemType Directory $folder).FullName
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace Bench -Name Native -MemberDefinition @'
@@ -14,6 +14,7 @@ Add-Type -Namespace Bench -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern bool CloseHandle(System.IntPtr handle);
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
 public static extern int GetThreadDescription(System.IntPtr thread, out System.IntPtr text);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 '@
 
 function Median($numbers) {
@@ -36,8 +37,37 @@ function Start-Warsha([string]$Name, [string[]]$Arguments) {
     $env:WARSHA_MEASURE = $file
     try { $process = Start-Process $program -ArgumentList $Arguments -PassThru }
     finally { Remove-Item Env:WARSHA_MEASURE }
+    $script:running = $process
     Wait-File $file 60
     [pscustomobject]@{ Process = $process; File = $file; First = Get-Content -Raw $file | ConvertFrom-Json }
+}
+
+# Types only while our window is in front. The keys could reach any other program otherwise.
+function Send-Keys($started, [string]$Keys) {
+    $started.Process.Refresh()
+    $window = $started.Process.MainWindowHandle
+    if ($window -eq [IntPtr]::Zero -or [Bench.Native]::GetForegroundWindow() -ne $window) {
+        throw 'Another window came to the front. Nothing was typed there. Start again and leave the PC alone.'
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($Keys)
+}
+
+function Read-Time([string]$File) {
+    $text = Get-Content -Raw $File
+    if ($text -notmatch '^\d+$') { throw "Printing failed, see $File." }
+    [int]$text
+}
+
+function Save-Results {
+    $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $folder 'results.json')
+    $table = @('| Measure | Result |', '|---|---|')
+    foreach ($name in $results.Keys) {
+        $value = $results[$name]
+        if ($name -eq 'idle_threads') { $value = ($value | ForEach-Object { "$($_.name): $($_.ms) ms" }) -join '; ' }
+        $table += "| $name | $value |"
+    }
+    $table | Set-Content -Encoding UTF8 (Join-Path $folder 'results.md')
+    $table
 }
 
 function Stop-Warsha($started) {
@@ -67,10 +97,14 @@ function Get-Threads($process) {
 
 $results = [ordered]@{
     date = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+    computer = $(if ($env:GITHUB_ACTIONS) { 'GitHub, says nothing about P1 to P10' } else { 'only the reference laptop counts for P1 to P10' })
     windows = [Environment]::OSVersion.Version.ToString()
     processor = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
-    size_mb = [Math]::Round((Get-Item $program).Length / 1MB, 1)
+    size_mb = [Math]::Round((Get-Item $program).Length / 1e6, 1)
 }
+
+$running = $null
+try {
 
 Write-Host 'Start'
 $starts = foreach ($run in 1..($Runs + 1)) {
@@ -92,7 +126,8 @@ $time = [System.Diagnostics.Stopwatch]::StartNew()
 Start-Sleep -Seconds $IdleSeconds
 $process.Refresh()
 $share = ($process.TotalProcessorTime - $used).TotalMilliseconds / $time.ElapsedMilliseconds
-$results.private_mb = [Math]::Round($process.PrivateMemorySize64 / 1MB, 1)
+# Of warsha.exe alone. The console host and the shell come on top.
+$results.private_mb = [Math]::Round($process.PrivateMemorySize64 / 1e6, 1)
 $results.idle_percent = [Math]::Round(100 * $share / [Environment]::ProcessorCount, 3)
 $after = Get-Threads $process
 $threads = foreach ($name in $after.Keys) {
@@ -106,15 +141,19 @@ Write-Host 'Typing'
 $started = Start-Warsha 'keys' @('cmd.exe', '/d')
 Start-Sleep -Seconds 2
 [void](New-Object -ComObject WScript.Shell).AppActivate($started.Process.Id)
-foreach ($letter in ('the quick brown fox jumps over it' * 2).ToCharArray()) {
-    [System.Windows.Forms.SendKeys]::SendWait([string]$letter)
+Start-Sleep -Milliseconds 500
+$letters = ('the quick brown fox jumps over it' * 2).ToCharArray()
+foreach ($letter in $letters) {
+    Send-Keys $started ([string]$letter)
     Start-Sleep -Milliseconds 60
 }
 Remove-Item $started.File
-[System.Windows.Forms.SendKeys]::SendWait('^cexit~')
+Send-Keys $started '^c'
+Send-Keys $started 'exit~'
 Wait-File $started.File 20
 $keys = (Get-Content -Raw $started.File | ConvertFrom-Json).keys_ms
 $results.typed_keys = @($keys).Count
+if (@($keys).Count -lt 0.8 * $letters.Count) { throw "Only $(@($keys).Count) of $($letters.Count) keys were measured." }
 # What the app adds. The time of the shell and the console host is not in it.
 $results.key_ms_in_app = Median $keys
 $results.slowest_key_ms_in_app = ($keys | Measure-Object -Maximum).Maximum
@@ -138,7 +177,7 @@ $ours = foreach ($run in 1..$Runs) {
     $end = Get-Content -Raw $started.File | ConvertFrom-Json
     $waits += $end.longest_wait_ms; $drawings += $end.longest_drawing_ms
     Stop-Warsha $started
-    [int](Get-Content $note)
+    Read-Time $note
 }
 $results.print_mb = $Megabytes
 $results.print_ms = Median $ours
@@ -150,18 +189,15 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
         Start-Process wt.exe -ArgumentList (@('--window', 'new') + $shell + "`"$note`"")
         Wait-File $note 1200
         Start-Sleep -Seconds 1
-        [int](Get-Content $note)
+        Read-Time $note
     }
     $results.windows_terminal_print_ms = Median $theirs
+} else {
+    $results.windows_terminal_print_ms = 'not installed'
 }
-Remove-Item $big
-
-$results | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $folder 'results.json')
-$table = @('| Measure | Result |', '|---|---|')
-foreach ($name in $results.Keys) {
-    $value = $results[$name]
-    if ($name -eq 'idle_threads') { $value = ($value | ForEach-Object { "$($_.name): $($_.ms) ms" }) -join '; ' }
-    $table += "| $name | $value |"
+} finally {
+    # Also after an error: what was measured stays, and nothing keeps running.
+    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id }
+    Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    Save-Results
 }
-$table | Set-Content -Encoding UTF8 (Join-Path $folder 'results.md')
-$table
