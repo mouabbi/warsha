@@ -1,0 +1,13 @@
+# A test program for risk R2 in SPEC.md. It is not part of Warsha and has its own lock file.
+[workspace]
+
+[package]
+name = "conpty-probe"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+alacritty_terminal = "=0.26.0"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
