@@ -96,6 +96,7 @@ function Get-Threads($process) {
 }
 
 $results = [ordered]@{
+    complete = 'no: stopped'
     date = (Get-Date).ToString('yyyy-MM-dd HH:mm')
     computer = $(if ($env:GITHUB_ACTIONS) { 'GitHub, says nothing about P1 to P10' } else { 'only the reference laptop counts for P1 to P10' })
     windows = [Environment]::OSVersion.Version.ToString()
@@ -202,7 +203,9 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
 } finally {
     # Also after an error: what was measured stays, and Warsha does not keep running. A window of
     # Windows Terminal can stay.
-    Save-Results
-    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -ErrorAction Ignore }
-    Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    try { Save-Results }
+    finally {
+        if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -ErrorAction Ignore }
+        Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    }
 }
