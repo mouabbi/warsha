@@ -1,0 +1,361 @@
+//! Draws the picture of a terminal: rectangles, text and the cursor.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui_kit::{
+    App, BorderStyle, Bounds, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign, TextRun,
+    UnderlineStyle, Window, fill, font, outline, point, px, relative, rgb, size,
+};
+use warsha_term::engine::Size;
+use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
+
+use super::Terminal;
+use crate::measure;
+
+const FONT_SIZE: f32 = 14.0;
+const PADDING: f32 = 8.0;
+/// The first one that is installed. Windows 10 does not always have the first.
+const FONTS: [&str; 2] = ["Cascadia Mono", "Consolas"];
+
+/// The place of the cells on the screen, and the text of the last picture.
+#[derive(Default)]
+pub struct Grid {
+    font: Option<Font>,
+    scale: f32,
+    cell: gpui_kit::Size<Pixels>,
+    origin: Point<Pixels>,
+    cursor: Bounds<Pixels>,
+    rows: Vec<(Arc<Row>, Vec<Text>)>,
+}
+
+#[derive(Clone)]
+struct Text {
+    col: u16,
+    line: ShapedLine,
+}
+
+impl Grid {
+    pub fn cell_height(&self) -> Pixels {
+        self.cell.height.max(px(1.0))
+    }
+
+    /// Where the cursor is, for the window of an input method.
+    pub fn cursor(&self) -> Bounds<Pixels> {
+        self.cursor
+    }
+
+    pub fn cell_at(&self, position: Point<Pixels>) -> (u16, u16) {
+        let place = position - self.origin;
+        let cell = |at: Pixels, size: Pixels| (at / size.max(px(1.0))).clamp(0.0, 9999.0) as u16;
+        (
+            cell(place.x, self.cell.width),
+            cell(place.y, self.cell.height),
+        )
+    }
+
+    /// Measures the font again when the window moves to a screen with another scale.
+    fn measure(&mut self, window: &mut Window) {
+        let scale = window.scale_factor();
+        if self.font.is_some() && self.scale == scale {
+            return;
+        }
+        let text = window.text_system();
+        let installed = text.all_font_names();
+        let is_installed = |name: &&&str| installed.iter().any(|other| other == **name);
+        let family = FONTS.iter().find(is_installed).unwrap_or(&FONTS[1]);
+        let font = font(*family);
+        let id = text.resolve_font(&font);
+        // Whole pixels of the screen keep box lines without gaps.
+        let whole = |length: Pixels| px((f32::from(length) * scale).round().max(1.0) / scale);
+        let height = text.ascent(id, px(FONT_SIZE)) + text.descent(id, px(FONT_SIZE)).abs();
+        self.cell = size(
+            whole(text.layout_width(id, px(FONT_SIZE), 'M')),
+            whole(height),
+        );
+        self.font = Some(font);
+        self.scale = scale;
+        self.rows.clear();
+    }
+
+    fn place(&self, col: u16, row: u16) -> Point<Pixels> {
+        point(
+            self.origin.x + self.cell.width * f32::from(col),
+            self.origin.y + self.cell.height * f32::from(row),
+        )
+    }
+
+    fn area(&self, col: u16, row: u16, cells: u16) -> Bounds<Pixels> {
+        Bounds::new(
+            self.place(col, row),
+            size(self.cell.width * f32::from(cells), self.cell.height),
+        )
+    }
+
+    fn shape(&self, text: &str, style: &Style, window: &mut Window) -> ShapedLine {
+        let mut font = self.font.clone().unwrap_or_else(|| font(FONTS[1]));
+        if style.bold {
+            font.weight = FontWeight::BOLD;
+        }
+        if style.italic {
+            font.style = FontStyle::Italic;
+        }
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: color(style.color),
+            background_color: None,
+            underline: (style.underline != Underline::None).then(|| UnderlineStyle {
+                thickness: px(1.0),
+                color: Some(color(style.underline_color)),
+                wavy: style.underline == Underline::Curly,
+            }),
+            strikethrough: style.strikeout.then(|| StrikethroughStyle {
+                thickness: px(1.0),
+                color: Some(color(style.color)),
+            }),
+        };
+        // One character can have several glyphs; only plain text has one for each cell.
+        let width = text.is_ascii().then_some(self.cell.width);
+        let text = SharedString::from(text.to_owned());
+        window
+            .text_system()
+            .shape_line(text, px(FONT_SIZE), &[run], width)
+    }
+
+    /// Only rows that changed are shaped again.
+    fn shape_rows(&mut self, frame: &Frame, window: &mut Window) {
+        self.rows.truncate(frame.rows.len());
+        for (at, row) in frame.rows.iter().enumerate() {
+            if self
+                .rows
+                .get(at)
+                .is_some_and(|(shaped, _)| Arc::ptr_eq(shaped, row))
+            {
+                continue;
+            }
+            let shape = |run: &Run| Text {
+                col: run.col,
+                line: self.shape(&run.text, &run.style, window),
+            };
+            let texts = row.runs.iter().map(shape).collect();
+            let row = (Arc::clone(row), texts);
+            match self.rows.get_mut(at) {
+                Some(place) => *place = row,
+                None => self.rows.push(row),
+            }
+        }
+    }
+}
+
+/// Everything to paint, in this order.
+#[derive(Default)]
+pub struct Picture {
+    began: Option<Instant>,
+    blocks: Vec<PaintQuad>,
+    texts: Vec<(Point<Pixels>, ShapedLine)>,
+    cursor: Vec<PaintQuad>,
+    /// The letter on a full cursor, and what an input method shows.
+    on_top: Vec<(Point<Pixels>, ShapedLine)>,
+}
+
+pub struct TerminalElement {
+    terminal: Entity<Terminal>,
+}
+
+impl TerminalElement {
+    pub fn new(terminal: Entity<Terminal>) -> Self {
+        Self { terminal }
+    }
+}
+
+impl Element for TerminalElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Picture;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = LayoutStyle::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Picture {
+        let began = Instant::now();
+        let mut picture = self.terminal.update(cx, |terminal, cx| {
+            terminal.grid.measure(window);
+            terminal.grid.origin = bounds.origin + point(px(PADDING), px(PADDING));
+            terminal.fit(cells(bounds, &terminal.grid));
+            let frame = terminal.engine().frame();
+            terminal.show_held_later(cx);
+            terminal.grid.shape_rows(&frame, window);
+            let is_focused = terminal.focus.is_focused(window) && window.is_window_active();
+            picture(terminal, &frame, bounds, is_focused, window)
+        });
+        picture.began = Some(began);
+        picture
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        picture: &mut Picture,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.terminal.read(cx).focus.clone();
+        let handler = ElementInputHandler::new(bounds, self.terminal.clone());
+        window.handle_input(&focus, handler, cx);
+        let height = self.terminal.read(cx).grid.cell.height;
+        let mut write = |texts: &[(Point<Pixels>, ShapedLine)], window: &mut Window| {
+            for (place, line) in texts {
+                // A letter that cannot be drawn is not worth more than its own absence.
+                let _ = line.paint(*place, height, TextAlign::Left, None, window, cx);
+            }
+        };
+        for block in picture.blocks.drain(..) {
+            window.paint_quad(block);
+        }
+        write(&picture.texts, window);
+        for block in picture.cursor.drain(..) {
+            window.paint_quad(block);
+        }
+        write(&picture.on_top, window);
+        if let Some(began) = picture.began {
+            measure::painted(began);
+        }
+    }
+}
+
+/// How many cells there is room for.
+fn cells(bounds: Bounds<Pixels>, grid: &Grid) -> Size {
+    let room = |length: Pixels, cell: Pixels| {
+        ((length - px(2.0 * PADDING)) / cell).clamp(1.0, 9999.0) as u16
+    };
+    let pixels = |length: Pixels| (f32::from(length) * grid.scale).round() as u16;
+    Size {
+        cols: room(bounds.size.width, grid.cell.width),
+        rows: room(bounds.size.height, grid.cell.height),
+        cell_width: pixels(grid.cell.width),
+        cell_height: pixels(grid.cell.height),
+    }
+}
+
+fn picture(
+    terminal: &mut Terminal,
+    frame: &Frame,
+    bounds: Bounds<Pixels>,
+    is_focused: bool,
+    window: &mut Window,
+) -> Picture {
+    let mut picture = Picture::default();
+    picture.blocks.push(fill(bounds, rgb(frame.background)));
+    for (at, (row, texts)) in terminal.grid.rows.iter().enumerate() {
+        let at = at as u16;
+        for block in &row.blocks {
+            picture.blocks.push(fill(
+                terminal.grid.area(block.col, at, block.cells),
+                rgb(block.color),
+            ));
+        }
+        let texts = texts
+            .iter()
+            .map(|text| (terminal.grid.place(text.col, at), text.line.clone()));
+        picture.texts.extend(texts);
+    }
+    let Some(cursor) = frame.cursor else {
+        return picture;
+    };
+    let area = terminal.grid.area(cursor.col, cursor.row, cursor.cells);
+    terminal.grid.cursor = area;
+    if !terminal.composing.is_empty() {
+        let style = Style {
+            color: cursor.color,
+            bold: false,
+            italic: false,
+            strikeout: false,
+            underline: Underline::Single,
+            underline_color: cursor.color,
+        };
+        let line = terminal.grid.shape(&terminal.composing, &style, window);
+        let behind = Bounds::new(area.origin, size(line.width(), area.size.height));
+        picture.cursor.push(fill(behind, rgb(frame.background)));
+        picture.on_top.push((area.origin, line));
+        return picture;
+    }
+    let thin = px(2.0);
+    let shape = match cursor.kind {
+        CursorKind::Hidden => return picture,
+        _ if !is_focused => outline(area, rgb(cursor.color), BorderStyle::Solid),
+        CursorKind::HollowBlock => outline(area, rgb(cursor.color), BorderStyle::Solid),
+        CursorKind::Block => {
+            if let Some((letter, style)) = letter_at(frame, &cursor) {
+                let style = Style {
+                    color: frame.background,
+                    ..style
+                };
+                let line = terminal.grid.shape(&letter, &style, window);
+                picture.on_top.push((area.origin, line));
+            }
+            fill(area, rgb(cursor.color))
+        }
+        CursorKind::Beam => fill(
+            Bounds::new(area.origin, size(thin, area.size.height)),
+            rgb(cursor.color),
+        ),
+        CursorKind::Underline => {
+            let place = point(area.origin.x, area.origin.y + area.size.height - thin);
+            fill(
+                Bounds::new(place, size(area.size.width, thin)),
+                rgb(cursor.color),
+            )
+        }
+    };
+    picture.cursor.push(shape);
+    picture
+}
+
+fn letter_at(frame: &Frame, cursor: &Cursor) -> Option<(String, Style)> {
+    let runs = &frame.rows.get(usize::from(cursor.row))?.runs;
+    let run = runs
+        .iter()
+        .find(|run| (run.col..run.col + run.cells).contains(&cursor.col))?;
+    let letter = if run.text.is_ascii() {
+        let at = usize::from(cursor.col - run.col);
+        run.text.get(at..=at)?.to_owned()
+    } else {
+        run.text.clone()
+    };
+    Some((letter, run.style))
+}
+
+fn color(value: u32) -> Hsla {
+    rgb(value).into()
+}

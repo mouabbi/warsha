@@ -13,14 +13,27 @@ fmt:
 clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
-test:
-    cargo nextest run --workspace --locked
+test: conpty
+    cargo nextest run --workspace --locked --no-fail-fast
+
+# Put Microsoft's console host beside the programs
+[windows]
+conpty:
+    ./scripts/conpty.ps1
+
+[unix]
+conpty:
 
 deny:
     cargo deny --locked check
 
 # Build the release program and check its size against limit P1
 [windows]
-size:
+size: conpty
     cargo build --release --locked -p warsha-app --target-dir target
     ./scripts/size.ps1
+
+# Measure the release program and compare it with Windows Terminal. Takes some minutes
+[windows]
+bench *arguments: size
+    ./scripts/bench.ps1 {{arguments}}

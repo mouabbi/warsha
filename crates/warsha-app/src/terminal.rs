@@ -1,0 +1,519 @@
+//! One terminal on the screen: it connects a program, the engine and the window.
+
+mod element;
+
+use std::fs::File;
+use std::io::Write as _;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use gpui_kit::{
+    App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, NoAction,
+    ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
+    UTF16Selection, Window, div,
+};
+use warsha_core::theme::PRESETS;
+use warsha_session::local::{self, Event, Local, Program};
+use warsha_term::engine::{Engine, Happened, Size};
+use warsha_term::frame::Palette;
+use warsha_term::keys::{self, Key, Mods, Wheel};
+use warsha_term::record;
+
+use crate::measure;
+use element::{Grid, TerminalElement};
+
+/// Lines kept above the screen.
+const HISTORY: usize = 10_000;
+/// How much output is read at once.
+const PIECE: usize = 4096;
+const CONTEXT: &str = "Terminal";
+
+/// The component library uses these keys to move between fields and to copy. Here they belong to
+/// the program in the terminal.
+pub fn init(cx: &mut App) {
+    let keys = ["tab", "shift-tab", "ctrl-c", "shift-f10"];
+    cx.bind_keys(keys.map(|key| KeyBinding::new(key, NoAction {}, Some(CONTEXT))));
+}
+
+pub struct Terminal {
+    engine: Arc<Mutex<Engine>>,
+    /// Waits for the first picture, when the size is known.
+    program: Option<Program>,
+    local: Option<Local>,
+    /// Tells the window that there is something new. One message is enough for any amount.
+    wake: async_channel::Sender<()>,
+    focus: FocusHandle,
+    grid: Grid,
+    /// Parts of lines that the wheel or a touchpad moved.
+    wheel: f32,
+    /// What an input method shows before it is final.
+    composing: String,
+    /// An accent that was sent before Windows delivers it.
+    sent_accent: String,
+    held: Option<Task<()>>,
+    record: Arc<Mutex<Record>>,
+    began: Instant,
+}
+
+impl Terminal {
+    pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let size = Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let engine = Engine::new(size, HISTORY, palette());
+        let (wake, woken) = async_channel::bounded(1);
+        cx.spawn(async move |this, cx| {
+            while woken.recv().await.is_ok() {
+                // GPUI draws once for all calls before the next frame.
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            engine: Arc::new(Mutex::new(engine)),
+            program: Some(program),
+            local: None,
+            wake,
+            focus,
+            grid: Grid::default(),
+            wheel: 0.0,
+            composing: String::new(),
+            sent_accent: String::new(),
+            held: None,
+            record: Arc::default(),
+            began: Instant::now(),
+        }
+    }
+
+    fn engine(&self) -> MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Before each picture: tells the program its size, and starts it the first time.
+    fn fit(&mut self, size: Size) {
+        let before = self.engine().size();
+        let size = self.engine().resize(size);
+        let cells = local::Size {
+            cols: size.cols,
+            rows: size.rows,
+        };
+        if let Some(program) = self.program.take() {
+            self.start(&program, cells);
+        } else if let Some(local) = &self.local
+            && (before.cols, before.rows) != (size.cols, size.rows)
+        {
+            local.resize(cells);
+        }
+    }
+
+    fn start(&mut self, program: &Program, size: local::Size) {
+        let engine = Arc::clone(&self.engine);
+        let wake = self.wake.clone();
+        let (record, began) = (Arc::clone(&self.record), self.began);
+        // In place of the program. Its first output could cover the message otherwise, and the user
+        // would believe that it is recorded.
+        if let Some(problem) = lock(&record).open() {
+            self.engine().feed(ended(&problem).as_bytes());
+            return;
+        }
+        let started = Local::start(program, size, move |event| {
+            match event {
+                Event::Output(_) => measure::output(),
+                Event::Ended(_) => measure::ended(),
+            }
+            let text;
+            let output = match event {
+                Event::Output(bytes) => bytes,
+                Event::Ended(Some(code)) => {
+                    text = ended(&format!("ended with code {code}"));
+                    text.as_bytes()
+                }
+                Event::Ended(None) => {
+                    text = ended("ended");
+                    text.as_bytes()
+                }
+            };
+            // In pieces, so that keys and pictures do not wait for all of it.
+            let pieces = output.chunks(PIECE);
+            let happened: Vec<_> = pieces
+                .flat_map(|piece| read(&engine, &wake, piece))
+                .collect();
+            lock(&record).write(began, &happened);
+            replies(happened)
+        });
+        match started {
+            Ok(local) => self.local = Some(local),
+            Err(error) => {
+                let text = ended(&format!("did not start: {error}"));
+                self.engine().feed(text.as_bytes());
+            }
+        }
+    }
+
+    /// A program can hold its picture back, but not forever.
+    fn show_held_later(&mut self, cx: &mut Context<Self>) {
+        let Some(until) = self.engine().held_until() else {
+            self.held = None;
+            return;
+        };
+        if self.held.is_some() {
+            return;
+        }
+        let wait = until.saturating_duration_since(Instant::now());
+        self.held = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.held = None;
+                let is_over = this
+                    .engine()
+                    .held_until()
+                    .is_some_and(|until| until <= Instant::now());
+                if is_over {
+                    let happened = this.engine().show_held();
+                    lock(&this.record).write(this.began, &happened);
+                    this.send(replies(happened));
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn send(&self, bytes: Vec<u8>) {
+        if let Some(local) = &self.local
+            && !bytes.is_empty()
+        {
+            local.input(bytes);
+        }
+    }
+
+    /// Input of the user. It brings back the end of the output.
+    fn type_in(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.engine().scroll_to_end();
+        self.send(bytes);
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.sent_accent.clear();
+        let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
+        if let Some(accent) = keys::accent_before(typed) {
+            // An accent waits, and this key is no letter for it. Windows forgets the accent only
+            // when it handles the key too, and delivers it then, which is too late for its place.
+            self.type_in(accent.into(), cx);
+            self.sent_accent = accent.into();
+            self.press(&event.keystroke, window, cx);
+            return;
+        }
+        // Keys with AltGr and accents make text, which comes to `replace_text_in_range`.
+        if !event.prefer_character_input && self.press(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Returns whether the key was for the terminal, and is no text.
+    fn press(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let pressed = Instant::now();
+        let (key, mods) = (stroke.key.as_str(), stroke.modifiers);
+        // Windows closes the window and opens its menu with these.
+        if mods.alt && !mods.control && matches!(key, "f4" | "space") {
+            return false;
+        }
+        let is_paste = (key == "v" && mods.control && !mods.alt)
+            || (key == "insert" && mods.shift && !mods.control && !mods.alt);
+        if is_paste {
+            self.paste(window, cx);
+            return true;
+        }
+        // This will copy (T14). Until then it must not end the program, as Ctrl+C does.
+        if key == "c" && mods.control && mods.shift {
+            return true;
+        }
+        let Some(bytes) = self.encode(stroke) else {
+            return false;
+        };
+        self.type_in(bytes, cx);
+        measure::key(pressed);
+        true
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let is_marked = self.engine().mode().contains(keys::Mode::BRACKETED_PASTE);
+        if is_marked || !text.contains(['\r', '\n']) {
+            let bytes = keys::paste(&text, self.engine().mode());
+            return self.type_in(bytes, cx);
+        }
+        let lines = text.lines().count();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Paste text with line breaks?",
+            Some(&format!(
+                "It has {lines} line(s). This program can run each one at once."
+            )),
+            &["Paste", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(0)) {
+                let _ = this.update(cx, |this, cx| {
+                    let bytes = keys::paste(&text, this.engine().mode());
+                    this.type_in(bytes, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn encode(&self, stroke: &Keystroke) -> Option<Vec<u8>> {
+        let mods = stroke.modifiers;
+        if mods.platform {
+            return None;
+        }
+        let mode = self.engine().mode();
+        let key = match Key::named(&stroke.key)? {
+            Key::Char(_) if !mods.control && !mods.alt => return None,
+            // Alt+Shift+A is a large letter.
+            Key::Char(letter) if !mods.control => {
+                let mut typed = stroke.key_char.iter().flat_map(|text| text.chars());
+                Key::Char(typed.next().unwrap_or(letter))
+            }
+            key => key,
+        };
+        keys::encode(key, to_mods(mods), mode)
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.wheel += match event.delta {
+            // In the user's own number of lines. With Shift, Windows turns them sideways.
+            ScrollDelta::Lines(lines) if event.modifiers.shift => lines.y + lines.x,
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pixels(pixels) => pixels.y / self.grid.cell_height(),
+        };
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        if lines == 0.0 {
+            return;
+        }
+        let (col, row) = self.grid.cell_at(event.position);
+        let (mode, size) = {
+            let engine = self.engine();
+            (engine.mode(), engine.size())
+        };
+        // There is a border around the cells.
+        let (col, row) = (col.min(size.cols - 1), row.min(size.rows - 1));
+        match keys::wheel(lines as i32, col, row, to_mods(event.modifiers), mode) {
+            Wheel::Scroll(lines) => self.engine().scroll(lines),
+            Wheel::Send(bytes) => self.send(bytes),
+        }
+        cx.notify();
+    }
+}
+
+impl Focusable for Terminal {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Terminal {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_scroll(cx.listener(Self::scroll))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+            )
+            .child(TerminalElement::new(cx.entity()))
+    }
+}
+
+/// Text from the keyboard, also from an input method for Arabic, Chinese and others.
+impl EntityInputHandler for Terminal {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let length = self.composing.encode_utf16().count();
+        (length > 0).then_some(0..length)
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.composing.clear();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pressed = Instant::now();
+        self.composing.clear();
+        let accent = std::mem::take(&mut self.sent_accent);
+        if accent.is_empty() || accent != text {
+            self.type_in(text.into(), cx);
+            measure::key(pressed);
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing = text.into();
+        // It is shown at the cursor.
+        self.engine().scroll_to_end();
+        cx.notify();
+    }
+
+    /// Where an input method shows its window.
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(self.grid.cursor())
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+/// What the program reports about itself, without its text, for `WARSHA_RECORD=<file>`.
+#[derive(Default)]
+struct Record {
+    file: Option<File>,
+    lines: usize,
+}
+
+/// A program could fill the disk otherwise.
+const MOST_NOTES: usize = 20_000;
+
+impl Record {
+    /// Opens a new file, never one that has something in it. Returns what to tell the user.
+    fn open(&mut self) -> Option<String> {
+        let path = std::env::var_os("WARSHA_RECORD")?;
+        match File::create_new(&path) {
+            Ok(file) => {
+                self.file = Some(file);
+                None
+            }
+            Err(error) => Some(format!(
+                "did not start: the file for WARSHA_RECORD cannot be created: {error}"
+            )),
+        }
+    }
+
+    fn write(&mut self, began: Instant, happened: &[Happened]) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        for note in happened.iter().filter_map(record::note) {
+            let time = began.elapsed().as_millis();
+            self.lines += 1;
+            let is_full = self.lines > MOST_NOTES;
+            let note = if is_full { "the record is full" } else { &note };
+            if writeln!(file, "{time:>8} ms  {note}").is_err() || is_full {
+                self.file = None;
+                return;
+            }
+        }
+    }
+}
+
+fn lock(record: &Mutex<Record>) -> MutexGuard<'_, Record> {
+    record.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) -> Vec<Happened> {
+    let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = engine.held_until();
+    let happened = engine.feed(piece);
+    // A picture that is not complete is not worth drawing. Another time means that one was
+    // completed and the next one began.
+    let now = engine.held_until();
+    if now.is_none() || now != before {
+        let _ = wake.try_send(());
+    }
+    happened
+}
+
+/// The answers of the terminal. Status, titles and the bell get their place with the interface.
+fn replies(happened: Vec<Happened>) -> Vec<u8> {
+    let replies = happened.into_iter().filter_map(|happened| match happened {
+        Happened::Reply(bytes) => Some(bytes),
+        _ => None,
+    });
+    replies.flatten().collect()
+}
+
+fn ended(how: &str) -> String {
+    format!("\x1b[0m\r\n[The program {how}]\r\n")
+}
+
+fn to_mods(modifiers: Modifiers) -> Mods {
+    Mods {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        ctrl: modifiers.control,
+    }
+}
+
+fn palette() -> Palette {
+    let theme = &PRESETS[0];
+    Palette {
+        foreground: theme.foreground.value(),
+        background: theme.background.value(),
+        cursor: theme.foreground.value(),
+        ansi: theme.palette.map(|color| color.value()),
+        keep_readable: true,
+    }
+}

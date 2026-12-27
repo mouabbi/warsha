@@ -15,6 +15,7 @@ fn palette() -> Palette {
         background: BACK,
         cursor: 0xff8800,
         ansi: std::array::from_fn(|n| n as u32 * 0x111111),
+        keep_readable: false,
     }
 }
 
@@ -141,8 +142,10 @@ fn colors_and_styles_are_read() {
     assert_eq!(of("38;5;110").color, 0x87afd7);
     assert_eq!(of("38;5;255").color, 0xeeeeee);
     assert_eq!(of("38;2;1;2;3").color, 0x010203);
-    assert_eq!(of("2").color, 0x9e9e9e, "dim is two thirds");
-    assert_eq!(of("2;38;2;3;30;255").color, 0x0214aa);
+    assert_eq!(of("2").color, 0xa4a4a4, "dim is nearer to the background");
+    assert_eq!(of("2;38;2;3;30;255").color, 0x0719af);
+    // On a light background, weaker means lighter.
+    assert_eq!(of("2;38;2;0;0;0;48;2;255;255;255").color, 0x555555);
     let style = of("1;3;9");
     assert!(style.bold && style.italic && style.strikeout);
     let lines = ["4", "4:2", "4:3", "4:4", "4:5"].map(|code| of(code).underline);
@@ -250,7 +253,7 @@ fn the_cursor_is_where_text_goes_on() {
     assert_eq!(cursor("ab\r\nc"), at(CursorKind::Block, 1, 1));
     assert_eq!(cursor("ab\x1b[5 q"), at(CursorKind::Beam, 0, 2));
     assert_eq!(cursor("ab\x1b[4 q"), at(CursorKind::Underline, 0, 2));
-    assert_eq!(cursor("ab\x1b[?25l"), None);
+    assert_eq!(cursor("ab\x1b[?25l"), at(CursorKind::Hidden, 0, 2));
     assert_eq!(
         cursor("漢\x1b[1;2H").map(|cursor| (cursor.col, cursor.cells)),
         Some((0, 2))
@@ -482,26 +485,50 @@ proptest! {
 
     #[test]
     fn output_can_be_cut_anywhere(bytes in output(), cuts in prop::collection::vec(1..20_usize, 1..40)) {
-        let mut whole = engine(12, 5);
-        let mut parts = engine(12, 5);
-        let mut replies = whole.feed(&bytes);
-        let mut other = Vec::new();
-        let mut rest = bytes.as_slice();
-        for cut in cuts.iter().cycle() {
-            if rest.is_empty() {
-                break;
-            }
-            let (piece, next) = rest.split_at(rest.len().min(*cut));
-            other.extend(parts.feed(piece));
-            rest = next;
-        }
-        prop_assert_eq!(whole.frame(), parts.frame());
-        // Status events come before the engine's own for each piece, so only their order can differ.
-        let key = |happened: &Happened| format!("{happened:?}");
-        replies.sort_by_key(key);
-        other.sort_by_key(key);
-        prop_assert_eq!(replies, other);
+        same_in_pieces(&bytes, &cuts)?;
     }
+}
+
+/// Reads the output at once and in pieces, and compares.
+fn same_in_pieces(bytes: &[u8], cuts: &[usize]) -> Result<(), TestCaseError> {
+    let mut whole = engine(12, 5);
+    let mut parts = engine(12, 5);
+    let mut replies = whole.feed(bytes);
+    let mut other = Vec::new();
+    let mut rest = bytes;
+    for cut in cuts.iter().cycle() {
+        if rest.is_empty() {
+            break;
+        }
+        let (piece, next) = rest.split_at(rest.len().min(*cut));
+        other.extend(parts.feed(piece));
+        rest = next;
+    }
+    // A damaged character between two held pictures can belong to the second one, and then it is
+    // shown a moment later.
+    let nothing_held = whole.held_until().or(parts.held_until()).is_none();
+    if nothing_held || std::str::from_utf8(bytes).is_ok() {
+        prop_assert_eq!(whole.frame(), parts.frame());
+    }
+    replies.extend(whole.show_held());
+    other.extend(parts.show_held());
+    prop_assert_eq!(whole.frame(), parts.frame());
+    // Status events come before the engine's own for each piece, so only their order can differ.
+    let key = |happened: &Happened| format!("{happened:?}");
+    replies.sort_by_key(key);
+    other.sort_by_key(key);
+    prop_assert_eq!(replies, other);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_character_between_held_pictures_is_not_lost() {
+    let bytes = b"\x1b[?2026h\x1b[?2026l\xc2\x1b[?2026h";
+    same_in_pieces(bytes, &[1]).unwrap();
+    let mut engine = engine(12, 5);
+    engine.feed(bytes);
+    engine.show_held();
+    assert_eq!(engine.frame().rows[0].runs[0].text, "\u{fffd}");
 }
 
 #[test]
@@ -560,4 +587,30 @@ fn a_repeated_letter_fills_the_widest_line() {
     let mut engine = Engine::new(size, 0, palette());
     engine.feed(b"-\x1b[999b");
     assert_eq!(engine.frame().rows[0].runs[0].cells, 1000);
+}
+
+#[test]
+fn colors_of_the_theme_can_be_read() {
+    let light = Palette {
+        foreground: 0x292929,
+        background: 0xffffff,
+        cursor: 0,
+        ansi: std::array::from_fn(|number| if number == 15 { 0xffffff } else { 0x416db0 }),
+        keep_readable: true,
+    };
+    let color = |output: &str| {
+        let mut engine = Engine::new(size(20, 3), 0, light.clone());
+        engine.feed(output.as_bytes());
+        engine.frame().rows[0].runs[0].style.color
+    };
+    assert_eq!(color("\x1b[97m60"), 0x8f8f8f, "bright white on white");
+    assert_eq!(color("\x1b[97;7mx"), 0x8f8f8f, "inverse");
+    // Good colours, exact colours, drawings and hidden text stay.
+    assert_eq!(color("x"), 0x292929);
+    assert_eq!(color("\x1b[34mx"), 0x416db0);
+    assert_eq!(color("\x1b[97;44mx"), 0xffffff);
+    assert_eq!(color("\x1b[38;2;255;255;255mx"), 0xffffff);
+    assert_eq!(color("\x1b[38;5;231mx"), 0xffffff);
+    assert_eq!(color("\x1b[97m█"), 0xffffff);
+    assert_eq!(color("\x1b[97;107mx"), 0xffffff);
 }
