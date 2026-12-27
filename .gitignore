@@ -8,3 +8,5 @@
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
+/spikes/*/target/
+/spikes/webview/webview/
