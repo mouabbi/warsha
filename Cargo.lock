@@ -7217,6 +7217,7 @@ dependencies = [
 name = "warsha-services"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "tempfile",
 ]
 

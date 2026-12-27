@@ -144,7 +144,7 @@ fn a_login_shell_may_print_something_first() {
         ..FakeHc::default()
     });
 
-    let banner = "\x1b]0;title\x07{hi} user@host:~$ ";
+    let banner = "\x1b]0;title\x07{hi} {\"git\": main} {\"a\": 1} $ ";
     Pair::new(FakeHc {
         banner,
         ..FakeHc::default()
