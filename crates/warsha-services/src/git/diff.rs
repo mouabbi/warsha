@@ -1,5 +1,7 @@
 //! The changed lines of one file.
 
+use std::fs;
+
 use super::status::{SAFE_DIFF, Status};
 use super::{File, GitError, Repository, text};
 use crate::process::Cancel;
@@ -32,32 +34,71 @@ impl Repository {
         file: &File,
         cancel: &Cancel,
     ) -> Result<Vec<DiffLine>, GitError> {
+        // Names are read with this sign for what is not text.
+        let is_damaged = |name: &str| name.contains(char::REPLACEMENT_CHARACTER);
+        if is_damaged(&file.path) || file.old_path.as_deref().is_some_and(is_damaged) {
+            return Err(GitError::UnreadableName);
+        }
+        let on_disk = fs::symlink_metadata(self.root.join(&file.path));
         // Another repository inside this one, or a link to a folder.
         if file.untracked && self.root.join(&file.path).is_dir() {
-            return Ok(vec![DiffLine {
-                kind: LineKind::Note,
-                old: None,
-                new: None,
-                text: "This is a folder.".to_owned(),
-            }]);
+            return Ok(vec![note("This is a folder.")]);
         }
         let settings = self.without_filters(cancel)?;
-        let mut arguments = vec!["diff"];
-        arguments.extend(SAFE_DIFF);
-        // A file with the name `-` would be the input.
-        let new = format!("./{}", file.path);
-        let codes: &[i32] = if file.untracked {
-            arguments.extend(["--no-index", "--", "/dev/null", &new]);
-            // 1 means that there are differences.
-            &[0, 1]
-        } else {
-            arguments.extend([self.base(status), "--"]);
-            arguments.extend(file.old_path.as_deref());
-            arguments.push(&file.path);
-            &[0]
+        let read = |codes: &[i32], end: &[&str]| {
+            let mut arguments = vec!["diff"];
+            arguments.extend(SAFE_DIFF);
+            arguments.extend(end);
+            self.read_allowing(codes, &settings, &arguments, cancel)
         };
-        let output = self.read_allowing(codes, &settings, &arguments, cancel)?;
-        Ok(parse_diff(&output))
+        let base = self.base(status);
+        let answer = if file.untracked {
+            // A file with the name `-` would be the input.
+            let new = format!("./{}", file.path);
+            // 1 means that there are differences.
+            read(&[0, 1], &["--no-index", "--", "/dev/null", &new])?
+        } else if let Some(old) = self.old_file(base, file, cancel)? {
+            // Exactly these two. Git would look for the old file of a renamed one again, and could
+            // find another one or show other files.
+            if !on_disk.is_ok_and(|about| !about.is_dir()) {
+                return Ok(vec![note(GONE)]);
+            }
+            read(&[0], &[&old, "--", &file.path])?
+        } else {
+            let answer = read(&[0], &["--no-renames", base, "--", &file.path])?;
+            if answer.output.is_empty() && on_disk.is_err() {
+                return Ok(vec![note(GONE)]);
+            }
+            answer
+        };
+        Ok(parse_diff(&answer.output))
+    }
+
+    /// The content that a renamed file had in the last commit, as a name for Git. `None` if the
+    /// file was not renamed, or was not a file there.
+    fn old_file(
+        &self,
+        base: &str,
+        file: &File,
+        cancel: &Cancel,
+    ) -> Result<Option<String>, GitError> {
+        let Some(old) = &file.old_path else {
+            return Ok(None);
+        };
+        let entry = self.read(&["ls-tree", "-z", base, "--", old], cancel)?;
+        let is_file = text(&entry.output).split(' ').nth(1) == Some("blob");
+        Ok(is_file.then(|| format!("{base}:{old}")))
+    }
+}
+
+const GONE: &str = "This file is not on the disk any more.";
+
+fn note(text: &str) -> DiffLine {
+    DiffLine {
+        kind: LineKind::Note,
+        old: None,
+        new: None,
+        text: text.to_owned(),
     }
 }
 
@@ -84,6 +125,9 @@ pub fn parse_diff(output: &[u8]) -> Vec<DiffLine> {
         } else if !in_hunk {
             if line.starts_with("Binary files") {
                 push(LineKind::Note, None, None, line);
+            } else if let Some(mode) = line.strip_prefix("new mode ") {
+                let text = format!("The file mode is now {mode}.");
+                push(LineKind::Note, None, None, &text);
             }
         } else if let Some(text) = line.strip_prefix('+') {
             push(LineKind::Added, None, Some(new), text);

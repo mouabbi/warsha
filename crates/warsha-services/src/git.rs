@@ -5,7 +5,7 @@ mod refs;
 mod status;
 
 pub use diff::{DiffLine, LineKind, parse_diff, side_by_side};
-pub use refs::{Branch, Worktree, parse_branches, parse_worktrees};
+pub use refs::{Branch, Listed, Worktree, parse_branches, parse_worktrees};
 pub use status::{Change, File, Lines, Status, Upstream, parse_counts, parse_status};
 
 use std::collections::BTreeSet;
@@ -40,6 +40,8 @@ pub enum GitError {
     TooMuchOutput {
         command: String,
     },
+    /// The name of the file is not Unicode, so Git cannot be asked about it.
+    UnreadableName,
     /// The output is not what Git documents.
     Unreadable {
         command: String,
@@ -71,6 +73,9 @@ impl fmt::Display for GitError {
             }
             Self::TooMuchOutput { command } => {
                 write!(f, "“git {command}” has too many results to show.")
+            }
+            Self::UnreadableName => {
+                f.write_str("The name of this file has bytes that are not text.")
             }
             Self::Unreadable { command } => {
                 write!(f, "The answer of “git {command}” could not be read.")
@@ -117,6 +122,13 @@ pub fn run_allowing(
         limits,
         cancel,
     )
+    .map(|answer| answer.output)
+}
+
+struct Answer {
+    output: Vec<u8>,
+    /// What Git said although it succeeded, such as a folder that it could not open.
+    warning: Option<String>,
 }
 
 fn execute(
@@ -125,7 +137,7 @@ fn execute(
     arguments: &[&str],
     limits: Limits,
     cancel: &Cancel,
-) -> Result<Vec<u8>, GitError> {
+) -> Result<Answer, GitError> {
     let command = || arguments.first().copied().unwrap_or_default().to_owned();
     let finished = process::run(git, limits, cancel).map_err(|error| match error {
         RunError::Start(error) if error.kind() == io::ErrorKind::NotFound => GitError::NotInstalled,
@@ -142,7 +154,10 @@ fn execute(
     // `git diff --no-index` ends with 1 for differences and also for errors.
     let is_error = finished.code != Some(0) && finished.output.is_empty() && !message.is_empty();
     if finished.code.is_some_and(|code| codes.contains(&code)) && !is_error {
-        return Ok(finished.output);
+        return Ok(Answer {
+            output: finished.output,
+            warning: Some(message).filter(|message| !message.is_empty()),
+        });
     }
     Err(GitError::Failed {
         code: finished.code,
@@ -183,13 +198,13 @@ impl Repository {
         );
         let output = match output {
             Err(GitError::Failed { message, .. })
-                if ["not a git repository", "must be run in a work tree"]
+                if ["not a git repository (or any", "must be run in a work tree"]
                     .iter()
                     .any(|none| message.contains(none)) =>
             {
                 return Ok(None);
             }
-            output => text(&output?),
+            output => text(&output?.output),
         };
         // A folder with a line break in its name (not on Windows) gives more lines.
         let lines: Vec<_> = output.lines().collect();
@@ -208,7 +223,7 @@ impl Repository {
         }))
     }
 
-    fn read(&self, arguments: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
+    fn read(&self, arguments: &[&str], cancel: &Cancel) -> Result<Answer, GitError> {
         self.read_allowing(&[0], &[], arguments, cancel)
     }
 
@@ -218,11 +233,23 @@ impl Repository {
         settings: &[(String, String)],
         arguments: &[&str],
         cancel: &Cancel,
-    ) -> Result<Vec<u8>, GitError> {
+    ) -> Result<Answer, GitError> {
         let mut git = git(&self.root);
         // `git diff` writes the index otherwise, and that starts a hook of the repository.
         git.args(["-c", "diff.autoRefreshIndex=false"])
             .args(["-c", "core.hooksPath=/dev/null"]);
+        for setting in [
+            // The list of files, the counts and the differences have to agree on what a renamed
+            // file is.
+            "status.renames=true",
+            "diff.renames=true",
+            "status.renameLimit=1000",
+            "diff.renameLimit=1000",
+            // A repository can name a file without an end here.
+            "diff.orderFile=/dev/null",
+        ] {
+            git.args(["-c", setting]);
+        }
         // Reading a missing file of a partial clone would start the network.
         git.env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_ALLOW_PROTOCOL", "none");
@@ -239,13 +266,29 @@ impl Repository {
     /// them, and one that the user trusts, such as Git LFS, can start programs that the
     /// repository's settings name. A file that a filter changes can look modified without being it.
     fn without_filters(&self, cancel: &Cancel) -> Result<Vec<(String, String)>, GitError> {
-        let arguments = ["config", "--name-only", "-z", "--get-regexp", r"^filter\."];
-        let output = self.read_allowing(&[0, 1], &[], &arguments, cancel)?;
+        let arguments = [
+            "config",
+            "--show-scope",
+            "--name-only",
+            "-z",
+            "--get-regexp",
+            r"^(filter\.|core\.attributesfile$)",
+        ];
+        let output = self.read_allowing(&[0, 1], &[], &arguments, cancel)?.output;
         let output = String::from_utf8(output).map_err(|_| unreadable("config"))?;
-        let names: BTreeSet<_> = output
-            .split_terminator('\0')
-            .filter_map(|key| Some(key.rsplit_once('.')?.0))
-            .collect();
+        let mut names = BTreeSet::new();
+        let mut settings = Vec::new();
+        let mut values = output.split_terminator('\0');
+        while let (Some(scope), Some(key)) = (values.next(), values.next()) {
+            if key.eq_ignore_ascii_case("core.attributesfile") {
+                // The user's own file counts. One that the repository names can have no end.
+                if matches!(scope, "local" | "worktree") {
+                    settings.push((key.to_owned(), "/dev/null".to_owned()));
+                }
+            } else if let Some((name, _)) = key.rsplit_once('.') {
+                names.insert(name);
+            }
+        }
         let off = |name: &str| {
             [
                 ("clean", ""),
@@ -255,7 +298,8 @@ impl Repository {
             ]
             .map(|(part, value)| (format!("{name}.{part}"), value.to_owned()))
         };
-        Ok(names.into_iter().flat_map(off).collect())
+        settings.extend(names.into_iter().flat_map(off));
+        Ok(settings)
     }
 }
 

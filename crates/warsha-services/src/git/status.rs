@@ -1,6 +1,6 @@
 //! Changed files, from `git status --porcelain=v2` and `git diff --numstat`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -22,6 +22,8 @@ pub struct Status {
     pub branch: Option<String>,
     pub upstream: Option<Upstream>,
     pub files: Vec<File>,
+    /// What Git could not look at, in its own words, for the user.
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +74,7 @@ impl Repository {
     pub fn status(&self, cancel: &Cancel) -> Result<Status, GitError> {
         let settings = self.without_filters(cancel)?;
         let read = |arguments: &[&str]| self.read_allowing(&[0], &settings, arguments, cancel);
-        let output = read(&[
+        let answer = read(&[
             "status",
             "--porcelain=v2",
             "--branch",
@@ -81,16 +83,21 @@ impl Repository {
             "--find-renames",
             "--ignore-submodules=dirty",
         ])?;
-        let mut status = parse_status(&output).ok_or_else(|| unreadable("status"))?;
+        let mut status = parse_status(&answer.output).ok_or_else(|| unreadable("status"))?;
+        status.warning = answer.warning;
         if status.files.iter().any(|file| !file.untracked) {
             let mut arguments = vec!["diff", "--numstat", "-z"];
             arguments.extend(SAFE_DIFF);
             // A file can have the name of the base.
             arguments.extend([self.base(&status), "--"]);
-            let output = read(&arguments)?;
+            let output = read(&arguments)?.output;
             let mut counts = parse_counts(&output).ok_or_else(|| unreadable("diff"))?;
+            let removed_before = removed_before(&status.files, &counts);
             for file in status.files.iter_mut().filter(|file| !file.untracked) {
                 file.lines = counts.remove(&file.path).unwrap_or_default();
+                if let Lines::Text { removed, .. } = &mut file.lines {
+                    *removed += removed_before.get(&file.path).copied().unwrap_or(0);
+                }
             }
         }
         for file in status
@@ -106,6 +113,20 @@ impl Repository {
         }
         Ok(status)
     }
+}
+
+/// A file that was renamed and then changed a lot counts as a deleted and a new one. These are the
+/// lines of the deleted one, under the new name.
+fn removed_before(files: &[File], counts: &HashMap<String, Lines>) -> HashMap<String, u32> {
+    let listed: HashSet<_> = files.iter().map(|file| &file.path).collect();
+    let removed = |file: &File| {
+        let old = file.old_path.as_ref().filter(|old| !listed.contains(old))?;
+        match counts.get(old)? {
+            Lines::Text { removed, .. } => Some((file.path.clone(), *removed)),
+            _ => None,
+        }
+    };
+    files.iter().filter_map(removed).collect()
 }
 
 /// Options of `git diff` for repositories that nobody checked: no programs from their settings,

@@ -335,7 +335,7 @@ fn branches_and_worktrees_are_read() {
         "claude/1226",
         path.to_str().unwrap(),
     ]);
-    let branches = repo.open().branches(&cancel).unwrap();
+    let branches = repo.open().branches(&cancel).unwrap().items;
     let names: Vec<_> = branches
         .iter()
         .map(|b| (b.name.as_str(), b.current, b.worktree.is_some()))
@@ -349,7 +349,7 @@ fn branches_and_worktrees_are_read() {
         ]
     );
 
-    let worktrees = repo.open().worktrees(&cancel).unwrap();
+    let worktrees = repo.open().worktrees(&cancel).unwrap().items;
     assert_eq!(real(&worktrees[0].path), real(repo.path()));
     assert_eq!(worktrees[0].branch.as_deref(), Some("main"));
     assert_eq!(real(&worktrees[1].path), real(&path));
@@ -365,12 +365,12 @@ fn branches_and_worktrees_are_read() {
 
     repo.git(&["worktree", "lock", path.to_str().unwrap()]);
     repo.git(&["checkout", "-q", "--detach"]);
-    let worktrees = repo.open().worktrees(&cancel).unwrap();
+    let worktrees = repo.open().worktrees(&cancel).unwrap().items;
     assert!(worktrees[0].branch.is_none() && worktrees[0].commit.is_some() && worktrees[1].locked);
     assert_eq!(repo.status().branch, None);
     repo.git(&["worktree", "unlock", path.to_str().unwrap()]);
     fs::remove_dir_all(&path).unwrap();
-    assert!(repo.open().worktrees(&cancel).unwrap()[1].missing);
+    assert!(repo.open().worktrees(&cancel).unwrap().items[1].missing);
 }
 
 #[test]
@@ -744,4 +744,182 @@ fn another_repository_inside_is_no_error() {
         .diff(&status, file, &Cancel::default())
         .expect("a note");
     assert_eq!(lines[0].text, "This is a folder.");
+}
+
+#[test]
+fn a_renamed_file_shows_its_own_lines() {
+    let secret = |lines: Vec<String>| assert!(!lines.join("").contains("secret"), "{lines:?}");
+    // The old name is a folder now, with another file.
+    let repo = Repo::new();
+    repo.write("conf", "1\n2\n3\n");
+    repo.commit();
+    repo.git(&["mv", "conf", "tmp"]);
+    repo.write("conf/a", "secret\n");
+    repo.git(&["mv", "tmp", "conf/z"]);
+    repo.git(&["add", "-A"]);
+    assert_eq!(repo.file("conf/z").old_path.as_deref(), Some("conf"));
+    assert_eq!(repo.diff("conf/z"), [""; 0]);
+
+    // The old name is a new file.
+    let repo = Repo::new();
+    repo.write("a", "1\n2\n3\n4\n");
+    repo.commit();
+    repo.git(&["mv", "a", "b"]);
+    repo.write("a", "secret\n");
+    repo.write("b", "1\n2\n3\n4\n5\n");
+    repo.git(&["add", "-N", "a"]);
+    secret(repo.diff("b"));
+    assert_eq!(repo.diff("b").last().map(String::as_str), Some("+5"));
+
+    // Settings that look for copies.
+    let repo = Repo::new();
+    repo.git(&["config", "diff.renames", "copies"]);
+    repo.git(&["config", "status.renames", "copies"]);
+    repo.write("a", "1\n2\n3\n4\n");
+    repo.commit();
+    repo.write("b", "1\n2\n3\n4\n");
+    repo.write("a", "1\n2\nsecret\n4\n");
+    repo.git(&["add", "-A"]);
+    assert_eq!(repo.file("b").staged, Some(Change::Added));
+    assert_eq!(repo.file("b").lines, text(4, 0));
+    secret(repo.diff("b"));
+    assert_eq!(repo.diff("b").len(), 5);
+}
+
+#[test]
+fn a_renamed_file_that_changed_a_lot_counts_what_is_shown() {
+    let repo = Repo::new();
+    let old: String = (0..20).map(|n| format!("old {n}\n")).collect();
+    repo.write("a", old);
+    repo.commit();
+    repo.git(&["mv", "a", "b"]);
+    repo.write("b", "new\n".repeat(6));
+    let count = |sign| {
+        repo.diff("b")
+            .iter()
+            .filter(|l| l.starts_with(sign))
+            .count()
+    };
+    assert_eq!((count('+'), count('-')), (6, 20));
+    assert_eq!(repo.file("b").lines, text(6, 20));
+    fs::remove_file(repo.path().join("b")).unwrap();
+    assert_eq!(repo.diff("b"), ["!This file is not on the disk any more."]);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_cannot_be_read_is_told() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::new();
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    let damaged = repo.path().join(name);
+    if fs::write(&damaged, "1\n").is_ok() {
+        repo.commit();
+        fs::write(&damaged, "2\n").unwrap();
+        let status = repo.status();
+        let diff = repo
+            .open()
+            .diff(&status, &status.files[0], &Cancel::default());
+        assert!(matches!(diff, Err(GitError::UnreadableName)), "{diff:?}");
+    }
+
+    assert_eq!(repo.status().warning, None);
+    repo.write("closed/x", "x");
+    let mode = |mode| {
+        let folder = repo.path().join("closed");
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0);
+    let is_closed = fs::read_dir(repo.path().join("closed")).is_err();
+    let warning = repo.status().warning;
+    mode(0o755);
+    // An administrator can read everything.
+    if is_closed {
+        assert!(warning.unwrap().contains("closed/"));
+    }
+
+    repo.write("run", "x\n");
+    repo.commit();
+    let run = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(repo.path().join("run"), run).unwrap();
+    assert_eq!(repo.diff("run"), ["!The file mode is now 100755."]);
+}
+
+#[test]
+fn a_damaged_branch_is_told() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    repo.commit();
+    let branches = || repo.open().branches(&Cancel::default()).unwrap();
+    assert_eq!(branches().warning, None);
+    repo.write(".git/refs/heads/broken", "nonsense\n");
+    let branches = branches();
+    assert_eq!(branches.items.len(), 1);
+    assert!(branches.warning.unwrap().contains("broken"));
+}
+
+#[test]
+fn a_worktree_without_its_git_folder_is_an_error() {
+    let repo = Repo::new();
+    let folder = repo.path().join("lost");
+    repo.write("lost/.git", "gitdir: ../nowhere\n");
+    let found = Repository::find(&folder, &Cancel::default());
+    assert!(matches!(found, Err(GitError::Failed { .. })), "{found:?}");
+}
+
+#[test]
+fn the_folder_of_a_worktree_is_right_when_its_git_folder_is_elsewhere() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    repo.commit();
+    let other = tempfile::tempdir().unwrap();
+    let git_folder = other.path().join("git");
+    repo.git(&[
+        "init",
+        "-q",
+        "--separate-git-dir",
+        git_folder.to_str().unwrap(),
+    ]);
+    let linked = other.path().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "two",
+        linked.to_str().unwrap(),
+    ]);
+    let cancel = Cancel::default();
+
+    let here = repo.open();
+    assert_eq!(
+        real(&here.worktrees(&cancel).unwrap().items[0].path),
+        real(repo.path())
+    );
+    let branches = here.branches(&cancel).unwrap().items;
+    let main = branches.iter().find(|branch| branch.current).unwrap();
+    assert_eq!(real(main.worktree.as_ref().unwrap()), real(repo.path()));
+
+    // From the other one, Git does not know where the files are.
+    let there = Repository::find(&linked, &cancel).unwrap().unwrap();
+    let worktrees = there.worktrees(&cancel).unwrap().items;
+    assert!(worktrees[0].missing, "{worktrees:?}");
+    assert!(!worktrees[1].missing);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn files_without_an_end_are_not_read() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    repo.commit();
+    repo.write("a", "2\n");
+    repo.git(&["config", "diff.orderFile", "/dev/zero"]);
+    repo.git(&["config", "core.attributesFile", "/dev/zero"]);
+    let start = std::time::Instant::now();
+    assert_eq!(repo.file("a").lines, text(1, 1));
+    assert_eq!(repo.diff("a").len(), 3);
+    assert!(start.elapsed().as_secs() < 5);
 }

@@ -1,5 +1,7 @@
 //! Branches and worktrees.
 
+use std::path::Path;
+
 use super::{GitError, Repository, text, unreadable};
 use crate::process::Cancel;
 
@@ -21,21 +23,52 @@ pub struct Worktree {
     /// The Git folder itself, without files.
     pub bare: bool,
     pub locked: bool,
-    /// Its folder is gone.
+    /// Its folder is gone, or Git does not know it. Do not use `path`.
     pub missing: bool,
 }
 
+/// What Git listed, and what it said about things that it left out, for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed<T> {
+    pub items: Vec<T>,
+    pub warning: Option<String>,
+}
+
 impl Repository {
-    pub fn branches(&self, cancel: &Cancel) -> Result<Vec<Branch>, GitError> {
+    pub fn branches(&self, cancel: &Cancel) -> Result<Listed<Branch>, GitError> {
         let format = "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)%00";
-        let output = self.read(&["for-each-ref", format, "refs/heads"], cancel)?;
-        parse_branches(&output).ok_or_else(|| unreadable("for-each-ref"))
+        let answer = self.read(&["for-each-ref", format, "refs/heads"], cancel)?;
+        let mut items = parse_branches(&answer.output).ok_or_else(|| unreadable("for-each-ref"))?;
+        for branch in items.iter_mut().filter(|branch| branch.current) {
+            branch.worktree = Some(self.root_text());
+        }
+        Ok(Listed {
+            items,
+            warning: answer.warning,
+        })
     }
 
     /// The first one is the main worktree.
-    pub fn worktrees(&self, cancel: &Cancel) -> Result<Vec<Worktree>, GitError> {
-        let output = self.read(&["worktree", "list", "--porcelain", "-z"], cancel)?;
-        parse_worktrees(&output).ok_or_else(|| unreadable("worktree"))
+    pub fn worktrees(&self, cancel: &Cancel) -> Result<Listed<Worktree>, GitError> {
+        let answer = self.read(&["worktree", "list", "--porcelain", "-z"], cancel)?;
+        let mut items = parse_worktrees(&answer.output).ok_or_else(|| unreadable("worktree"))?;
+        // Git takes the folder of the main worktree from the place of its Git folder. That is
+        // wrong for a submodule, or when the Git folder is somewhere else.
+        if let Some(main) = items.first_mut().filter(|main| !main.bare) {
+            if self.git_folder == self.shared_folder {
+                main.path = self.root_text();
+            } else if Path::new(&main.path) == self.shared_folder {
+                main.missing = true;
+            }
+        }
+        Ok(Listed {
+            items,
+            warning: answer.warning,
+        })
+    }
+
+    fn root_text(&self) -> String {
+        self.root.to_string_lossy().into_owned()
     }
 }
 
