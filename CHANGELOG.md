@@ -7,7 +7,6 @@
 - Terminal engine: reads output, answers programs, and gives a picture of the screen, with
   keys, wheel and pasted text as input. No window uses it yet.
 - Local shells through Microsoft's newer console host, which is now part of the download.
-  No window uses them yet.
 - Runs Git with a time limit, an output limit and cancel, and reads changed files, differences,
   branches and worktrees. No window uses it yet.
 - Rules for pasted paths in PowerShell, cmd, bash and WSL. No window uses them yet.
