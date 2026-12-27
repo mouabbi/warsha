@@ -441,7 +441,7 @@ fn a_program_of_a_real_hc_outlives_the_connection() {
         // What a program reports comes as an event. hc writes one JSON message on each line.
         session.type_in(stream, "printf '\\033]7501;state=working\\033\\\\'\r");
         session.wait_for_event(events, |event| {
-            event["params"]["event"] == "status" && event.to_string().contains("working")
+            event["params"]["type"] == "status" && event.to_string().contains("working")
         });
     }
     // The window closes, and the program does not know.
