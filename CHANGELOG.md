@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Local shells through Microsoft's newer console host, which is now part of the download.
+  No window uses them yet.
 - Terminal engine: reads output, answers programs, and gives a picture of the screen, with
   keys, wheel and pasted text as input. No window uses it yet.
 - Runs Git with a time limit, an output limit and cancel, and reads changed files, differences,
