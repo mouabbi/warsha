@@ -3,15 +3,17 @@
 #[allow(dead_code, reason = "the other test file uses the rest")]
 mod fake_hc;
 
-use std::io::{Read, Write, pipe};
+use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use fake_hc::FakeHc;
 use serde_json::{Value, json};
 use warsha_session::hc::client::{Attach, Event, StreamId};
-use warsha_session::hc::connection::{Connection, Update};
+use warsha_session::hc::connection::{Connection, READY, Update};
+use warsha_session::hc::wire::Body;
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -23,8 +25,12 @@ struct Session {
 
 impl Session {
     fn start(command: &mut Command) -> Self {
+        Self::start_within(READY, command)
+    }
+
+    fn start_within(ready: Duration, command: &mut Command) -> Self {
         let (sender, updates) = channel();
-        let connection = Connection::start(command, move |_, update| {
+        let connection = Connection::start(command, ready, move |_, update| {
             let _ = sender.send(update);
             Vec::new()
         });
@@ -105,10 +111,10 @@ impl Session {
 }
 
 /// A fake hc behind two pipes. It writes `output` when a terminal is attached.
-fn fake(output: Vec<u8>) -> (std::io::PipeReader, std::io::PipeWriter) {
+fn fake(output: Vec<u8>) -> (PipeReader, PipeWriter, JoinHandle<FakeHc>) {
     let (mut from_client, to_hc) = pipe().expect("a pipe");
     let (from_hc, mut to_client) = pipe().expect("a pipe");
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let mut hc = FakeHc::default();
         let mut buffer = [0; 4096];
         let mut output = Some(output);
@@ -120,67 +126,159 @@ fn fake(output: Vec<u8>) -> (std::io::PipeReader, std::io::PipeWriter) {
                 hc.output(1, &output);
             }
             while let Some(bytes) = hc.next() {
-                if to_client.write_all(&bytes).is_err() {
-                    return;
-                }
+                // When the app is gone, the rest of its input still counts.
+                let _ = to_client.write_all(&bytes);
             }
         }
+        hc
     });
-    (from_hc, to_hc)
+    (from_hc, to_hc, thread)
 }
 
-#[test]
-fn a_flood_arrives_whole_because_it_is_confirmed() {
-    // Three times what hc sends without a confirmation.
-    let flood = vec![b'x'; 3 * fake_hc::WINDOW];
-    let (from_hc, to_hc) = fake(flood.clone());
-    let (sender, received) = channel();
-    let attach = Attach {
+fn attach() -> Attach {
+    Attach {
         terminal: "t7".into(),
         cols: 80,
         rows: 24,
         history: 0,
         resumed: false,
-    };
-    let connection = Connection::over(from_hc, to_hc, None, move |link, update| {
-        match update {
-            // Calls are fine from inside.
-            Update::Hc(Event::Ready { .. }) => {
-                link.with(|client| client.attach(&attach)).expect("a call");
-            }
-            Update::Hc(Event::Output(_, bytes)) => sender.send(bytes.len()).expect("a test"),
+    }
+}
+
+/// What the terminal got from the app, and what of it was typed by nobody.
+fn input(hc: &FakeHc) -> (Vec<u8>, Vec<u8>) {
+    let (mut typed, mut automatic) = (Vec::new(), Vec::new());
+    for frame in hc.received.iter().filter(|frame| frame.channel == 1) {
+        match &frame.body {
+            Body::Data(bytes) => typed.extend(bytes),
+            Body::AutomaticInput(bytes) => automatic.extend(bytes),
             _ => {}
         }
-        Vec::new()
-    });
-    let _connection = connection.expect("two threads");
-    let mut count = 0;
-    while count < flood.len() {
-        count += received.recv_timeout(LIMIT).expect("more output");
     }
-    assert_eq!(count, flood.len());
+    (typed, automatic)
+}
+
+#[test]
+fn everything_arrives_in_order_both_ways() {
+    // Three times what hc sends without a confirmation.
+    let numbers = |count: u32| -> Vec<u8> { (0..count).flat_map(u32::to_le_bytes).collect() };
+    let flood = numbers(3 * fake_hc::WINDOW as u32 / 4);
+    let (from_hc, to_hc, hc) = fake(flood.clone());
+    let (sender, received) = channel();
+    let connection = Connection::over(from_hc, to_hc, READY, move |link, update| match update {
+        // Calls are fine from inside.
+        Update::Hc(Event::Ready { .. }) => {
+            link.with(|client| client.attach(&attach()))
+                .expect("a call");
+            Vec::new()
+        }
+        Update::Hc(Event::Output(stream, bytes)) => {
+            sender.send((stream, bytes)).expect("a test");
+            b"!".to_vec()
+        }
+        _ => Vec::new(),
+    });
+    let connection = connection.expect("three threads");
+    let mut output = Vec::new();
+    let mut pieces = 0;
+    let mut last = None;
+    while output.len() < flood.len() {
+        let (stream, bytes) = received.recv_timeout(LIMIT).expect("more output");
+        output.extend(bytes);
+        pieces += 1;
+        last = Some(stream);
+    }
+    assert!(output == flood);
+    // A paste, and the window closes at once.
+    let paste = numbers(200_000);
+    let stream = last.expect("a stream");
+    let link = connection.link().clone();
+    assert!(link.with(|client| client.input(stream, &paste)));
+    drop(connection);
+    let (typed, automatic) = input(&hc.join().expect("a good end"));
+    assert!(typed == paste, "{} of {}", typed.len(), paste.len());
+    // The last answer can come after the end.
+    assert!(
+        automatic.len() + 1 >= pieces,
+        "{} of {pieces}",
+        automatic.len()
+    );
+}
+
+/// Runs a line in the shell of the system.
+fn shell(script: &str) -> Command {
+    let (shell, option) = if cfg!(windows) {
+        ("cmd.exe", "/c")
+    } else {
+        ("sh", "-c")
+    };
+    let mut command = Command::new(shell);
+    command.args([option, script]);
+    command
+}
+
+fn lost(ready: Duration, command: &mut Command) -> (String, Duration) {
+    let start = Instant::now();
+    match Session::start_within(ready, command).next() {
+        Update::Lost(reason) => (reason, start.elapsed()),
+        update => panic!("{update:?}"),
+    }
+}
+
+#[test]
+fn the_reason_of_a_lost_connection_is_told() {
+    let reason = |script| lost(READY, &mut shell(script)).0;
+    assert_eq!(
+        reason("echo Permission denied 1>&2&& exit 255"),
+        "Permission denied"
+    );
+    assert_eq!(reason("exit 1"), "The connection to hc ended.");
+}
+
+#[test]
+fn a_command_that_never_answers_has_a_limit() {
+    // It does not look at its input, and says something.
+    let silent = if cfg!(windows) {
+        "echo Trying 1>&2&& ping -n 60 127.0.0.1 >nul"
+    } else {
+        "echo Trying >&2; sleep 60"
+    };
+    let (reason, time) = lost(Duration::from_secs(2), &mut shell(silent));
+    assert_eq!(reason, "hc did not answer within 2 seconds.\nTrying");
+    assert!(time < Duration::from_secs(20), "{time:?}");
 }
 
 #[cfg(unix)]
 #[test]
-fn the_reason_of_a_lost_connection_is_told() {
-    let reason = |script: &str| {
-        let mut session = Session::start(Command::new("sh").args(["-c", script]));
-        session.next()
-    };
-    assert_eq!(
-        reason("echo 'Permission denied (publickey).' >&2; exit 255"),
-        Update::Lost("Permission denied (publickey).".into())
-    );
-    assert_eq!(
-        reason("exit 1"),
-        Update::Lost("The connection to hc ended.".into())
-    );
-    // Something else that talks and talks.
-    let Update::Lost(reason) = reason("yes") else {
-        panic!("this is not hc");
-    };
+fn something_else_than_hc_is_noticed() {
+    let (reason, _) = lost(READY, &mut shell("yes"));
     assert_eq!(reason, "unexpected answer from hc: this is not hc");
+    // Something that the command left behind holds its output open.
+    let (reason, time) = lost(READY, &mut shell("echo denied >&2; sleep 30 & exit 255"));
+    assert_eq!(reason, "denied");
+    assert!(time < Duration::from_secs(20), "{time:?}");
+    // It answers, and then takes no more input.
+    let hello = r#"{"jsonrpc":"2.0","id":0,"result":{"generation":1,"version":"0.1.23","framed":true,"core":{},"methods":[],"features":["framed","attach","events"]}}"#;
+    let script = format!("read line; echo '{hello}'; exec <&-; exec sleep 30");
+    let mut session = Session::start(&mut shell(&script));
+    session.ready();
+    std::thread::sleep(Duration::from_millis(300));
+    let link = session.connection.link().clone();
+    link.with(|client| client.call("terminal.list", json!({})))
+        .expect("a short call");
+    assert!(matches!(session.next(), Update::Lost(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_waits_for_the_last_input() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("input");
+    let script = format!("sleep 0.3; cat >'{}'", file.display());
+    let session = Session::start(&mut shell(&script));
+    session.connection.close();
+    let input = std::fs::read_to_string(&file).expect("the input");
+    assert!(input.contains("hello"), "{input}");
 }
 
 #[cfg(unix)]
@@ -191,9 +289,9 @@ fn closing_ends_the_command_also_when_it_does_not_listen() {
     let script = format!("echo $$ >'{}'; exec sleep 600", file.display());
     let session = Session::start(Command::new("sh").args(["-c", &script]));
     let wait = |done: &dyn Fn() -> bool| {
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(20);
         while !done() {
-            assert!(std::time::Instant::now() < end, "too long");
+            assert!(Instant::now() < end, "too long");
             std::thread::sleep(Duration::from_millis(20));
         }
     };

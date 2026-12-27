@@ -235,6 +235,10 @@ impl Client {
             let Some(line) = self.reader.line()? else {
                 return Ok(());
             };
+            // To look for the answer in a very long line would take long.
+            if line.len() > 4 * BANNER {
+                return Err(ClientError::Unexpected("this is not hc"));
+            }
             // A login shell can print its own lines first.
             match find_hello(&line) {
                 Some(answer) => emit(self.hello(&answer)?),
