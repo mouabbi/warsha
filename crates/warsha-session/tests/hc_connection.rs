@@ -545,11 +545,13 @@ fn a_frozen_and_a_lost_ssh_connection() {
     signal("-CONT");
     session.seen.clear();
     let start = Instant::now();
-    session.wait_for("line-8000\r");
+    session.wait_for("line-");
     println!(
-        "after 60 s without a network, line 8000 came {:?} later",
+        "after 60 s without a network, output came back in {:?}",
         start.elapsed()
     );
+    // The program went on meanwhile, and hc catches up with it.
+    session.wait_for("line-8000\r");
 
     signal("-KILL");
     let start = Instant::now();
