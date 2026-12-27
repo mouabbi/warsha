@@ -506,7 +506,8 @@ fn same_in_pieces(bytes: &[u8], cuts: &[usize]) -> Result<(), TestCaseError> {
     }
     // A damaged character between two held pictures can belong to the second one, and then it is
     // shown a moment later.
-    if std::str::from_utf8(bytes).is_ok() {
+    let nothing_held = whole.held_until().or(parts.held_until()).is_none();
+    if nothing_held || std::str::from_utf8(bytes).is_ok() {
         prop_assert_eq!(whole.frame(), parts.frame());
     }
     replies.extend(whole.show_held());
