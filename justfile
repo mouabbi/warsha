@@ -32,3 +32,8 @@ deny:
 size: conpty
     cargo build --release --locked -p warsha-app --target-dir target
     ./scripts/size.ps1
+
+# Measure the release program and compare it with Windows Terminal. Takes some minutes
+[windows]
+bench *arguments: size
+    ./scripts/bench.ps1 {{arguments}}
