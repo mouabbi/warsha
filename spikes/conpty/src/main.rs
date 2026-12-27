@@ -48,6 +48,7 @@ fn main() {
     };
     let mut pty = tty::new(&options, size, 0).expect("a console");
     let mut seen = Vec::new();
+    let mut input = Vec::new();
     let mut buffer = [0; 4096];
     let (mut is_answered, mut is_greeted, mut ended) = (false, false, None);
     let start = Instant::now();
@@ -56,16 +57,17 @@ fn main() {
         seen.extend_from_slice(&buffer[..count]);
         // The console host asks what kind of terminal this is, and may wait for the answer.
         if !is_greeted && contains(&seen, "\x1b[c") {
-            pty.writer().write_all(b"\x1b[?62;22c").expect("the pipe");
+            input.extend(b"\x1b[?62;22c");
             is_greeted = true;
         }
         if !is_answered && contains(&seen, "ready") {
             // The last sign ends the reading of the program.
-            pty.writer()
-                .write_all(format!("{ANSWER}!").as_bytes())
-                .expect("the pipe");
+            input.extend(format!("{ANSWER}!").as_bytes());
             is_answered = true;
         }
+        // Zero or an error means "later".
+        let written = pty.writer().write(&input).unwrap_or(0);
+        input.drain(..written);
         if ended.is_none() && matches!(pty.next_child_event(), Some(ChildEvent::Exited(_))) {
             ended = Some(Instant::now());
         }
@@ -83,6 +85,9 @@ fn main() {
         let body = code.trim_end_matches(['\x07', '\\', '\x1b']);
         let passed = if name == "bell" {
             contains(&seen, "\x07")
+        } else if name.starts_with("title") {
+            // OSC 0 sets the title too.
+            contains(&seen, "\x1b]2;a title") || contains(&seen, "\x1b]0;a title")
         } else {
             contains(&seen, &format!("{body}\x07")) || contains(&seen, &format!("{body}\x1b\\"))
         };
