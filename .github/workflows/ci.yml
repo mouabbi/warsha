@@ -58,6 +58,8 @@ jobs:
             target/release/warsha.exe
             target/release/conpty.dll
             target/release/OpenConsole.exe
+            scripts/bench.ps1
+            scripts/print.ps1
             LICENSE
             NOTICE
           if-no-files-found: error
