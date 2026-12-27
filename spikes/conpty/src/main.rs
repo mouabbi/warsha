@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Console::{
 };
 
 /// What Warsha reads, with its name.
-const CODES: [(&str, &str); 9] = [
+const CODES: [(&str, &str); 10] = [
     ("title (OSC 2)", "\x1b]2;a title\x07"),
     ("folder (OSC 7)", "\x1b]7;file:///C:/a\x07"),
     ("notification (OSC 9)", "\x1b]9;hello\x07"),
@@ -23,8 +23,12 @@ const CODES: [(&str, &str); 9] = [
     ("status (OSC 7501)", "\x1b]7501;state=working\x1b\\"),
     ("support question (OSC 7501)", "\x1b]7501;?\x1b\\"),
     ("bell", "x\x07y"),
+    // Last, because it clears the screen.
+    ("full reset (ESC c)", "\x1bc"),
 ];
 const ANSWER: &str = "\x1b]7501;?:states=idle,working,done,blocked,error\x1b\\";
+/// Every console host has to pass this on, or the test itself is wrong.
+const ARROW: &str = "\x1b[A";
 const LIMIT: Duration = Duration::from_secs(20);
 
 fn main() {
@@ -62,7 +66,7 @@ fn main() {
         }
         if !is_answered && contains(&seen, "ready") {
             // The last sign ends the reading of the program.
-            input.extend(format!("{ANSWER}!").as_bytes());
+            input.extend(format!("{ARROW}{ANSWER}!").as_bytes());
             is_answered = true;
         }
         // Zero or an error means "later".
@@ -84,7 +88,9 @@ fn main() {
         // A host may write the other of the two allowed ends.
         let body = code.trim_end_matches(['\x07', '\\', '\x1b']);
         let passed = if name == "bell" {
-            contains(&seen, "\x07")
+            without_osc(&seen).contains(&7)
+        } else if name.starts_with("full reset") {
+            contains(&seen, code)
         } else if name.starts_with("title") {
             // OSC 0 sets the title too.
             contains(&seen, "\x1b]2;a title") || contains(&seen, "\x1b]0;a title")
@@ -93,7 +99,17 @@ fn main() {
         };
         println!("{name}={}", if passed { "yes" } else { "no" });
     }
-    let answer = contains(&seen, &format!("got:{}:", hex(ANSWER.as_bytes())));
+    let text = String::from_utf8_lossy(&seen);
+    let got = text
+        .split("got:")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next());
+    let got = got.unwrap_or_else(|| panic!("the program did not end: {text:?}"));
+    assert!(
+        got.starts_with(&hex(ARROW.as_bytes())),
+        "no arrow key: {text:?}"
+    );
+    let answer = got.ends_with(&hex(ANSWER.as_bytes()));
     println!(
         "our answer reaches the program={}",
         if answer { "yes" } else { "no" }
@@ -109,23 +125,42 @@ fn contains(bytes: &[u8], text: &str) -> bool {
         .any(|part| part == text.as_bytes())
 }
 
+/// Without the OSC codes, which may end with the sign of the bell.
+fn without_osc(bytes: &[u8]) -> Vec<u8> {
+    let mut rest = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"\x1b]") {
+            while at < bytes.len() && bytes[at] != 7 && !bytes[at..].starts_with(b"\x1b\\") {
+                at += 1;
+            }
+            at += if bytes.get(at) == Some(&7) { 1 } else { 2 };
+        } else {
+            rest.push(bytes[at]);
+            at += 1;
+        }
+    }
+    rest
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The program in the console. It prepares the console as Node does for Claude Code.
+/// The program in the console. It wants codes in both directions.
 fn child() {
     // SAFETY: Both handles are those of this program, and the call only reads numbers.
-    unsafe {
+    let is_ready = unsafe {
         SetConsoleMode(
             GetStdHandle(STD_OUTPUT_HANDLE),
             ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-        );
-        SetConsoleMode(
-            GetStdHandle(STD_INPUT_HANDLE),
-            ENABLE_VIRTUAL_TERMINAL_INPUT,
-        );
-    }
+        ) != 0
+            && SetConsoleMode(
+                GetStdHandle(STD_INPUT_HANDLE),
+                ENABLE_VIRTUAL_TERMINAL_INPUT,
+            ) != 0
+    };
+    assert!(is_ready, "the console refuses its modes");
     let mut output = std::io::stdout();
     for (_, code) in CODES {
         output.write_all(code.as_bytes()).expect("the console");
