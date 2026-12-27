@@ -1044,3 +1044,38 @@ fn a_renamed_file_can_have_another_mode() {
     fs::set_permissions(repo.path().join("b"), fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(repo.diff("b"), ["!The file mode is now 100755."]);
 }
+
+#[test]
+fn a_bare_repository_holds_no_branch() {
+    let repo = Repo::new();
+    repo.write("a", "1\n");
+    repo.commit();
+    let folder = tempfile::tempdir().unwrap();
+    // Worktrees beside a bare repository, with both usual names.
+    for name in ["bare.git", "project/.git"] {
+        let bare = folder.path().join(name);
+        let linked = folder
+            .path()
+            .join(format!("{}-two", name.replace('/', "-")));
+        let (bare, linked) = (bare.to_str().unwrap(), linked.to_str().unwrap());
+        repo.git(&["clone", "-q", "--bare", ".", bare]);
+        repo.git(&["-C", bare, "worktree", "add", "-q", "-b", "two", linked]);
+        let cancel = Cancel::default();
+        let there = Repository::find(Path::new(linked), &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(there.worktrees(&cancel).unwrap().items[0].bare);
+        let branches = there.branches(&cancel).unwrap().items;
+        let states: Vec<_> = branches
+            .iter()
+            .map(|b| (b.name.as_str(), b.checked_out, b.worktree.is_some()))
+            .collect();
+        assert_eq!(
+            states,
+            [("main", false, false), ("two", true, true)],
+            "{name}"
+        );
+        // Git agrees.
+        repo.git(&["-C", linked, "switch", "-q", "main"]);
+    }
+}

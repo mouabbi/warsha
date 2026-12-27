@@ -41,15 +41,23 @@ impl Repository {
         let format = "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)%00";
         let answer = self.read(&["for-each-ref", format, "refs/heads"], cancel)?;
         let mut items = parse_branches(&answer.output).ok_or_else(|| unreadable("for-each-ref"))?;
+        let elsewhere = |branch: &Branch| !branch.current && branch.checked_out;
+        let main = if items.iter().any(elsewhere) {
+            self.worktrees(cancel)?.items.into_iter().next()
+        } else {
+            None
+        };
         for branch in &mut items {
             if branch.current {
                 branch.worktree = Some(self.root_text());
-            } else if branch
-                .worktree
-                .as_deref()
-                .is_some_and(|w| self.is_shared(w))
+            } else if let Some(main) = &main
+                && branch.worktree.as_ref() == Some(&main.path)
             {
-                branch.worktree = None;
+                // Git also names a bare repository here, which has no files and holds no branch.
+                branch.checked_out = !main.bare;
+                if main.bare || main.missing {
+                    branch.worktree = None;
+                }
             }
         }
         Ok(Listed {
@@ -67,7 +75,7 @@ impl Repository {
         if let Some(main) = items.first_mut().filter(|main| !main.bare) {
             if self.git_folder == self.shared_folder {
                 main.path = self.root_text();
-            } else if self.is_shared(&main.path) {
+            } else if Path::new(&main.path) == self.shared_folder {
                 main.missing = true;
             }
         }
@@ -75,11 +83,6 @@ impl Repository {
             items,
             warning: answer.warning,
         })
-    }
-
-    /// Git names its own folder when it does not know where the files are.
-    fn is_shared(&self, path: &str) -> bool {
-        Path::new(path) == self.shared_folder
     }
 
     fn root_text(&self) -> String {

@@ -34,9 +34,7 @@ impl Repository {
         file: &File,
         cancel: &Cancel,
     ) -> Result<Vec<DiffLine>, GitError> {
-        // Names are read with this sign for what is not text.
-        let is_damaged = |name: &str| name.contains(char::REPLACEMENT_CHARACTER);
-        if is_damaged(&file.path) || file.old_path.as_deref().is_some_and(is_damaged) {
+        if has_damaged_name(file) {
             return Err(GitError::UnreadableName);
         }
         // Another repository inside this one, or a link to a folder.
@@ -90,6 +88,9 @@ impl Repository {
         settings: &[(String, String)],
         cancel: &Cancel,
     ) -> Result<Lines, GitError> {
+        if has_damaged_name(file) {
+            return Ok(Lines::Unknown);
+        }
         let old = match self.renamed(base, file, cancel)? {
             Renamed::No => base.to_owned(),
             Renamed::Gone => return Ok(Lines::Unknown),
@@ -145,6 +146,14 @@ enum Renamed {
 
 fn mode_note(mode: &str) -> DiffLine {
     note(&format!("The file mode is now {mode}."))
+}
+
+/// Names are read with this sign for what is not text.
+fn has_damaged_name(file: &File) -> bool {
+    [Some(&file.path), file.old_path.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|name| name.contains(char::REPLACEMENT_CHARACTER))
 }
 
 const NOTHING: Lines = Lines::Text {
