@@ -119,14 +119,13 @@ impl Terminal {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
         let (record, began) = (Arc::clone(&self.record), self.began);
-        let mut is_first = true;
+        // In place of the program. Its first output could cover the message otherwise, and the user
+        // would believe that it is recorded.
+        if let Some(problem) = lock(&record).open() {
+            self.engine().feed(ended(&problem).as_bytes());
+            return;
+        }
         let started = Local::start(program, size, move |event| {
-            // Not on the thread of the window: a drive on the network can take long.
-            if std::mem::take(&mut is_first)
-                && let Some(problem) = lock(&record).open()
-            {
-                let _ = read(&engine, &wake, format!("[{problem}]\r\n").as_bytes());
-            }
             match event {
                 Event::Output(_) => measure::output(),
                 Event::Ended(_) => measure::ended(),
@@ -447,7 +446,9 @@ impl Record {
                 self.file = Some(file);
                 None
             }
-            Err(error) => Some(format!("Nothing is recorded: {error}")),
+            Err(error) => Some(format!(
+                "did not start: the file for WARSHA_RECORD cannot be created: {error}"
+            )),
         }
     }
 
