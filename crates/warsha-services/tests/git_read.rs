@@ -592,6 +592,9 @@ fn a_very_large_repository_is_read() {
         .unwrap();
     assert!(git.wait().unwrap().success());
     repo.git(&["commit", "-q", "-m", "x"]);
+    // Git keeps a repository with 50,000 real files packed. Here it would open the file of the one
+    // object 50,000 times, which takes four times as long on Windows.
+    repo.git(&["repack", "-q", "-a", "-d"]);
     let files = repo.status().files;
     assert_eq!(files.len(), 50_000);
     assert!(
