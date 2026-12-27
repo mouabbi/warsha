@@ -2,6 +2,8 @@
 # go to a new folder in target/bench as JSON and as a table. Leave the keyboard and mouse alone
 # while it runs: it types into its own window, and stops when another one is in front then.
 # Only numbers of the reference laptop count for the limits P1 to P10.
+# From the download of a CI run, unblock the zip in its Properties before you unpack it. Then:
+#   powershell -ExecutionPolicy Bypass -File scripts\bench.ps1
 param([int]$Megabytes = 100, [int]$Runs = 5, [int]$IdleSeconds = 60)
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/warsha.exe')).Path
@@ -96,6 +98,7 @@ function Get-Threads($process) {
 }
 
 $results = [ordered]@{
+    complete = 'no: stopped'
     date = (Get-Date).ToString('yyyy-MM-dd HH:mm')
     computer = $(if ($env:GITHUB_ACTIONS) { 'GitHub, says nothing about P1 to P10' } else { 'only the reference laptop counts for P1 to P10' })
     windows = [Environment]::OSVersion.Version.ToString()
@@ -202,7 +205,9 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
 } finally {
     # Also after an error: what was measured stays, and Warsha does not keep running. A window of
     # Windows Terminal can stay.
-    Save-Results
-    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -ErrorAction Ignore }
-    Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    try { Save-Results }
+    finally {
+        if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -ErrorAction Ignore }
+        Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    }
 }
