@@ -15,6 +15,11 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 > yet, so there is no download. The features below are the plan, and
 > [TASKS.md](TASKS.md) shows what is done.
 
+![PowerShell in Warsha, with colours, box lines, accents, Chinese and emoji](docs/images/terminal.png)
+
+*PowerShell running in Warsha today, on a GitHub Windows machine. The interface
+around it is still to come.*
+
 ## What it will do
 
 - Sidebar of workspaces, draggable split panes and floating panes
