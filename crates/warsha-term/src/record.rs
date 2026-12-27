@@ -4,7 +4,7 @@
 //! first sign of a title stays when it is a symbol: some agents show their work with it.
 
 use crate::engine::Happened;
-use crate::status::{SUPPORT_REPLY, StatusEvent};
+use crate::status::{PromptMark, SUPPORT_REPLY, StatusEvent};
 
 /// One line for the record, or nothing for what is no report. Within one piece of output, titles
 /// and bells come after the other reports.
@@ -16,8 +16,7 @@ pub fn note(happened: &Happened) -> Option<String> {
         Happened::Bell => "bell".into(),
         Happened::Title(None) => "title default".into(),
         Happened::Title(Some(title)) => {
-            let sign = title.chars().next();
-            match sign.filter(|sign| !sign.is_alphanumeric() && !"~/\\._".contains(*sign)) {
+            match title.chars().next().filter(|sign| is_symbol(*sign)) {
                 Some(sign) => format!("title {} sign={sign}", length(title)),
                 None => format!("title {}", length(title)),
             }
@@ -51,12 +50,23 @@ fn status(event: &StatusEvent) -> String {
             optional(&report.title),
             optional(&report.message),
         ),
-        // These hold only numbers and fixed words.
+        // A program can report any number as its exit code.
+        StatusEvent::Prompt(PromptMark::CommandEnd { exit: Some(code) })
+            if !(0..=255).contains(code) =>
+        {
+            "prompt CommandEnd { exit: other }".into()
+        }
+        // These hold only small numbers and fixed words.
         StatusEvent::Progress(progress) => format!("progress {progress:?}"),
         StatusEvent::Prompt(mark) => format!("prompt {mark:?}"),
         StatusEvent::SupportQuery => "support query".into(),
         StatusEvent::Reset => "reset".into(),
     }
+}
+
+/// Stars, arrows, braille and emoji, but no signs that are invisible or change the text around.
+fn is_symbol(sign: char) -> bool {
+    matches!(sign, '*' | '·' | '•' | '\u{2190}'..='\u{2bff}' | '\u{1f300}'..='\u{1faff}')
 }
 
 fn length(text: &str) -> String {

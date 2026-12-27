@@ -53,6 +53,8 @@ pub struct Terminal {
     /// An accent that was sent before Windows delivers it.
     sent_accent: String,
     held: Option<Task<()>>,
+    record: Arc<Mutex<Record>>,
+    began: Instant,
 }
 
 impl Terminal {
@@ -87,6 +89,8 @@ impl Terminal {
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
+            record: Arc::default(),
+            began: Instant::now(),
         }
     }
 
@@ -114,8 +118,15 @@ impl Terminal {
     fn start(&mut self, program: &Program, size: local::Size) {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
-        let mut record = Record::open();
+        let (record, began) = (Arc::clone(&self.record), self.began);
+        let mut is_first = true;
         let started = Local::start(program, size, move |event| {
+            // Not on the thread of the window: a drive on the network can take long.
+            if std::mem::take(&mut is_first)
+                && let Some(problem) = lock(&record).open()
+            {
+                let _ = read(&engine, &wake, format!("[{problem}]\r\n").as_bytes());
+            }
             match event {
                 Event::Output(_) => measure::output(),
                 Event::Ended(_) => measure::ended(),
@@ -137,9 +148,7 @@ impl Terminal {
             let happened: Vec<_> = pieces
                 .flat_map(|piece| read(&engine, &wake, piece))
                 .collect();
-            if let Some(record) = &mut record {
-                record.write(&happened);
-            }
+            lock(&record).write(began, &happened);
             replies(happened)
         });
         match started {
@@ -171,6 +180,7 @@ impl Terminal {
                     .is_some_and(|until| until <= Instant::now());
                 if is_over {
                     let happened = this.engine().show_held();
+                    lock(&this.record).write(this.began, &happened);
                     this.send(replies(happened));
                 }
                 cx.notify();
@@ -419,35 +429,47 @@ impl EntityInputHandler for Terminal {
 }
 
 /// What the program reports about itself, without its text, for `WARSHA_RECORD=<file>`.
+#[derive(Default)]
 struct Record {
-    file: File,
-    began: Instant,
+    file: Option<File>,
+    lines: usize,
 }
 
+/// A program could fill the disk otherwise.
+const MOST_NOTES: usize = 20_000;
+
 impl Record {
-    fn open() -> Option<Self> {
+    /// Opens a new file, never one that has something in it. Returns what to tell the user.
+    fn open(&mut self) -> Option<String> {
         let path = std::env::var_os("WARSHA_RECORD")?;
-        match File::options().create(true).append(true).open(path) {
-            Ok(file) => Some(Self {
-                file,
-                began: Instant::now(),
-            }),
-            Err(error) => {
-                eprintln!("The record could not be opened: {error}");
+        match File::create_new(&path) {
+            Ok(file) => {
+                self.file = Some(file);
                 None
+            }
+            Err(error) => Some(format!("Nothing is recorded: {error}")),
+        }
+    }
+
+    fn write(&mut self, began: Instant, happened: &[Happened]) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        for note in happened.iter().filter_map(record::note) {
+            let time = began.elapsed().as_millis();
+            self.lines += 1;
+            let is_full = self.lines > MOST_NOTES;
+            let note = if is_full { "the record is full" } else { &note };
+            if writeln!(file, "{time:>8} ms  {note}").is_err() || is_full {
+                self.file = None;
+                return;
             }
         }
     }
+}
 
-    fn write(&mut self, happened: &[Happened]) {
-        for note in happened.iter().filter_map(record::note) {
-            let _ = writeln!(
-                self.file,
-                "{:>8} ms  {note}",
-                self.began.elapsed().as_millis()
-            );
-        }
-    }
+fn lock(record: &Mutex<Record>) -> MutexGuard<'_, Record> {
+    record.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) -> Vec<Happened> {

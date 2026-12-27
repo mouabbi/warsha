@@ -44,3 +44,19 @@ fn reports_are_noted_without_their_text() {
     );
     assert!(!notes.concat().contains("secret"));
 }
+
+#[test]
+fn numbers_and_signs_cannot_carry_anything() {
+    let output =
+        "\x1b]133;D;739184\x07\x1b]133;D;-7\x07\x1b]0;\u{202e}x\x07\x1b]0;$x\x07\x1b]0;⠋ x\x07";
+    assert_eq!(
+        notes(output),
+        [
+            "prompt CommandEnd { exit: other }",
+            "prompt CommandEnd { exit: other }",
+            "title <2>",
+            "title <2>",
+            "title <3> sign=⠋",
+        ]
+    );
+}
