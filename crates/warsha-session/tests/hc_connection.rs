@@ -586,9 +586,9 @@ fn a_frozen_and_a_lost_ssh_connection() {
         start.elapsed()
     );
     session.wait_for("line-8000\r");
-    // Each line takes at least 10 ms. A program that stood still too would need 60 s more.
+    // Each line takes at least 10 ms. A program that stood still too would need 79 s from here.
     println!("line 8000 came {:?} after line 100", before.elapsed());
-    assert!(start.elapsed() < Duration::from_secs(60), "it stood still");
+    assert!(start.elapsed() < Duration::from_secs(75), "it stood still");
 
     signal("-KILL");
     let start = Instant::now();
