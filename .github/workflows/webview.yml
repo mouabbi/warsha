@@ -1,0 +1,50 @@
+name: web page test
+
+# Risk R6: a web page beside GPUI. The table is in the log and in the summary of the run. This
+# machine has no real graphics card, so the reference laptop has the last word.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - probes/webview/**
+      - .github/workflows/webview.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webview:
+    name: web page beside GPUI (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: probes/webview
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: probes/webview
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo build --release --locked
+      - run: ./run.ps1
+      - run: Get-Content webview/results.md | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: webview
+          path: |
+            probes/webview/webview/*.png
+            probes/webview/webview/*.txt
+            probes/webview/webview/results.md
+            probes/webview/target/release/webview-probe.exe
+          if-no-files-found: ignore
+          retention-days: 14
