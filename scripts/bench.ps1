@@ -1,6 +1,6 @@
 # Measures the release program: size, start, memory, idle use, printing and typing. The results
 # go to a new folder in target/bench as JSON and as a table. Leave the keyboard and mouse alone
-# while it runs: it types into its own window, and stops when another one comes to the front.
+# while it runs: it types into its own window, and stops when another one is in front then.
 # Only numbers of the reference laptop count for the limits P1 to P10.
 param([int]$Megabytes = 100, [int]$Runs = 5, [int]$IdleSeconds = 60)
 $ErrorActionPreference = 'Stop'
@@ -195,9 +195,14 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
 } else {
     $results.windows_terminal_print_ms = 'not installed'
 }
+    $results.complete = 'yes'
+} catch {
+    $results.complete = "no: $_"
+    throw
 } finally {
-    # Also after an error: what was measured stays, and nothing keeps running.
-    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id }
-    Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
+    # Also after an error: what was measured stays, and Warsha does not keep running. A window of
+    # Windows Terminal can stay.
     Save-Results
+    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -ErrorAction Ignore }
+    Remove-Item (Join-Path $folder 'big.txt') -ErrorAction Ignore
 }
