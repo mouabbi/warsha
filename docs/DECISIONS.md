@@ -64,3 +64,4 @@ the maintainer.
 | 2026-12-27 | Warnings of Git | Status, branches and worktrees carry what Git said about things it left out. The interface has to show it | A short list would look complete |
 | 2026-12-27 | Memory of Git | Not limited, only its time. The two settings with which a repository could name a file without an end are off | A real limit needs a job object of Windows. Open |
 | 2026-12-27 | Folder of the main worktree | Seen from another worktree, Git guesses it from the place of its own folder. When that is the Git folder itself, the app says that it does not know. A Git folder with the name `.git` in a strange place cannot be told apart | Git does not store where the files are |
+| 2026-12-27 | C runtime | Built into the program (`crt-static`), and the size check refuses a program that needs `vcruntime140.dll` | A new Windows does not have that file, so the program would not start |

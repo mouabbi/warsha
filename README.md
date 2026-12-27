@@ -59,8 +59,8 @@ Install [Rust](https://rustup.rs), [just](https://just.systems),
 | `just bench` | Speed and memory, next to Windows Terminal | Windows |
 
 On Windows, GPUI also needs the Visual Studio C++ build tools with the Windows
-SDK. The build downloads Microsoft's console host (`conpty.dll`), which has to
-stay beside `warsha.exe`. On Linux only the crates without a window are built.
+SDK. The `just` commands download Microsoft's console host: `conpty.dll` and
+`OpenConsole.exe` have to stay beside `warsha.exe`. On Linux only the crates without a window are built.
 
 ## Contributing
 

@@ -2,6 +2,8 @@
 # go to a new folder in target/bench as JSON and as a table. Leave the keyboard and mouse alone
 # while it runs: it types into its own window, and stops when another one is in front then.
 # Only numbers of the reference laptop count for the limits P1 to P10.
+# From the download of a CI run, unblock the zip in its Properties before you unpack it. Then:
+#   powershell -ExecutionPolicy Bypass -File scripts\bench.ps1
 param([int]$Megabytes = 100, [int]$Runs = 5, [int]$IdleSeconds = 60)
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/warsha.exe')).Path
