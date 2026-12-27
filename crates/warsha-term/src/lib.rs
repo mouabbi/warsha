@@ -4,4 +4,5 @@ pub mod engine;
 pub mod frame;
 mod guard;
 pub mod keys;
+pub mod record;
 pub mod status;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `just bench` measures size, start, memory, idle use, typing and printing, next to Windows Terminal.
+- `WARSHA_RECORD=<new file>` notes what agents report about themselves, for test files: kinds, times
+  and lengths, never the text.
 - The window shows one real terminal: PowerShell, or the program given after `warsha.exe`.
   Checked on GitHub's Windows machines, not yet by a person on a PC.
 - Terminal engine: reads output, answers programs, and gives a picture of the screen, with
