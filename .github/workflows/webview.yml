@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - probes/webview/**
+      - spikes/webview/**
       - .github/workflows/webview.yml
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: probes/webview
+        working-directory: spikes/webview
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +31,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: probes/webview
+          workspaces: spikes/webview
       - run: cargo fmt --check
       - run: cargo clippy --release --locked -- -D warnings
       - run: cargo build --release --locked
@@ -42,9 +42,9 @@ jobs:
         with:
           name: webview
           path: |
-            probes/webview/webview/*.png
-            probes/webview/webview/*.txt
-            probes/webview/webview/results.md
-            probes/webview/target/release/webview-probe.exe
+            spikes/webview/webview/*.png
+            spikes/webview/webview/*.txt
+            spikes/webview/webview/results.md
+            spikes/webview/target/release/webview-probe.exe
           if-no-files-found: ignore
           retention-days: 14

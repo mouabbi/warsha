@@ -1,7 +1,7 @@
 # Answers what a machine can answer about risk R6: a web page beside GPUI, with DirectComposition on
 # and off. It writes a table. An answer `no` is a result, so only a test that could not run fails.
 # It types and clicks: do not use the computer for about a minute.
-param([string]$Out = 'webview')
+param([string]$Out = (Join-Path $PSScriptRoot 'webview'))
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot 'target/release/webview-probe.exe')).Path
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
@@ -15,6 +15,9 @@ Add-Type -Namespace Probe -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Spot { public int X, Y; }
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Spot spot);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint kind);
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Spot spot);
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool draw);
@@ -42,11 +45,13 @@ function Get-Shown([double]$Across, [int]$Down) {
     $graphics.Dispose(); $image.Dispose()
     if ($names[$color]) { $names[$color] } else { "#$color" }
 }
+# Only our window: the rest of the screen is nobody's business.
 function Save-Picture([string]$Name) {
-    $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    $area = New-Object Probe.Native+Rect
+    $null = [Probe.Native]::GetWindowRect($script:window, [ref]$area)
+    $image = New-Object System.Drawing.Bitmap ($area.Right - $area.Left), ($area.Bottom - $area.Top)
     $graphics = [System.Drawing.Graphics]::FromImage($image)
-    $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $image.Size)
     $image.Save((Join-Path $Out "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $image.Dispose()
 }
@@ -56,6 +61,9 @@ function Assert-Front {
 function Click-At([double]$Across) {
     Assert-Front
     $spot = Get-Spot $Across 300
+    # 2: the window that a page or a button belongs to.
+    $under = [Probe.Native]::GetAncestor([Probe.Native]::WindowFromPoint($spot), 2)
+    if ($under -ne $script:window) { throw 'Another window covers the test window.' }
     $null = [Probe.Native]::SetCursorPos($spot.X, $spot.Y)
     [Probe.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
     [Probe.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
@@ -145,8 +153,16 @@ function Measure-Mode([string]$Mode) {
     $result
 }
 
-$on = Measure-Mode 'on'
-$off = Measure-Mode 'off'
+$used = 'PROBE_LOG', 'PROBE_DATA', 'GPUI_DISABLE_DIRECT_COMPOSITION'
+$before = @{}
+foreach ($name in $used) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
+try {
+    $on = Measure-Mode 'on'
+    $off = Measure-Mode 'off'
+} finally {
+    # They would change what is started later in the same PowerShell.
+    foreach ($name in $used) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
+}
 $table = @("WebView2 $version", '', '| DirectComposition | on | off |', '|---|---|---|')
 $table += $on.Keys | ForEach-Object { "| $_ | $($on[$_]) | $($off[$_]) |" }
 $table | Set-Content (Join-Path $Out 'results.md')

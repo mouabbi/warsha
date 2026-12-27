@@ -8,5 +8,5 @@
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
-/probes/*/target/
-/probes/webview/webview/
+/spikes/*/target/
+/spikes/webview/webview/
