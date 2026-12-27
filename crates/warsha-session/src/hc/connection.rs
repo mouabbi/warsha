@@ -82,9 +82,9 @@ impl Link {
         }
         let child = lock(&self.0.child).take();
         if let Some(mut child) = child {
-            if matches!(child.try_wait(), Ok(None)) {
-                stop(&mut child);
-            }
+            // Only the command itself, never what it started: `hc connect` can have started hc, and
+            // all programs of the user run below it.
+            let _ = child.kill();
             let _ = child.wait();
         }
     }
@@ -252,8 +252,8 @@ fn read(mut output: impl Read, pieces: &SyncSender<Piece>) {
     let _ = pieces.send(Piece::End(error));
 }
 
-/// Gives the updates to the app. It never waits for the command without a limit before hc
-/// answered, or after the command ended.
+/// Gives the updates to the app. Until hc answered, it looks whether the command still runs. After
+/// that, the end of the output is the end.
 fn serve(
     link: &Link,
     pieces: &Receiver<Piece>,
@@ -395,28 +395,3 @@ fn hide(command: &mut Command) {
 
 #[cfg(not(windows))]
 fn hide(_: &mut Command) {}
-
-/// Ends the command. On Windows also what it started, such as another `ssh` on the way.
-fn stop(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let taskkill = std::path::Path::new(&windows).join(r"System32\taskkill.exe");
-        let mut taskkill = Command::new(taskkill);
-        taskkill
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        hide(&mut taskkill);
-        // This has to come first: without the parent, its children cannot be found.
-        if let Ok(mut taskkill) = taskkill.spawn() {
-            let limit = Instant::now() + Duration::from_secs(5);
-            while matches!(taskkill.try_wait(), Ok(None)) && Instant::now() < limit {
-                thread::sleep(Duration::from_millis(5));
-            }
-            let _ = taskkill.kill();
-        }
-    }
-    let _ = child.kill();
-}

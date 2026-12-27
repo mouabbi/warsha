@@ -312,6 +312,56 @@ fn closing_ends_the_command_also_when_it_does_not_listen() {
     wait(&|| !runs());
 }
 
+/// The first connection starts hc. It is then stopped by force, because the app does not take the
+/// output any more.
+fn a_forced_end_spares_the_programs(program: &std::ffi::OsStr) {
+    let flood: &[&str] = if cfg!(windows) {
+        &[
+            "cmd.exe",
+            "/c",
+            "for /l %i in (0,0,1) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ]
+    } else {
+        &["yes"]
+    };
+    let (sender, updates) = channel();
+    let (release, released) = channel::<()>();
+    let connection = Connection::start(Command::new(program).arg("connect"), READY, {
+        move |_, update| {
+            let is_output = matches!(update, Update::Hc(Event::Output(..)));
+            let _ = sender.send(update);
+            if is_output {
+                let _ = released.recv();
+            }
+            Vec::new()
+        }
+    });
+    let mut session = Session {
+        connection: connection.expect("hc starts"),
+        updates,
+        seen: String::new(),
+    };
+    session.ready();
+    let ran = session.call("terminal.run", json!({ "argv": flood }));
+    let id = ran["address"].as_str().expect("an address").to_owned();
+    session.attach(&id);
+    while !matches!(session.next(), Update::Hc(Event::Output(..))) {}
+    // Enough time to fill every pipe on the way.
+    std::thread::sleep(Duration::from_secs(3));
+    let start = Instant::now();
+    session.connection.close();
+    println!("closed after {:?}", start.elapsed());
+    drop(release);
+
+    let mut session = Session::start(Command::new(program).arg("connect"));
+    session.ready();
+    let list = session.call("terminal.list", json!({}));
+    let terminals = list["terminals"].as_array().expect("a list");
+    let is_alive = |one: &Value| one["address"] == *id && one["state"] == "live";
+    assert!(terminals.iter().any(is_alive), "{list}");
+    session.call("terminal.kill", json!({ "terminal": id }));
+}
+
 /// Tasks T04.2, T04.3 and T04.8 with a real hc. The workflow `hc` runs it.
 #[test]
 #[ignore = "needs HC_PROGRAM, the file of a real hc"]
@@ -322,6 +372,8 @@ fn a_program_of_a_real_hc_outlives_the_connection() {
         session.ready();
         session
     };
+    a_forced_end_spares_the_programs(&program);
+
     let mut session = connect();
     let shell = if cfg!(windows) { "cmd.exe" } else { "sh" };
     let ran = session.call("terminal.run", json!({ "argv": [shell] }));
