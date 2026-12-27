@@ -35,6 +35,11 @@ impl StatusReader {
         Self::default()
     }
 
+    /// Whether the output is inside a sequence that is over the limit.
+    pub(crate) fn is_skipping(&self) -> bool {
+        matches!(self.state, State::Skip | State::OscEscape { skip: true })
+    }
+
     /// Reads the next piece of output and gives each event found to `emit`, in order.
     pub fn read(&mut self, mut bytes: &[u8], mut emit: impl FnMut(StatusEvent)) {
         while let Some(&byte) = bytes.first() {
