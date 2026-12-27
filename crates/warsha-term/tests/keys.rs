@@ -134,3 +134,14 @@ fn pasted_text_cannot_leave_the_paste() {
         format!("\x1b[200~{clean}\x1b[201~").as_bytes()
     );
 }
+
+#[test]
+fn an_accent_before_another_key_is_found() {
+    use warsha_term::keys::accent_before;
+    assert_eq!(accent_before("~\r"), Some("~"));
+    assert_eq!(accent_before("^\x03"), Some("^"));
+    assert_eq!(accent_before("´\t"), Some("´"));
+    for text in ["", "\r", "é", "~", "^^", "´x"] {
+        assert_eq!(accent_before(text), None, "{text:?}");
+    }
+}

@@ -201,6 +201,13 @@ fn report(button: u8, col: u16, row: u16, mode: Mode) -> Vec<u8> {
     }
 }
 
+/// The accent that was typed before this key. A key such as `^` or `~` waits for a letter on many
+/// keyboards. When Enter comes, the text of that key is the accent and then a control character.
+pub fn accent_before(typed: &str) -> Option<&str> {
+    let end = typed.find(char::is_control)?;
+    (end > 0).then(|| &typed[..end])
+}
+
 /// Pasted text as input. It cannot end the paste by itself, and without bracketed paste the
 /// program sees it as typed.
 pub fn paste(text: &str, mode: Mode) -> Vec<u8> {
