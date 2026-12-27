@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Runs Git with a time limit, an output limit and cancel, and reads changed files, differences,
+  branches and worktrees. No window uses it yet.
 - Rules for pasted paths in PowerShell, cmd, bash and WSL. No window uses them yet.
 - Rules for the status of a pane: working, needs input, done and error. No window uses them yet.
 - Runs Git with a time limit, an output limit and cancel. No window uses it yet.
