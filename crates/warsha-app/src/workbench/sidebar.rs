@@ -2,13 +2,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, DragMoveEvent, Empty, FontWeight, Role, SharedString, Stateful,
-    Window, div, linear_color_stop, linear_gradient, px,
+    AnyElement, App, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
+    SharedString, Stateful, Window, div, linear_color_stop, linear_gradient, px,
 };
 use warsha_core::commands::Command;
 use warsha_core::layout::PaneId;
 use warsha_core::spaces::{Space, sidebar_width};
 
+use super::drag::{Chip, DraggedPane};
 use super::{MARGIN, Workbench, label};
 use crate::ui::{Colors, icon, icon_button};
 
@@ -27,7 +28,7 @@ impl Workbench {
         for space in self.spaces.list() {
             rows.push(self.space_row(space, colors, cx));
             for pane in space.layout.panes() {
-                rows.push(self.pane_row(pane, colors, cx));
+                rows.push(self.pane_row(pane, space.number, colors, cx));
             }
         }
         div()
@@ -97,7 +98,18 @@ impl Workbench {
                     .px(px(8.0))
                     .pb(px(8.0))
                     .overflow_y_scroll()
-                    .children(rows),
+                    .children(rows)
+                    // Below the rows, a terminal gets a workspace of its own.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(ROW))
+                            .rounded(px(8.0))
+                            .drag_over::<DraggedPane>(move |style, _, _, _| {
+                                style.bg(colors.accent.opacity(0.14))
+                            })
+                            .on_drop(Self::drop_on(None, cx)),
+                    ),
             )
     }
 
@@ -113,6 +125,8 @@ impl Workbench {
         )
         .hover(|style| style.bg(colors.text.opacity(0.06)))
         .on_click(cx.listener(move |this, _, window, cx| this.focus(active, window, cx)))
+        .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
+        .on_drop(Self::drop_on(Some(space.number), cx))
         .child(icon("folder", 16.0, colors.folder))
         .child(
             name(format!("Workspace {}", space.number))
@@ -121,7 +135,13 @@ impl Workbench {
         .into_any_element()
     }
 
-    fn pane_row(&self, pane: PaneId, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn pane_row(
+        &self,
+        pane: PaneId,
+        workspace: u64,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(terminal) = self.terminals.get(&pane) else {
             return Empty.into_any_element();
         };
@@ -151,16 +171,40 @@ impl Workbench {
                 row.hover(|style| style.bg(colors.text.opacity(0.06)))
             })
             .on_click(cx.listener(move |this, _, window, cx| this.focus(pane, window, cx)))
+            .on_drag(
+                DraggedPane {
+                    pane,
+                    title: title.clone(),
+                },
+                |dragged, offset, _, cx| cx.new(|_| Chip::new(dragged, offset)),
+            )
+            .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
+            .on_drop(Self::drop_on(Some(workspace), cx))
             .child(icon("square-terminal", 16.0, colors.shell))
             .child(name(title))
             .child(
                 div()
                     .flex_none()
+                    // It does not begin a drag of the row.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .invisible()
                     .group_hover(group, |style| style.visible())
                     .child(close),
             )
             .into_any_element()
+    }
+
+    fn drop_on(
+        workspace: Option<u64>,
+        cx: &Context<Self>,
+    ) -> impl Fn(&DraggedPane, &mut Window, &mut App) + use<> {
+        let this = cx.entity().downgrade();
+        move |dragged, window, cx| {
+            // It only fails when the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.drop_in_sidebar(dragged, workspace, window, cx);
+            });
+        }
     }
 
     /// The room beside the sidebar.

@@ -1,5 +1,6 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
+mod drag;
 mod palette;
 mod sidebar;
 mod themes;
@@ -9,8 +10,8 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, Window,
-    WindowControlArea, black, div, px, rgb,
+    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, SharedString,
+    Window, WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
 use warsha_core::commands::Command;
@@ -18,6 +19,7 @@ use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
+use self::drag::{Chip, DraggedPane, Target};
 use self::palette::Palette;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
@@ -75,6 +77,8 @@ pub struct Workbench {
     has_themes: bool,
     themes_focus: FocusHandle,
     palette: Option<Palette>,
+    /// Where a terminal that is being dragged would go.
+    target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
     /// The question before closing the window is on the screen.
@@ -110,6 +114,7 @@ impl Workbench {
             has_themes: false,
             themes_focus: cx.focus_handle(),
             palette: None,
+            target: None,
             area: Rect::new(0.0, 0.0),
             is_asking: false,
         }
@@ -224,7 +229,11 @@ impl Workbench {
         );
         cx.spawn_in(window, async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
-                let _ = this.update_in(cx, |this, window, cx| this.close(pane, window, cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.close(pane, window, cx);
+                    // Enter can still be down.
+                    this.skip_held_key(cx);
+                });
             }
         })
         .detach();
@@ -312,13 +321,17 @@ impl Workbench {
             panes.push(place(area).child(self.pane(pane, space, colors, cx)));
         }
         let dividers = layout.dividers(self.area).into_iter();
+        let is_dragging = cx.has_active_drag();
         div()
             .relative()
             .size_full()
             .overflow_hidden()
             .on_drag_move(cx.listener(Self::drag_divider))
+            .on_drag_move(cx.listener(Self::drag_pane))
+            .on_drop(cx.listener(Self::drop_pane))
             .children(panes)
-            .children(dividers.map(|divider| draw_divider(&divider, colors)))
+            .children(dividers.map(|divider| draw_divider(&divider, is_dragging, colors)))
+            .children(self.draw_target(colors, cx))
     }
 
     fn pane(
@@ -331,7 +344,11 @@ impl Workbench {
         let Some(terminal) = self.terminals.get(&pane) else {
             return Empty.into_any_element();
         };
-        let title = terminal.read(cx).title();
+        let title = SharedString::from(terminal.read(cx).title());
+        let dragged = DraggedPane {
+            pane,
+            title: title.clone(),
+        };
         let is_active = pane == space.active;
         let is_split = space.layout.panes().len() > 1;
         let is_zoomed = space.layout.zoomed() == Some(pane);
@@ -400,6 +417,9 @@ impl Workbench {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| this.focus(pane, window, cx)),
                     )
+                    .on_drag(dragged, |dragged, offset, _, cx| {
+                        cx.new(|_| Chip::new(dragged, offset))
+                    })
                     .child(icon("square-terminal", 14.0, colors.shell))
                     .child(
                         div()
@@ -410,7 +430,10 @@ impl Workbench {
                             .text_color(if is_active { colors.text } else { colors.muted })
                             .child(title),
                     )
-                    .child(buttons),
+                    .child(
+                        // They do not begin a drag of the header.
+                        buttons.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(terminal.clone()))
             .into_any_element()
@@ -461,8 +484,14 @@ impl Render for Workbench {
             .bg(colors.canvas)
             .text_color(colors.text)
             .text_size(px(13.0))
+            .capture_key_down(cx.listener(Self::cancel_drag))
+            // What a drag before left behind is not for the next one.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.target = None))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
-                this.run(*command, window, cx);
+                // A drag ends first, with the mouse or with Escape.
+                if !cx.has_active_drag() {
+                    this.run(*command, window, cx);
+                }
             }))
             .child(self.top_bar(sidebar_width, window, colors, cx))
             .child(
@@ -486,7 +515,10 @@ impl Render for Workbench {
             .when(self.has_themes, |all| {
                 all.child(self.themes(window, colors, cx))
             })
-            .children(Self::notice(colors, cx))
+            // It must not lie over the place where a terminal is dropped.
+            .when(!cx.has_active_drag(), |all| {
+                all.children(Self::notice(colors, cx))
+            })
             .children(
                 self.palette
                     .as_ref()
@@ -578,7 +610,7 @@ fn place(area: Rect) -> Div {
 }
 
 /// A thin line, with room around it for the pointer.
-fn draw_divider(divider: &Divider, colors: Colors) -> impl IntoElement + use<> {
+fn draw_divider(divider: &Divider, is_dragging: bool, colors: Colors) -> impl IntoElement + use<> {
     const ROOM: f64 = 4.0;
     let (at, area) = (divider.position, divider.area);
     let is_beside = divider.axis == Axis::Horizontal;
@@ -599,7 +631,8 @@ fn draw_divider(divider: &Divider, colors: Colors) -> impl IntoElement + use<> {
     let line = div().bg(colors.line);
     place(area)
         .id(format!("divider {} {}", first.0, second.0))
-        .occlude()
+        // A terminal can be dropped here too.
+        .when(!is_dragging, |line| line.occlude())
         .flex()
         .items_center()
         .justify_center()

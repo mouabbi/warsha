@@ -21,6 +21,8 @@ Add-Type -Namespace Warsha -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
 '@
 # Waits until the question is on the screen, or gone. Keys that come earlier are lost.
@@ -159,6 +161,40 @@ Remove-Item $after -ErrorAction Ignore
 $place = (Join-Path (Get-Location) $after)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' typed~")
 Start-Sleep -Seconds 3
+# The right terminal goes to the left of the other one. Its shell keeps running and has the focus.
+$shells = 'shells.txt'
+Remove-Item $shells -ErrorAction Ignore
+$place = (Join-Path (Get-Location) $shells)
+[System.Windows.Forms.SendKeys]::SendWait('%{RIGHT}')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("Add-Content '$place' `$PID~")
+Start-Sleep -Seconds 3
+$null = [Warsha.Native]::GetWindowRect($window, [ref]$rect)
+$y = $rect.Top + 61
+$null = [Warsha.Native]::SetCursorPos($rect.Right - 200, $y)
+Start-Sleep -Milliseconds 300
+[Warsha.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+foreach ($step in 1..10) {
+    $x = ($rect.Right - 200) + ($rect.Left + 275 - ($rect.Right - 200)) * $step / 10
+    $null = [Warsha.Native]::SetCursorPos([int]$x, $y + 25 * $step)
+    Start-Sleep -Milliseconds 100
+}
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-drag.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+[Warsha.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("Add-Content '$place' `$PID~")
+Start-Sleep -Seconds 3
+# Now the other one is at its right.
+[System.Windows.Forms.SendKeys]::SendWait('%{RIGHT}')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("Add-Content '$place' `$PID~")
+Start-Sleep -Seconds 3
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-dropped.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
 # Programs run, so it asks. Enter means yes.
 Start-Sleep -Seconds 3
@@ -186,6 +222,8 @@ if ($repaired -cne 'graphite') { throw "After a mistake in the file, the setting
 if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }
 if ("$found" -cne 'nord graphite') { throw "The command palette chose the themes '$found'." }
 if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel and the palette.' }
+$ids = @(Get-Content $shells -ErrorAction Ignore)
+if ($ids.Count -ne 3 -or $ids[0] -ne $ids[1] -or $ids[1] -eq $ids[2]) { throw "After the drag, the shells were '$ids'." }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }
