@@ -9,10 +9,10 @@ use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point;
-use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
 
+use crate::find::Finder;
 use crate::frame::{CursorKind, Frame, Painter, Palette};
 use crate::guard::{Budget, Guard};
 use crate::keys::{self, Mods};
@@ -105,7 +105,7 @@ pub struct Engine {
     painter: Painter,
     history: usize,
     /// What the user searches for.
-    pub(crate) finder: Option<RegexSearch>,
+    pub(crate) finder: Option<Finder>,
     /// The place of the bracket that a double click took.
     pub(crate) bracket: Option<Point>,
 }

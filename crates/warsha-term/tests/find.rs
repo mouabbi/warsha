@@ -96,6 +96,24 @@ fn wide_letters_at_the_edges_do_not_lead_it_around() {
 }
 
 #[test]
+fn letters_of_other_languages_are_found_in_both_sizes() {
+    let greek = "\u{39f}\u{394}\u{39f}\u{3a3} \u{3bf}\u{3b4}\u{3bf}\u{3c2}";
+    let mut engine = engine(20, 3, greek);
+    assert_eq!(engine.find("\u{3bf}\u{3b4}\u{3bf}\u{3c2}"), at(1, 2));
+    let mut engine = self::engine(20, 3, "10 \u{3bc}s \u{c9}T\u{c9} stra\u{df}e");
+    for text in ["\u{b5}s", "\u{e9}t\u{e9}", "stra\u{df}e"] {
+        assert_eq!(engine.find(text), at(1, 1), "{text}");
+    }
+}
+
+#[test]
+fn half_a_wide_letter_is_an_empty_cell() {
+    let mut engine = engine(20, 3, "ab漢c\x1b[3G\x1b[P");
+    assert_eq!(engine.find("abc"), at(0, 0));
+    assert_eq!(engine.find("ab c"), at(1, 1));
+}
+
+#[test]
 fn places_do_not_lie_over_each_other() {
     let mut engine = engine(20, 3, "----  ---");
     assert_eq!(engine.find("--"), at(1, 3));
@@ -135,6 +153,57 @@ fn many_places_are_counted_to_a_limit() {
     assert_eq!(engine.find("x"), at(1, MOST));
 }
 
+/// From a random test: a search that never ended.
+#[test]
+fn it_always_ends() {
+    let mut engine = engine(12, 4, "");
+    for (step, text) in [
+        (0, "abab\u{1b}[4C\r\naab"),
+        (0, "\tab\r\n漢a\t\r\naa\ta漢"),
+        (2, "\u{1b}[2;4r\r\nab\u{1b}[3;4raaຄ\r\nab\r\n漢"),
+        (3, "ab\u{1b}[A\r\n漢િ漢"),
+        (0, "漢aab\t𞸻\t漢UL漢\r\nab"),
+        (0, "ab\u{1b}[0A\u{1b}[9X\t漢"),
+        (4, "\u{1b}[2;4r\r\n\tab漢\r\nab\r\n"),
+        (4, "ab\u{1b}[3;4rab\u{1b}[6Aa\u{1b}[1Pab\t\u{1b}[Haab\r\n"),
+        (3, "漢\r\n\r\n\u{1b}[2;4r漢ab\u{1b}[2;4r\r\naab\t\u{1b}[X"),
+        (3, "\r\n\r\n\r\n\u{1b}[2;4r\t\\'"),
+        (0, "aa\u{1b}[7X\t\u{1b}[@\u{1b}[S\u{1b}[0K\u{1b}[3;4ry"),
+        (
+            1,
+            "\u{1b}[2A{漢\u{1b}[4D\u{1b}[5Ma\u{1b}[2;4raa\u{1b}[P\r\n",
+        ),
+        (0, "\u{1b}[3;4r漢漢\r\na\u{1b}[2;4r漢漢漢/aba"),
+        (2, "\t\u{1b}[Xabab\r\na\u{1b}[Lᝧ\u{1b}[2;4r\t\u{1b}[6P"),
+        (0, ""),
+        (4, "\ta"),
+        (1, ""),
+        (0, "\t\t\u{1b}[3;4rababaab漢\r\n\u{1b}[2;4r\u{1b}[9X\t"),
+        (1, "\t:a\t\u{1b}[3X\r\n\r\n漢ea"),
+        (0, "\r\ng\r\n\u{1b}[2;4r4漢"),
+        (1, "abababab\"漢\u{1b}[X\r\n\\\t"),
+        (3, "漢\u{1b}[8J\t\u{1b}[Pa\t\tab漢"),
+    ] {
+        run(&mut engine, step, text);
+        engine.frame();
+    }
+}
+
+fn run(engine: &mut Engine, step: u8, text: &str) {
+    match step {
+        0 | 1 => {
+            engine.feed(text.as_bytes());
+        }
+        2 => {
+            engine.find(text);
+        }
+        3 => {
+            engine.find_next(text.len() % 2 == 0);
+        }
+        _ => engine.scroll(text.len() as i32 - 5),
+    }
+}
+
 proptest! {
     #[test]
     fn no_output_and_no_text_can_break_it(
@@ -145,12 +214,7 @@ proptest! {
     ) {
         let mut engine = engine(12, 4, "");
         for (step, text) in steps {
-            match step {
-                0 | 1 => { engine.feed(text.as_bytes()); }
-                2 => { engine.find(&text); }
-                3 => { engine.find_next(text.len() % 2 == 0); }
-                _ => engine.scroll(text.len() as i32 - 5),
-            }
+            run(&mut engine, step, &text);
             for place in engine.frame().found {
                 prop_assert!(place.row < 4 && place.col + place.cells <= 12);
             }
