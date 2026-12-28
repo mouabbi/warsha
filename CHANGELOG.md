@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Ctrl+Shift+G shows what changed since the last commit in the Git repository of the terminal: the files,
-  and the changed lines of each one. It only reads. S puts old and new lines side by side, and F gives
-  the panel the whole window.
+  and the changed lines of each one. It only reads. S puts old and new lines side by side, and F makes
+  the panel as large as the window.
 - Two arrows at the top, Ctrl+Shift+O and Ctrl+Shift+I, or the side buttons of the mouse over a
   terminal go back and forward through the terminals where you were.
 - The + menu opens the other shells of the PC: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash

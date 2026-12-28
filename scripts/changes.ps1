@@ -71,6 +71,12 @@ $seen = foreach ($n in 1..3) {
 Send '{UP}' 2
 Send 'f' 2
 $large = Get-Colors 'screenshot-changes-large.png'
+# Near the right side of the window, where the smaller panel does not reach, it has the colour that it
+# has below the lines.
+$picture = New-Object System.Drawing.Bitmap (Join-Path $here 'screenshot-changes-large.png')
+$side = $picture.GetPixel($rect.Right - 22, $rect.Top + 400)
+$inside = $picture.GetPixel($rect.Left + 500, $rect.Top + 560)
+$picture.Dispose()
 Send 's' 2
 $middle = [int]((355 + $rect.Right - $rect.Left - 27) / 2)
 $old = Get-Colors 'screenshot-changes-beside.png' 450 ($middle - 20)
@@ -91,6 +97,7 @@ $has = { param($Color, $Than) @($seen | Where-Object { $_[$Color] -gt $before[$C
 $both = @($seen | Where-Object { $_[0] -gt $before[0] + 50 -and $_[1] -gt $before[1] + 50 }).Count
 if ((& $has 0 1) -ne 1 -or (& $has 1 0) -ne 1 -or $both -ne 1) { throw 'Not one new, one deleted and one changed file.' }
 Write-Output "Large: $($large[0]) green, $($large[1]) red. Old: $($old[0]) green, $($old[1]) red. New: $($new[0]) green, $($new[1]) red."
+if ($side -ne $inside) { throw "The panel is not large: $side at the side, $inside in it." }
 if ($large[0] -le 50 -or $large[1] -le 50) { throw 'The large panel does not show the changed lines.' }
 if ($old[0] -gt 50 -or $old[1] -le 50 -or $new[0] -le 50 -or $new[1] -gt 50) { throw 'The lines are not side by side.' }
 if ($back -cne 'back') { throw 'The keys did not go back to the terminal.' }

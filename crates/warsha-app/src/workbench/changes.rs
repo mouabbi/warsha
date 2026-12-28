@@ -298,7 +298,7 @@ impl Workbench {
         let Shown::Lines { lines, beside, .. } = &changes.lines else {
             return;
         };
-        // The line at the top stays there.
+        // The view stays near the line at the top.
         let count = if is_beside { lines.len() } else { beside.len() };
         let top = {
             let scroll = changes.lines_scroll.0.borrow().base_handle.clone();
