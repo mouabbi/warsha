@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use warsha_core::APP_NAME;
+use warsha_core::theme;
 use warsha_session::local::Program;
 
 use crate::workbench::Workbench;
@@ -48,6 +49,12 @@ pub fn run() {
             })
             .detach();
             cx.activate(true);
+            // Reading the collection takes some milliseconds, too long for the click that needs it.
+            cx.background_executor()
+                .spawn(async {
+                    theme::all();
+                })
+                .detach();
         });
 }
 

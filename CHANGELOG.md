@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- More than 1300 themes of the iTerm2 collection, beside the nine of Govi. The settings (Ctrl+,) find
+  them by name and show only light or dark ones. The command palette finds them too.
 - The window opens where it was closed, with the same size. A window at the
   edge (Win+Left) opens as it was before that. If that screen is gone, it opens on the
   main one.

@@ -49,6 +49,11 @@ Microsoft's package Microsoft.Windows.Console.ConPTY
 same text as above and this notice: Copyright (c) Microsoft Corporation. All rights
 reserved.
 
+The theme collection (crates/warsha-core/src/theme/collection.txt) has the colours of
+iTerm2-Color-Schemes (https://github.com/mbadolato/iTerm2-Color-Schemes), under the MIT
+License, with the same text as above and this notice: Copyright (c) 2011 to Present Mark
+Badolato. Each theme belongs to its author.
+
 Rust packages used by the program keep their own licences; `cargo deny list`
 prints them.
 

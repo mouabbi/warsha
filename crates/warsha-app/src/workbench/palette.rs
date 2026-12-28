@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
-use warsha_core::theme::{PRESETS, Theme};
+use warsha_core::theme::{self, Theme};
 
 use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
 use crate::ui::{Colors, floating, icon};
@@ -19,6 +19,8 @@ pub const CONTEXT: &str = "Palette";
 const TOP: f32 = 34.0;
 const ROW: f32 = 32.0;
 const ROWS: f32 = 11.0;
+/// More rows help nobody, and each one is drawn.
+const MOST: usize = 100;
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -80,6 +82,7 @@ impl Palette {
 
     fn type_text(&mut self, typed: &str) {
         self.found = search(typed, &self.entries);
+        self.found.truncate(MOST);
         self.chosen = 0;
         self.scroll.scroll_to_item(0);
     }
@@ -112,7 +115,7 @@ impl Workbench {
         let entries = self.entries(cx);
         self.palette = Some(Palette {
             input,
-            found: (0..entries.len()).collect(),
+            found: (0..entries.len().min(MOST)).collect(),
             entries,
             chosen: 0,
             scroll: ScrollHandle::new(),
@@ -151,7 +154,7 @@ impl Workbench {
                 Does::Terminal(pane),
             ))
         });
-        let themes = PRESETS.iter().map(|theme| {
+        let themes = theme::all().iter().map(|theme| {
             let note = if theme.dark { "Dark" } else { "Light" };
             Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
         });
