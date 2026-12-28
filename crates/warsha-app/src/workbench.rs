@@ -124,6 +124,8 @@ impl Workbench {
     }
 
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        // After another action, Enter that goes up belongs to that one.
+        self.closes_on_release = false;
         match command {
             Command::NewWorkspace => self.new_workspace(window, cx),
             Command::SplitRight => self.split_active(Side::Right, window, cx),
