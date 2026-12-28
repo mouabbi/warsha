@@ -12,7 +12,7 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 
 > **Status:** early development. You can open several terminals side by side,
 > move them with the mouse, group them in named workspaces, find and copy text,
-> open links, and choose one of 1338 themes. The workspaces and their folders
+> open links, and choose one of more than 1300 themes. The workspaces and their folders
 > come back at the next start. All this runs on GitHub's Windows machines, but
 > nobody has tested it on a real PC yet, so there is no release.
 > The features below are the plan, and [TASKS.md](TASKS.md) shows what is done.
