@@ -32,15 +32,16 @@ function Send([string]$Keys, [int]$Seconds) {
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Seconds $Seconds
 }
-# Saves a picture, and counts the greenish and the reddish points at the right half of the window.
-function Get-Colors([string]$Name) {
+# Saves a picture, and counts the greenish and the reddish points between two distances from the left
+# side of the window: at its right half, if not told.
+function Get-Colors([string]$Name, [int]$From = ($rect.Right - $rect.Left) / 2, [int]$To = $rect.Right - $rect.Left - 100) {
     $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
     $graphics = [System.Drawing.Graphics]::FromImage($image)
     $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $image.Save((Join-Path $here $Name), [System.Drawing.Imaging.ImageFormat]::Png)
     $green = 0; $red = 0
-    for ($x = [int](($rect.Left + $rect.Right) / 2); $x -lt $rect.Right - 100; $x += 6) {
+    for ($x = $rect.Left + $From; $x -lt $rect.Left + $To; $x += 6) {
         for ($y = $rect.Top + 120; $y -lt $rect.Bottom - 150; $y += 3) {
             $color = $image.GetPixel($x, $y)
             if ($color.G -gt $color.R + 12 -and $color.G -gt $color.B + 6) { $green++ }
@@ -66,6 +67,14 @@ $seen = foreach ($n in 1..3) {
     , (Get-Colors "screenshot-changes-$n.png")
     Send '{DOWN}' 3
 }
+# The changed file again, in the whole window and in two columns, which start behind the 320 of the files.
+Send '{UP}' 2
+Send 'f' 2
+$large = Get-Colors 'screenshot-changes-large.png'
+Send 's' 2
+$middle = [int]((355 + $rect.Right - $rect.Left - 27) / 2)
+$old = Get-Colors 'screenshot-changes-beside.png' 450 ($middle - 20)
+$new = Get-Colors 'screenshot-changes-beside.png' ($middle + 90) ($rect.Right - $rect.Left - 60)
 Send '{ESC}' 1
 $after = Join-Path $here 'after.txt'
 Remove-Item $after -ErrorAction Ignore
@@ -81,5 +90,8 @@ Write-Output "Before: $($before[0]) green, $($before[1]) red. Then: $shown."
 $has = { param($Color, $Than) @($seen | Where-Object { $_[$Color] -gt $before[$Color] + 50 -and $_[$Than] -le $before[$Than] + 50 }).Count }
 $both = @($seen | Where-Object { $_[0] -gt $before[0] + 50 -and $_[1] -gt $before[1] + 50 }).Count
 if ((& $has 0 1) -ne 1 -or (& $has 1 0) -ne 1 -or $both -ne 1) { throw 'Not one new, one deleted and one changed file.' }
+Write-Output "Large: $($large[0]) green, $($large[1]) red. Old: $($old[0]) green, $($old[1]) red. New: $($new[0]) green, $($new[1]) red."
+if ($large[0] -le 50 -or $large[1] -le 50) { throw 'The large panel does not show the changed lines.' }
+if ($old[0] -gt 50 -or $old[1] -le 50 -or $new[0] -le 50 -or $new[1] -gt 50) { throw 'The lines are not side by side.' }
 if ($back -cne 'back') { throw 'The keys did not go back to the terminal.' }
 Write-Output 'The panel showed a new, a deleted and a changed file.'

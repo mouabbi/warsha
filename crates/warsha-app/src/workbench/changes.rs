@@ -13,11 +13,14 @@ use gpui_kit::{
     div, px, uniform_list,
 };
 use warsha_core::changes::{name_and_folder, shown_line};
-use warsha_services::git::{Change, File, GitError, LineKind, Lines, Repository, Status};
+use warsha_services::git::{
+    Change, File, GitError, LineKind, Lines, Repository, Status, side_by_side,
+};
 use warsha_services::process::Cancel;
 
 use super::{
-    CloseChanges, LinesDown, LinesUp, MARGIN, NextFile, PreviousFile, ReadAgain, Workbench,
+    ChangesBeside, ChangesLarge, CloseChanges, LinesDown, LinesUp, MARGIN, NextFile, PreviousFile,
+    ReadAgain, Workbench,
 };
 use crate::ui::{Colors, TERMINAL_FONT, floating, icon_button};
 
@@ -26,10 +29,32 @@ pub const CONTEXT: &str = "Changes";
 const WIDTH: f32 = 820.0;
 const HEIGHT: f32 = 560.0;
 const FILES: f32 = 280.0;
+const FILES_LARGE: f32 = 320.0;
 /// Below this width of the panel, the list of files is smaller.
 const NARROW: f32 = 640.0;
 const FILE: f32 = 28.0;
 const LINE: f32 = 19.0;
+const TEXT: f32 = 12.0;
+/// Of a letter of the terminal font at that size, and a little more.
+const LETTER: f32 = 7.25;
+
+const NUMBER: f32 = 52.0;
+const SIGN: f32 = 16.0;
+
+/// How the panel looks. It stays so when the panel is opened again.
+#[derive(Clone, Copy, Default)]
+pub struct Look {
+    /// Over all terminals, and not only a part of the window.
+    is_large: bool,
+    /// Old and new lines in two columns.
+    is_beside: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Column {
+    Old,
+    New,
+}
 
 /// The open panel.
 pub struct Changes {
@@ -71,7 +96,12 @@ impl Files {
 
 enum Shown {
     Nothing(SharedString),
-    Lines { lines: Vec<Line>, widest: usize },
+    Lines {
+        lines: Vec<Line>,
+        widest: usize,
+        /// The rows of two columns, as places in `lines`.
+        beside: Vec<(Option<usize>, Option<usize>)>,
+    },
 }
 
 struct Line {
@@ -219,11 +249,16 @@ impl Workbench {
                 match files.repository.diff(&files.status, file, &cancel) {
                     Ok(lines) if lines.is_empty() => Shown::Nothing(empty(file).into()),
                     Ok(lines) => {
+                        let beside = side_by_side(&lines);
                         let lines: Vec<_> = lines.iter().map(Line::new).collect();
                         let longest = lines.iter().enumerate();
                         let widest = longest.max_by_key(|(_, line)| width(&line.text));
                         let widest = widest.map_or(0, |(place, _)| place);
-                        Shown::Lines { lines, widest }
+                        Shown::Lines {
+                            lines,
+                            widest,
+                            beside,
+                        }
                     }
                     Err(error) => Shown::Nothing(shown_text(&error.to_string()).into()),
                 }
@@ -251,6 +286,44 @@ impl Workbench {
         if place != changes.chosen && place < changes.files().len() {
             self.choose_file(place, cx);
         }
+    }
+
+    fn toggle_beside(&mut self, cx: &mut Context<Self>) {
+        self.changes_look.is_beside = !self.changes_look.is_beside;
+        let is_beside = self.changes_look.is_beside;
+        cx.notify();
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        let Shown::Lines { lines, beside, .. } = &changes.lines else {
+            return;
+        };
+        // The line at the top stays there.
+        let count = if is_beside { lines.len() } else { beside.len() };
+        let top = {
+            let scroll = changes.lines_scroll.0.borrow().base_handle.clone();
+            let height = scroll.max_offset().y + scroll.bounds().size.height;
+            // Without a height nothing was drawn yet.
+            let part = -scroll.offset().y / height.max(px(1.0));
+            (part * count as f32).round() as usize
+        };
+        let top = if is_beside {
+            let has_top =
+                |row: &(Option<usize>, Option<usize>)| row.0 == Some(top) || row.1 == Some(top);
+            beside.iter().position(has_top)
+        } else {
+            beside.get(top).and_then(|row| row.0.or(row.1))
+        };
+        changes.lines_scroll = UniformListScrollHandle::new();
+        let top = top.unwrap_or(0);
+        changes
+            .lines_scroll
+            .scroll_to_item_strict(top, ScrollStrategy::Top);
+    }
+
+    fn toggle_large(&mut self, cx: &mut Context<Self>) {
+        self.changes_look.is_large = !self.changes_look.is_large;
+        cx.notify();
     }
 
     /// Moves the lines by nearly a page.
@@ -296,6 +369,80 @@ impl Workbench {
         lines.map(|line| draw_line(line, colors)).collect()
     }
 
+    fn column_rows(&self, column: Column, rows: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(Changes {
+            lines:
+                Shown::Lines {
+                    lines,
+                    widest,
+                    beside,
+                },
+            ..
+        }) = &self.changes
+        else {
+            return Vec::new();
+        };
+        let colors = Colors::get(cx);
+        // All rows of both columns are equally wide, so that they move together.
+        let letters = lines.get(*widest).map_or(0, |line| width(&line.text));
+        let row_width = px(NUMBER + SIGN + LETTER * letters as f32 + 24.0);
+        let rows = beside.iter().skip(rows.start).take(rows.len());
+        let rows = rows.map(|row| {
+            let place = match column {
+                Column::Old => row.0,
+                Column::New => row.1,
+            };
+            let line = place.and_then(|place| lines.get(place));
+            draw_half(line, column, colors).w(row_width)
+        });
+        rows.collect()
+    }
+
+    fn column(
+        &self,
+        column: Column,
+        count: usize,
+        scroll: &UniformListScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = match column {
+            Column::Old => "old lines",
+            Column::New => "new lines",
+        };
+        let rows =
+            cx.processor(move |this, rows: Range<usize>, _, cx| this.column_rows(column, rows, cx));
+        let list = uniform_list(id, count, rows)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            // Both have the same one.
+            .track_scroll(scroll)
+            .size_full();
+        div().flex_1().min_w_0().h_full().child(list)
+    }
+
+    fn draw_lines(&self, changes: &Changes, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let scroll = &changes.lines_scroll;
+        match &changes.lines {
+            Shown::Nothing(text) => nothing(text, colors),
+            Shown::Lines { beside, .. } if self.changes_look.is_beside => div()
+                .flex()
+                .size_full()
+                .gap(px(6.0))
+                .child(self.column(Column::Old, beside.len(), scroll, cx))
+                .child(self.column(Column::New, beside.len(), scroll, cx))
+                .into_any_element(),
+            Shown::Lines { lines, widest, .. } => uniform_list(
+                "changed lines",
+                lines.len(),
+                cx.processor(|this, rows: Range<usize>, _, cx| this.line_rows(rows, cx)),
+            )
+            .with_width_from_item(Some(*widest))
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .track_scroll(scroll)
+            .size_full()
+            .into_any_element(),
+        }
+    }
+
     /// Lies over everything below the top bar, so that a click beside the panel closes it.
     pub(super) fn draw_changes(
         &self,
@@ -305,12 +452,19 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Div {
         let room = window.viewport_size();
-        let width = px(WIDTH).min(room.width - px(2.0 * MARGIN));
-        let height = px(HEIGHT).min(room.height - px(self.top() + MARGIN));
+        let look = self.changes_look;
+        let mut width = room.width - px(2.0 * MARGIN);
+        let mut height = room.height - px(self.top() + MARGIN);
+        if !look.is_large {
+            width = width.min(px(WIDTH));
+            height = height.min(px(HEIGHT));
+        }
         let files_width = if width < px(NARROW) {
             width * 0.36
-        } else {
+        } else if width <= px(WIDTH) {
             px(FILES)
+        } else {
+            px(FILES_LARGE)
         };
         let count = changes.files().len();
         let files = uniform_list(
@@ -320,19 +474,7 @@ impl Workbench {
         )
         .track_scroll(&changes.files_scroll)
         .size_full();
-        let lines = match &changes.lines {
-            Shown::Nothing(text) => nothing(text, colors),
-            Shown::Lines { lines, widest } => uniform_list(
-                "changed lines",
-                lines.len(),
-                cx.processor(|this, rows: Range<usize>, _, cx| this.line_rows(rows, cx)),
-            )
-            .with_width_from_item(Some(*widest))
-            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-            .track_scroll(&changes.lines_scroll)
-            .size_full()
-            .into_any_element(),
-        };
+        let lines = self.draw_lines(changes, colors, cx);
         let content = match &changes.found {
             Found::Nothing(text) => nothing(text, colors),
             Found::Files(_) => div()
@@ -367,12 +509,14 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &PreviousFile, _, cx| this.step_file(-1, cx)))
             .on_action(cx.listener(|this, _: &LinesDown, _, cx| this.page_lines(1.0, cx)))
             .on_action(cx.listener(|this, _: &LinesUp, _, cx| this.page_lines(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &ChangesBeside, _, cx| this.toggle_beside(cx)))
+            .on_action(cx.listener(|this, _: &ChangesLarge, _, cx| this.toggle_large(cx)))
             .on_action(cx.listener(|this, _: &ReadAgain, _, cx| this.look_for_changes(cx)))
             .top_0()
             .left((room.width - width) / 2.0)
             .w(width)
             .h(height)
-            .child(header(changes, colors, cx))
+            .child(header(changes, look, colors, cx))
             .child(div().flex_1().min_h_0().child(content))
             // The focus stays in the panel, so a screen reader would not tell the file.
             .child(
@@ -443,7 +587,7 @@ fn nothing(text: &SharedString, colors: Colors) -> AnyElement {
         .into_any_element()
 }
 
-fn header(changes: &Changes, colors: Colors, cx: &Context<Workbench>) -> Div {
+fn header(changes: &Changes, look: Look, colors: Colors, cx: &Context<Workbench>) -> Div {
     let (mut place, mut warning) = (String::new(), None);
     let (mut added, mut removed) = (0, 0);
     if let Found::Files(files) = &changes.found {
@@ -502,6 +646,26 @@ fn header(changes: &Changes, colors: Colors, cx: &Context<Workbench>) -> Div {
                     div()
                         .flex()
                         .flex_none()
+                        .child(
+                            switch(
+                                "beside",
+                                "columns-2",
+                                "Side by side (S)",
+                                look.is_beside,
+                                colors,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_beside(cx))),
+                        )
+                        .child(
+                            switch(
+                                "large",
+                                "maximize-2",
+                                "Full size (F)",
+                                look.is_large,
+                                colors,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_large(cx))),
+                        )
                         .child(
                             icon_button(
                                 "read again",
@@ -622,22 +786,51 @@ fn draw_file(file: &File, place: usize, is_chosen: bool, colors: Colors) -> Stat
         )
 }
 
-fn draw_line(line: &Line, colors: Colors) -> Div {
+/// A button that stays pressed.
+fn switch(
+    id: &'static str,
+    icon: &str,
+    label: &'static str,
+    is_on: bool,
+    colors: Colors,
+) -> Stateful<Div> {
+    icon_button(id, icon, 24.0, label, colors)
+        .aria_toggled(is_on.into())
+        .when(is_on, |button| button.bg(colors.accent.opacity(0.25)))
+}
+
+fn number(number: &SharedString, colors: Colors) -> Div {
+    div()
+        .flex_none()
+        .w(px(NUMBER))
+        .pr(px(6.0))
+        .text_right()
+        .text_color(colors.muted.opacity(0.7))
+        .child(number.clone())
+}
+
+fn row(numbers: Vec<Div>, line: &Line, colors: Colors) -> Div {
     let (sign, tint) = match line.kind {
         LineKind::Added => ("+", Some(colors.done)),
         LineKind::Removed => ("−", Some(colors.error)),
         _ => ("", None),
     };
     let is_text = !matches!(line.kind, LineKind::Hunk | LineKind::Note);
-    let number = |number: &SharedString| {
-        div()
-            .flex_none()
-            .w(px(52.0))
-            .pr(px(6.0))
-            .text_right()
-            .text_color(colors.muted.opacity(0.7))
-            .child(number.clone())
-    };
+    empty_row()
+        .when_some(tint, |row, tint| row.bg(tint.opacity(0.13)))
+        .when(!is_text, |row| row.text_color(colors.accent))
+        .children(numbers)
+        .child(
+            div()
+                .flex_none()
+                .w(px(SIGN))
+                .when_some(tint, |sign, tint| sign.text_color(tint))
+                .child(sign),
+        )
+        .child(div().flex_none().pr(px(12.0)).child(line.text.clone()))
+}
+
+fn empty_row() -> Div {
     div()
         .flex()
         .flex_none()
@@ -646,19 +839,24 @@ fn draw_line(line: &Line, colors: Colors) -> Div {
         .items_center()
         .whitespace_nowrap()
         .font_family(TERMINAL_FONT)
-        .text_size(px(12.0))
-        .when_some(tint, |row, tint| row.bg(tint.opacity(0.13)))
-        .when(!is_text, |row| row.text_color(colors.accent))
-        .child(number(&line.old))
-        .child(number(&line.new))
-        .child(
-            div()
-                .flex_none()
-                .w(px(16.0))
-                .when_some(tint, |sign, tint| sign.text_color(tint))
-                .child(sign),
-        )
-        .child(div().flex_none().pr(px(12.0)).child(line.text.clone()))
+        .text_size(px(TEXT))
+}
+
+fn draw_line(line: &Line, colors: Colors) -> Div {
+    let numbers = vec![number(&line.old, colors), number(&line.new, colors)];
+    row(numbers, line, colors)
+}
+
+/// A line in one of two columns, or the free place beside a line that the other file does not have.
+fn draw_half(line: Option<&Line>, column: Column, colors: Colors) -> Div {
+    let Some(line) = line else {
+        return empty_row().bg(colors.text.opacity(0.03));
+    };
+    let its_number = match column {
+        Column::Old => &line.old,
+        Column::New => &line.new,
+    };
+    row(vec![number(its_number, colors)], line, colors)
 }
 
 /// The keys of the panel.
@@ -674,5 +872,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("space", LinesDown, on),
         KeyBinding::new("shift-space", LinesUp, on),
         KeyBinding::new("f5", ReadAgain, on),
+        KeyBinding::new("s", ChangesBeside, on),
+        KeyBinding::new("f", ChangesLarge, on),
     ]);
 }

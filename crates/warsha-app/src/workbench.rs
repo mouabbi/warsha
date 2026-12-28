@@ -33,7 +33,7 @@ use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::program::Program;
 use warsha_session::shells::Shell;
 
-use self::changes::Changes;
+use self::changes::{Changes, Look};
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::names::Naming;
@@ -75,6 +75,8 @@ gpui_kit::actions!(
         TakeName,
         CancelName,
         CloseChanges,
+        ChangesBeside,
+        ChangesLarge,
         PreviousFile,
         NextFile,
         LinesUp,
@@ -136,6 +138,7 @@ pub struct Workbench {
     sidebar_width: f32,
     gallery: Option<Gallery>,
     changes: Option<Changes>,
+    changes_look: Look,
     palette: Option<Palette>,
     /// The agents on this PC, with their files.
     agents: Vec<(&'static Agent, PathBuf)>,
@@ -209,6 +212,7 @@ impl Workbench {
             sidebar_width: sidebar::WIDTH,
             gallery: None,
             changes: None,
+            changes_look: Look::default(),
             palette: None,
             agents: Vec::new(),
             shells: Vec::new(),
