@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Questions, such as before closing, look like the rest of Warsha and no longer like a white dialog of
+  Windows. Enter answers, Escape cancels, Tab goes to the other answer.
 - Ctrl+Shift+Q, or the menu of a workspace, closes a workspace with all its terminals. It asks first when
   a program is running, or when there are several terminals. The header above a terminal has the menu of the terminal too.
 - The settings have the font of the terminals: the common kinds of fonts on this PC whose

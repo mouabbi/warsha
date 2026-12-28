@@ -135,8 +135,6 @@ pub struct Workbench {
     target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
-    /// The question before closing the window is on the screen.
-    is_asking: bool,
 }
 
 impl Workbench {
@@ -200,7 +198,6 @@ impl Workbench {
             on_release: None,
             target: None,
             area: Rect::new(0.0, 0.0),
-            is_asking: false,
         }
     }
 
@@ -319,10 +316,13 @@ impl Workbench {
         if running == 0 {
             return true;
         }
-        if self.is_asking {
+        // A window that is minimized would hide the question.
+        if !window.is_window_active() {
+            window.activate_window();
+        }
+        if window.has_active_prompt() {
             return false;
         }
-        self.is_asking = true;
         let question = if running == 1 {
             format!("Close {APP_NAME}? 1 terminal is running.")
         } else {
@@ -337,10 +337,11 @@ impl Workbench {
         );
         cx.spawn_in(window, async move |this, cx| {
             let is_yes = matches!(answer.await, Ok(0));
-            let _ = this.update_in(cx, |this, window, _| {
-                this.is_asking = false;
+            let _ = this.update_in(cx, |this, window, cx| {
                 if is_yes {
                     window.remove_window();
+                } else {
+                    this.back_to_terminal(window, cx);
                 }
             });
         })
@@ -374,6 +375,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another question would take the place of the first one.
+        if window.has_active_prompt() {
+            return;
+        }
         let mut terminals = panes.iter().filter_map(|pane| self.terminals.get(pane));
         let is_running = terminals.any(|terminal| terminal.read(cx).is_running());
         if !is_running && panes.len() < 2 {
@@ -387,13 +392,14 @@ impl Workbench {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if matches!(answer.await, Ok(0)) {
-                let _ = this.update_in(cx, |this, window, cx| {
+            let is_yes = matches!(answer.await, Ok(0));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if is_yes {
                     this.close_all(&panes, window, cx);
-                    // Enter can still be down.
-                    this.skip_held_key(cx);
-                });
-            }
+                }
+                // The panel that had the focus before can be gone.
+                this.back_to_terminal(window, cx);
+            });
         })
         .detach();
     }
@@ -425,7 +431,9 @@ impl Workbench {
 
     /// Shows the workspace of this terminal too.
     fn focus(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.spaces.focus(pane)
+        // The keys belong to the question until it has its answer.
+        if !window.has_active_prompt()
+            && self.spaces.focus(pane)
             && let Some(terminal) = self.terminals.get(&pane)
         {
             let focus = terminal.read(cx).focus_handle(cx);
