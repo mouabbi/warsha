@@ -7196,6 +7196,7 @@ dependencies = [
  "async-channel",
  "gpui-kit",
  "warsha-core",
+ "warsha-services",
  "warsha-session",
  "warsha-term",
 ]

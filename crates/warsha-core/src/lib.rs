@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod changes;
 pub mod commands;
 pub mod document;
 pub mod edits;

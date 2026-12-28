@@ -21,6 +21,7 @@ pub enum Command {
     NextWaiting,
     Notifications,
     Find,
+    Changes,
     ToggleSidebar,
     FocusMode,
     LargerText,
@@ -31,7 +32,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::NewWorkspace,
         Self::RenameWorkspace,
         Self::SplitRight,
@@ -49,6 +50,7 @@ impl Command {
         Self::NextWaiting,
         Self::Notifications,
         Self::Find,
+        Self::Changes,
         Self::ToggleSidebar,
         Self::FocusMode,
         Self::LargerText,
@@ -77,6 +79,7 @@ impl Command {
             Self::NextWaiting => "Go to the terminal that waits for you the longest",
             Self::Notifications => "Show the terminals that wait for you",
             Self::Find => "Find in the output of this terminal",
+            Self::Changes => "Changes since the last commit",
             Self::ToggleSidebar => "Show or hide the sidebar",
             Self::FocusMode => "Focus mode: show only the terminals, or everything",
             Self::LargerText => "Larger text",
@@ -108,6 +111,7 @@ impl Command {
             Self::NextWaiting => "ctrl-shift-j",
             Self::Notifications => "ctrl-shift-a",
             Self::Find => "ctrl-shift-f",
+            Self::Changes => "ctrl-shift-g",
             Self::ToggleSidebar => "ctrl-shift-l",
             Self::FocusMode => "f11",
             Self::LargerText => "ctrl-=",
