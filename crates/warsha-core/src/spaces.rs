@@ -1,8 +1,12 @@
 //! The workspaces of a window: which terminals each one has, and which one is shown.
 
+use std::collections::BTreeMap;
+
 use crate::layout::{
     Divider, DividerId, DropZone, Layout, MAX_PANES, MIN_PANE, PaneId, Rect, Side,
 };
+
+use crate::workspace::Window;
 
 /// A layout of terminals. The sidebar shows it as one group.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +61,76 @@ impl Spaces {
         };
         spaces.add();
         spaces
+    }
+
+    /// What was open in this window, or one workspace with one pane. New panes get numbers from
+    /// `next` on.
+    pub fn open(window: &Window, next: PaneId) -> Self {
+        let numbers = window.workspaces.iter().filter_map(|w| w.number);
+        let last = numbers.filter(is_number).max().unwrap_or(0);
+        let mut spaces = Self {
+            list: Vec::new(),
+            shown: 0,
+            next_pane: next.0,
+            next_space: last + 1,
+        };
+        for (place, workspace) in window.workspaces.iter().enumerate() {
+            let panes = workspace.layout.panes();
+            // Another pane would be hidden by the one that is zoomed.
+            let active = (workspace.layout.zoomed())
+                .or(workspace.focus.filter(|pane| panes.contains(pane)))
+                .or(panes.first().copied());
+            let Some(active) = active else {
+                continue;
+            };
+            let is_free = |number: &u64| !spaces.list.iter().any(|space| space.number == *number);
+            let number = workspace.number.filter(is_number).filter(is_free);
+            let number = number.unwrap_or_else(|| {
+                spaces.next_space += 1;
+                spaces.next_space - 1
+            });
+            if place <= window.active {
+                spaces.shown = spaces.list.len();
+            }
+            spaces.list.push(Space {
+                number,
+                layout: workspace.layout.clone(),
+                active,
+            });
+        }
+        if spaces.list.is_empty() {
+            spaces.add();
+        }
+        spaces
+    }
+
+    /// Writes what is open into `window`, with the last folder of each pane. What the window
+    /// holds besides stays. Returns whether something changed.
+    pub fn keep_in(&self, window: &mut Window, folder: impl Fn(PaneId) -> Option<String>) -> bool {
+        let before = window.workspaces.clone();
+        let mut old = std::mem::take(&mut window.workspaces);
+        // A pane can have moved to another workspace.
+        let mut panes = BTreeMap::new();
+        for workspace in &mut old {
+            panes.append(&mut workspace.panes);
+        }
+        for space in &self.list {
+            let known = old.iter().position(|w| w.number == Some(space.number));
+            let mut workspace = known.map(|at| old.swap_remove(at)).unwrap_or_default();
+            workspace.number = Some(space.number);
+            workspace.layout = space.layout.clone();
+            workspace.focus = Some(space.active);
+            workspace.panes = (space.layout.panes().into_iter())
+                .map(|pane| {
+                    let mut kept = panes.remove(&pane).unwrap_or_default();
+                    kept.folder = folder(pane).or(kept.folder);
+                    (pane, kept)
+                })
+                .collect();
+            window.workspaces.push(workspace);
+        }
+        let is_moved = std::mem::replace(&mut window.active, self.shown) != self.shown;
+        is_moved || window.workspaces != before
     }
 
     pub fn list(&self) -> &[Space] {
@@ -269,6 +343,11 @@ impl Spaces {
         self.next_pane += 1;
         pane
     }
+}
+
+/// Whether a file can say this number of a workspace. There is always room for more above it.
+fn is_number(number: &u64) -> bool {
+    (1..1 << 53).contains(number)
 }
 
 /// The width of the sidebar, limited to 28% of the window, but never too narrow to read

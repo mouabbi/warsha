@@ -1,18 +1,25 @@
-//! What comes back at the next start: today the place of the window (SPEC.md, section 9).
+//! What comes back at the next start: the place of the window, the workspaces and the folders of
+//! their terminals (SPEC.md, sections 7 and 9). Programs do not run again by themselves.
+
+use std::fs::{File, TryLockError};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Bounds, DisplayId, Global, Pixels, PlatformDisplay, Window, WindowBounds};
 use gpui_kit::{point, px, size};
 use warsha_core::document::load;
-use warsha_core::layout::Rect;
+use warsha_core::layout::{PaneId, Rect};
 use warsha_core::place::{Place, Screen};
 use warsha_core::saver::Saver;
-use warsha_core::workspace::OpenWindows;
+use warsha_core::spaces::Spaces;
+use warsha_core::workspace::{self, OpenWindows};
 
 use crate::config::{self, Config};
 use crate::measure;
 
 /// The smallest window, in logical pixels.
 pub const SMALLEST: (f32, f32) = (480.0, 320.0);
+const LOCK_WAIT: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 struct Open {
@@ -20,12 +27,16 @@ struct Open {
     content: OpenWindows,
     /// Without it, nothing is saved.
     saver: Option<Saver<OpenWindows>>,
+    /// Held while this copy of the app runs.
+    lock: Option<File>,
 }
 
 impl Global for Open {}
 
 /// Reads the file at once, because the window needs its place. Call it after `config::init`.
-pub fn init(cx: &mut App) {
+/// `is_main` is false for a window with one certain program: it only looks where the window was.
+/// The same is true for a second copy of the app. Two would write over each other.
+pub fn init(is_main: bool, cx: &mut App) {
     let mut open = Open::default();
     // Measurements compare windows of the same size.
     let folder = config::folder().filter(|_| !measure::is_on());
@@ -36,8 +47,14 @@ pub fn init(cx: &mut App) {
             Config::report(&format!("{}: {problem}", path.display()), cx);
         }
         open.content = loaded.content;
+        let lock = if is_main { lock(&path) } else { Lock::Taken };
+        if matches!(lock, Lock::Taken) {
+            for window in &mut open.content.windows {
+                window.workspaces.clear();
+            }
+        }
         // The message above says when nothing is saved.
-        if !loaded.file.is_read_only() {
+        if !loaded.file.is_read_only() && !matches!(lock, Lock::Taken) {
             let tell = Config::reporter(cx);
             let saver = Saver::new(loaded.file, move |error| {
                 tell(format!("The place of the window is not saved: {error}."));
@@ -50,14 +67,89 @@ pub fn init(cx: &mut App) {
                 }
             }
         }
+        if let Lock::Ours(lock) = lock {
+            open.lock = Some(lock);
+        }
     }
     cx.set_global(open);
     cx.on_app_quit(|cx| {
         // This waits until the last change is written.
-        drop(cx.global_mut::<Open>().saver.take());
+        let open = cx.global_mut::<Open>();
+        drop(open.saver.take());
+        drop(open.lock.take());
         async {}
     })
     .detach();
+}
+
+enum Lock {
+    Ours(File),
+    /// Another copy of the app runs.
+    Taken,
+    /// Some network drives have no locks. Then the last copy that saves wins.
+    None,
+}
+
+fn lock(path: &Path) -> Lock {
+    let path = path.with_extension("running");
+    if let Some(folder) = path.parent() {
+        // Without the folder, opening the file fails below.
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let mut options = File::options();
+    let file = options.create(true).truncate(false).write(true).open(&path);
+    let Ok(file) = file else {
+        return Lock::None;
+    };
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Lock::Ours(file),
+            // One that was just closed can still be saving.
+            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(TryLockError::WouldBlock) => return Lock::Taken,
+            Err(TryLockError::Error(_)) => return Lock::None,
+        }
+    }
+}
+
+/// The workspaces of the last time, or a new one.
+pub fn spaces(cx: &App) -> Spaces {
+    let content = &cx.global::<Open>().content;
+    let window = content.windows.first().cloned().unwrap_or_default();
+    Spaces::open(&window, content.next_pane())
+}
+
+/// The last folder of a terminal that comes back.
+pub fn folder(pane: PaneId, cx: &App) -> Option<String> {
+    let window = cx.global::<Open>().content.windows.first()?;
+    let pane = window.workspaces.iter().find_map(|w| w.panes.get(&pane))?;
+    pane.folder.clone()
+}
+
+/// Called at each picture. Saves only what changed.
+pub fn keep_spaces(spaces: &Spaces, folder: impl Fn(PaneId) -> Option<String>, cx: &mut App) {
+    let open = cx.global::<Open>();
+    if open.saver.is_none() {
+        return;
+    }
+    let mut window = open.content.windows.first().cloned().unwrap_or_default();
+    if spaces.keep_in(&mut window, folder) {
+        keep(window, cx);
+    }
+}
+
+fn keep(window: workspace::Window, cx: &mut App) {
+    let open = cx.global_mut::<Open>();
+    match open.content.windows.first_mut() {
+        Some(first) => *first = window,
+        None => open.content.windows.push(window),
+    }
+    if let Some(saver) = &open.saver {
+        saver.save(open.content.clone());
+    }
 }
 
 /// Where the window was the last time, on a screen that is still there.
@@ -99,17 +191,11 @@ pub fn keep_place(window: &Window, cx: &mut App) {
         &screen(display.as_ref()),
         maximized,
     );
-    let open = cx.global_mut::<Open>();
-    let windows = &mut open.content.windows;
-    if windows.is_empty() {
-        windows.push(Default::default());
-    }
-    if windows[0].place.as_ref() == Some(&place) {
-        return;
-    }
-    windows[0].place = Some(place);
-    if let Some(saver) = &open.saver {
-        saver.save(open.content.clone());
+    let windows = &cx.global::<Open>().content.windows;
+    let mut window = windows.first().cloned().unwrap_or_default();
+    if window.place.as_ref() != Some(&place) {
+        window.place = Some(place);
+        keep(window, cx);
     }
 }
 

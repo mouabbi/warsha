@@ -40,6 +40,9 @@ pub struct Window {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    /// Its name until the user gives one is "Workspace" and this number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
     /// The name given by the user.
     pub name: Option<String>,
     pub layout: Layout,

@@ -11,13 +11,14 @@ use crate::workbench::Workbench;
 use crate::{config, open, ui};
 
 pub fn run() {
-    let first = program(std::env::args().skip(1).collect());
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    let first = (!arguments.is_empty()).then(|| program(arguments));
     gpui_kit::application()
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             config::init(cx);
-            open::init(cx);
+            open::init(first.is_none(), cx);
             ui::init(cx);
             crate::terminal::init(cx);
             crate::workbench::init(cx);

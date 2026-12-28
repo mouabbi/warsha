@@ -6,9 +6,10 @@ mod select;
 use std::fs::File;
 use std::io::Write as _;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,6 +18,7 @@ use gpui_kit::{
     Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task, UTF16Selection, Window,
     div,
 };
+use warsha_core::paths::local_folder;
 use warsha_core::settings::CursorShape;
 use warsha_core::theme::Theme;
 use warsha_core::titles;
@@ -25,6 +27,7 @@ use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::{CursorKind, Palette};
 use warsha_term::keys::{self, Key, Mods, Wheel};
 use warsha_term::record;
+use warsha_term::status::StatusEvent;
 
 use crate::config::Config;
 use crate::measure;
@@ -35,6 +38,8 @@ use select::{Reporting, Selecting};
 const HISTORY: usize = 10_000;
 /// How much output is read at once.
 const PIECE: usize = 4096;
+/// How long to look for the folder of a terminal that comes back.
+const FOLDER_WAIT: Duration = Duration::from_secs(3);
 const CONTEXT: &str = "Terminal";
 
 /// The component library uses these keys to move between fields and to copy. Here they belong to
@@ -48,9 +53,13 @@ pub struct Terminal {
     engine: Arc<Mutex<Engine>>,
     /// Waits for the first picture, when the size is known.
     program: Option<Program>,
+    /// Waits until its folder was found.
+    waiting: Option<Program>,
     /// The name of the program, and the title that it gave itself.
     name: String,
     title: Arc<Mutex<Option<String>>>,
+    /// The last folder that the program reported, if a terminal can start in it.
+    folder: Arc<Mutex<Option<String>>>,
     /// The title in the last picture of the window.
     shown_title: Option<String>,
     /// Whether it was drawn since the last news. A hidden one is not.
@@ -101,11 +110,13 @@ impl Terminal {
             engine: Arc::new(Mutex::new(engine)),
             name: program.program.clone(),
             title: Arc::default(),
+            folder: Arc::default(),
             shown_title: None,
             is_drawn: true,
             skips_held_key: false,
             has_ended: Arc::default(),
             program: Some(program),
+            waiting: None,
             local: None,
             wake,
             focus,
@@ -119,6 +130,52 @@ impl Terminal {
             record: Arc::default(),
             began: Instant::now(),
         }
+    }
+
+    /// Like [`Self::new`], in the folder where it was the last time. If that is gone, it starts in
+    /// the usual one, and the folder is kept for the next time: a drive can come back.
+    pub fn again(
+        program: Program,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(program, window, cx);
+        let Some(folder) = folder.as_deref().and_then(local_folder) else {
+            return this;
+        };
+        this.folder = Arc::new(Mutex::new(Some(folder.clone())));
+        this.waiting = this.program.take();
+        let looks = cx.background_executor().spawn(async move {
+            // A drive that sleeps or is in the network can take long.
+            let folder = PathBuf::from(folder);
+            folder.is_dir().then_some(folder)
+        });
+        cx.spawn(async move |this, cx| {
+            let folder = looks.await;
+            let _ = this.update(cx, |this, cx| this.start_in(folder, cx));
+        })
+        .detach();
+        let waits = cx.background_executor().timer(FOLDER_WAIT);
+        cx.spawn(async move |this, cx| {
+            waits.await;
+            let _ = this.update(cx, |this, cx| this.start_in(None, cx));
+        })
+        .detach();
+        this
+    }
+
+    /// Only the first call counts.
+    fn start_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(mut program) = self.waiting.take() {
+            program.folder = folder.or(program.folder);
+            self.program = Some(program);
+            cx.notify();
+        }
+    }
+
+    pub fn folder(&self) -> Option<String> {
+        lock(&self.folder).clone()
     }
 
     /// Asks for a new picture. GPUI draws once for all calls before the next frame. A hidden
@@ -185,6 +242,7 @@ impl Terminal {
         let wake = self.wake.clone();
         let (record, began) = (Arc::clone(&self.record), self.began);
         let (title, has_ended) = (Arc::clone(&self.title), Arc::clone(&self.has_ended));
+        let folder = Arc::clone(&self.folder);
         // In place of the program. Its first output could cover the message otherwise, and the user
         // would believe that it is recorded.
         if let Some(problem) = lock(&record).open() {
@@ -217,7 +275,8 @@ impl Terminal {
                 .flat_map(|piece| read(&engine, &wake, piece))
                 .collect();
             lock(&record).write(began, &happened);
-            if keep_title(&title, &happened) {
+            // Both at once, as `||` would leave out the second.
+            if keep_title(&title, &happened) | keep_folder(&folder, &happened) {
                 let _ = wake.try_send(());
             }
             replies(happened)
@@ -253,6 +312,7 @@ impl Terminal {
                     let happened = this.engine().show_held();
                     lock(&this.record).write(this.began, &happened);
                     keep_title(&this.title, &happened);
+                    keep_folder(&this.folder, &happened);
                     this.send(replies(happened));
                 }
                 cx.notify();
@@ -595,6 +655,24 @@ fn keep_title(title: &Mutex<Option<String>>, happened: &[Happened]) -> bool {
         lock(title).clone_from(new);
     }
     last.is_some()
+}
+
+/// Returns whether there was a new folder. One on another computer is of no use here.
+fn keep_folder(folder: &Mutex<Option<String>>, happened: &[Happened]) -> bool {
+    let is_here = |host: &Option<String>| match host.as_deref() {
+        None | Some("" | "localhost") => true,
+        Some(host) => std::env::var("COMPUTERNAME").is_ok_and(|us| host.eq_ignore_ascii_case(&us)),
+    };
+    let last = happened.iter().rev().find_map(|happened| match happened {
+        Happened::Status(StatusEvent::Folder(new)) if is_here(&new.host) => local_folder(&new.path),
+        _ => None,
+    });
+    let mut folder = lock(folder);
+    let is_new = last.is_some() && *folder != last;
+    if is_new {
+        *folder = last;
+    }
+    is_new
 }
 
 /// The answers of the terminal. Status and the bell get their place with the interface.

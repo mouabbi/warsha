@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The workspaces and their terminals come back at the next start, also after a power cut. Shells start
+  again when their workspace is shown, in the last folder that they reported. Nothing else runs again.
 - More than 1300 themes of the iTerm2 collection, beside the nine of Govi. The settings (Ctrl+,) find
   them by name and show only light or dark ones. The command palette finds them too.
 - The window opens where it was closed, with the same size. A window at the
