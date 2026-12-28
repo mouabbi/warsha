@@ -11,7 +11,7 @@ use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
 
-use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
+use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, Workbench};
 use crate::ui::{Colors, floating, icon};
 
 pub const CONTEXT: &str = "Palette";
@@ -326,7 +326,7 @@ impl Workbench {
         // A click beside the palette closes it. The top bar stays free, to move and close the window.
         let beside = div()
             .absolute()
-            .top(px(TOP_BAR))
+            .top(px(self.top()))
             .bottom_0()
             .left_0()
             .right_0()

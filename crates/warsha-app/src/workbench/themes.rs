@@ -14,8 +14,7 @@ use warsha_core::theme::{self, Kind, Rgb, Theme};
 
 use super::text::{choice, choices};
 use super::{
-    CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, TakeTheme, ThemeAbove, ThemeBelow,
-    Workbench,
+    CloseThemes, MARGIN, NextTheme, PreviousTheme, TakeTheme, ThemeAbove, ThemeBelow, Workbench,
 };
 use crate::config::Config;
 use crate::ui::{self, Colors, TERMINAL_FONT, floating, icon, icon_button};
@@ -197,7 +196,7 @@ impl Workbench {
         };
         let name = Config::theme(cx).name;
         let rows = gallery.found.len().div_ceil(COLUMNS);
-        let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
+        let room = window.viewport_size().height - px(self.top() + MARGIN);
         let list = uniform_list(
             "themes",
             rows,
@@ -299,7 +298,7 @@ impl Workbench {
         // The top bar stays free, to move and close the window.
         div()
             .absolute()
-            .top(px(TOP_BAR))
+            .top(px(self.top()))
             .bottom_0()
             .left_0()
             .right_0()

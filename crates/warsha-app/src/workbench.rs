@@ -177,6 +177,15 @@ impl Workbench {
         }
     }
 
+    /// Where the terminals begin.
+    fn top(&self) -> f32 {
+        if self.is_focus_mode {
+            FOCUS_BAR
+        } else {
+            TOP_BAR
+        }
+    }
+
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         // After another action, Enter that goes up belongs to that one.
         self.on_release = None;
@@ -542,11 +551,6 @@ impl Render for Workbench {
         let length = |all: gpui_kit::Pixels, less: f32| f64::from((f32::from(all) - less).max(1.0));
         let sidebar_width = sidebar_width(self.sidebar_width, size.width.into());
         let has_sidebar = self.has_sidebar && !self.is_focus_mode;
-        let top_bar = if self.is_focus_mode {
-            FOCUS_BAR
-        } else {
-            TOP_BAR
-        };
         let beside = if has_sidebar {
             sidebar_width + sidebar::GAP
         } else {
@@ -554,7 +558,7 @@ impl Render for Workbench {
         };
         self.area = Rect::new(
             length(size.width, 2.0 * MARGIN + beside),
-            length(size.height, top_bar + MARGIN),
+            length(size.height, self.top() + MARGIN),
         );
         // A click can have moved the focus.
         let panes = self.spaces.shown().map(|space| space.layout.panes());
@@ -739,6 +743,8 @@ fn focus_bar(colors: Colors, cx: &mut Context<Workbench>) -> Div {
                 .id("leave focus mode")
                 .role(Role::Button)
                 .aria_label("Leave focus mode")
+                // Otherwise Windows takes the click to move the window.
+                .occlude()
                 .relative()
                 .flex()
                 .items_center()
