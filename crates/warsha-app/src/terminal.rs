@@ -5,6 +5,7 @@ mod element;
 use std::fs::File;
 use std::io::Write as _;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -15,6 +16,7 @@ use gpui_kit::{
     UTF16Selection, Window, div,
 };
 use warsha_core::theme::{DEFAULT_THEME, preset};
+use warsha_core::titles;
 use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
@@ -41,6 +43,10 @@ pub struct Terminal {
     engine: Arc<Mutex<Engine>>,
     /// Waits for the first picture, when the size is known.
     program: Option<Program>,
+    /// The name of the program, and the title that it gave itself.
+    name: String,
+    title: Arc<Mutex<Option<String>>>,
+    has_ended: Arc<AtomicBool>,
     local: Option<Local>,
     /// Tells the window that there is something new. One message is enough for any amount.
     wake: async_channel::Sender<()>,
@@ -80,6 +86,9 @@ impl Terminal {
         window.focus(&focus, cx);
         Self {
             engine: Arc::new(Mutex::new(engine)),
+            name: program.program.clone(),
+            title: Arc::default(),
+            has_ended: Arc::default(),
             program: Some(program),
             local: None,
             wake,
@@ -92,6 +101,15 @@ impl Terminal {
             record: Arc::default(),
             began: Instant::now(),
         }
+    }
+
+    pub fn title(&self) -> String {
+        titles::title(lock(&self.title).as_deref(), &self.name)
+    }
+
+    /// Whether closing it would end a program.
+    pub fn is_running(&self) -> bool {
+        self.local.is_some() && !self.has_ended.load(Ordering::Relaxed)
     }
 
     fn engine(&self) -> MutexGuard<'_, Engine> {
@@ -119,6 +137,7 @@ impl Terminal {
         let engine = Arc::clone(&self.engine);
         let wake = self.wake.clone();
         let (record, began) = (Arc::clone(&self.record), self.began);
+        let (title, has_ended) = (Arc::clone(&self.title), Arc::clone(&self.has_ended));
         // In place of the program. Its first output could cover the message otherwise, and the user
         // would believe that it is recorded.
         if let Some(problem) = lock(&record).open() {
@@ -128,7 +147,10 @@ impl Terminal {
         let started = Local::start(program, size, move |event| {
             match event {
                 Event::Output(_) => measure::output(),
-                Event::Ended(_) => measure::ended(),
+                Event::Ended(_) => {
+                    has_ended.store(true, Ordering::Relaxed);
+                    measure::ended();
+                }
             }
             let text;
             let output = match event {
@@ -148,6 +170,9 @@ impl Terminal {
                 .flat_map(|piece| read(&engine, &wake, piece))
                 .collect();
             lock(&record).write(began, &happened);
+            if keep_title(&title, &happened) {
+                let _ = wake.try_send(());
+            }
             replies(happened)
         });
         match started {
@@ -180,6 +205,7 @@ impl Terminal {
                 if is_over {
                     let happened = this.engine().show_held();
                     lock(&this.record).write(this.began, &happened);
+                    keep_title(&this.title, &happened);
                     this.send(replies(happened));
                 }
                 cx.notify();
@@ -439,8 +465,13 @@ const MOST_NOTES: usize = 20_000;
 
 impl Record {
     /// Opens a new file, never one that has something in it. Returns what to tell the user.
+    /// Only the first terminal has a record.
     fn open(&mut self) -> Option<String> {
+        static HAS_RECORD: AtomicBool = AtomicBool::new(false);
         let path = std::env::var_os("WARSHA_RECORD")?;
+        if HAS_RECORD.swap(true, Ordering::Relaxed) {
+            return None;
+        }
         match File::create_new(&path) {
             Ok(file) => {
                 self.file = Some(file);
@@ -469,8 +500,8 @@ impl Record {
     }
 }
 
-fn lock(record: &Mutex<Record>) -> MutexGuard<'_, Record> {
-    record.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) -> Vec<Happened> {
@@ -486,7 +517,19 @@ fn read(engine: &Mutex<Engine>, wake: &async_channel::Sender<()>, piece: &[u8]) 
     happened
 }
 
-/// The answers of the terminal. Status, titles and the bell get their place with the interface.
+/// Returns whether there was a new title.
+fn keep_title(title: &Mutex<Option<String>>, happened: &[Happened]) -> bool {
+    let last = happened.iter().rev().find_map(|happened| match happened {
+        Happened::Title(title) => Some(title),
+        _ => None,
+    });
+    if let Some(new) = last {
+        lock(title).clone_from(new);
+    }
+    last.is_some()
+}
+
+/// The answers of the terminal. Status and the bell get their place with the interface.
 fn replies(happened: Vec<Happened>) -> Vec<u8> {
     let replies = happened.into_iter().filter_map(|happened| match happened {
         Happened::Reply(bytes) => Some(bytes),

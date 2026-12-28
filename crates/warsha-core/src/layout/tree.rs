@@ -51,6 +51,13 @@ pub struct DividerId {
     between: (PaneId, PaneId),
 }
 
+impl DividerId {
+    /// The two panes that name it.
+    pub fn panes(self) -> [PaneId; 2] {
+        [self.between.0, self.between.1]
+    }
+}
+
 /// The line between the two parts of a split.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Divider {

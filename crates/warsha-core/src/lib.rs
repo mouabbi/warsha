@@ -8,6 +8,7 @@ pub mod paths;
 pub mod saver;
 pub mod settings;
 pub mod theme;
+pub mod titles;
 pub mod workspace;
 
 /// The product name shown to users. Everything the running app shows or creates takes it from

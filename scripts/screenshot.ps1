@@ -52,6 +52,14 @@ $next = 'next.txt'
 Remove-Item $next -ErrorAction Ignore
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content $next once~")
 Start-Sleep -Seconds 3
+# A second terminal beside the first one takes the focus and runs something.
+$split = 'split.txt'
+Remove-Item $split -ErrorAction Ignore
+[System.Windows.Forms.SendKeys]::SendWait('^+d')
+Start-Sleep -Seconds 6
+$place = (Join-Path (Get-Location) $split)
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' beside~")
+Start-Sleep -Seconds 3
 $process.Refresh()
 if ($process.HasExited) {
     Get-Content 'warsha-errors.txt' | Write-Output
@@ -74,9 +82,14 @@ foreach ($x in 0..99) { foreach ($y in 0..69) {
  } }
 $graphics.Dispose(); $image.Dispose()
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+# Programs run, so it asks. Enter means yes.
+Start-Sleep -Seconds 3
+$process.Refresh()
+if ($process.HasExited) { throw 'The window closed without a question while programs ran.' }
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 if (-not $process.WaitForExit(10000)) {
     Stop-Process -Id $process.Id
-    throw 'Alt+F4 did not close the program.'
+    throw 'Alt+F4 and then Enter did not close the program.'
 }
 if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode) when it was closed." }
 Start-Sleep -Seconds 3
@@ -88,6 +101,7 @@ if (-not $hasLayout) { throw 'The keyboard for the accent test is missing.' }
 $accent = Get-Content $typed -ErrorAction Ignore
 if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
 if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
+if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

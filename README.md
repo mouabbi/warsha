@@ -10,7 +10,7 @@ written in Rust. It brings the interface and features of
 and adds SSH sessions that keep running when you leave and file paste into
 remote sessions. "Warsha" means "workshop" in Arabic.
 
-> **Status:** early development. The window shows one terminal, and that is all.
+> **Status:** early development. The window shows terminals side by side.
 > It runs on GitHub's Windows machines, but nobody has tested it on a real PC
 > yet, so there is no download. The features below are the plan, and
 > [TASKS.md](TASKS.md) shows what is done.
