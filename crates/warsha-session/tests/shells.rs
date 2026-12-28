@@ -93,7 +93,8 @@ fn a_linux_starts_in_its_own_home_only_without_a_folder() {
         program.expect("a path that is Unicode")
     };
     let there = start(Some("/work"));
-    assert_eq!(there.program, WSL);
+    // Windows writes the same path with other separators.
+    assert_eq!(Path::new(&there.program), Path::new(WSL));
     assert_eq!(there.arguments, ["--distribution", "Ubuntu"]);
     assert_eq!(there.folder, Some("/work".into()));
     assert_eq!(there.environment, usual.environment);
