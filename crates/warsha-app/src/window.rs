@@ -10,13 +10,14 @@ use crate::ui;
 use crate::workbench::Workbench;
 
 pub fn run() {
-    let program = program(std::env::args().skip(1).collect());
+    let first = program(std::env::args().skip(1).collect());
     gpui_kit::application()
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             ui::init(cx);
             crate::terminal::init(cx);
+            crate::workbench::init(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some(APP_NAME.into()),
@@ -29,7 +30,7 @@ pub fn run() {
                 ..Default::default()
             };
             let window = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Workbench::new(program, window, cx))
+                cx.new(|cx| Workbench::new(first, program(Vec::new()), window, cx))
             });
             cx.spawn(async move |_| {
                 // Without a window nothing would ever end the program.

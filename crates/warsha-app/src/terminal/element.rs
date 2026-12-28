@@ -16,7 +16,8 @@ use super::Terminal;
 use crate::measure;
 
 const FONT_SIZE: f32 = 14.0;
-const PADDING: f32 = 8.0;
+/// Around the cells, as in SPEC.md, section 5.1.
+const PADDING: f32 = 14.0;
 /// The first one that is installed. Windows 10 does not always have the first.
 const FONTS: [&str; 2] = ["Cascadia Mono", "Consolas"];
 
@@ -78,6 +79,12 @@ impl Grid {
         self.font = Some(font);
         self.scale = scale;
         self.rows.clear();
+    }
+
+    /// The nearest whole pixels of the screen, so that letters and box lines stay sharp.
+    fn whole(&self, place: Point<Pixels>) -> Point<Pixels> {
+        let scale = self.scale.max(0.1);
+        place.map(|length| px((f32::from(length) * scale).round() / scale))
     }
 
     fn place(&self, col: u16, row: u16) -> Point<Pixels> {
@@ -208,7 +215,9 @@ impl Element for TerminalElement {
         let began = Instant::now();
         let mut picture = self.terminal.update(cx, |terminal, cx| {
             terminal.grid.measure(window);
-            terminal.grid.origin = bounds.origin + point(px(PADDING), px(PADDING));
+            terminal.grid.origin = terminal
+                .grid
+                .whole(bounds.origin + point(px(PADDING), px(PADDING)));
             terminal.fit(cells(bounds, &terminal.grid));
             let frame = terminal.engine().frame();
             terminal.show_held_later(cx);

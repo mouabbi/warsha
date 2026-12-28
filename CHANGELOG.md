@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Several terminals side by side: split, close, zoom, drag the line between them, and move with
+  Alt and the arrows. Each has a header with its title.
 - Window without the Windows title bar: round buttons at the left and our own top bar.
 - The terminal is dark by default (Graphite). It was white, as Govi's first theme.
 - `just bench` measures size, start, memory, idle use, typing and printing, next to Windows Terminal.

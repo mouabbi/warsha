@@ -2,9 +2,13 @@
 
 use std::borrow::Cow;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AssetSource, Global, Hsla, Result, SharedString, Svg, px, rgb, svg};
+use gpui_kit::{
+    App, AssetSource, Div, ElementId, Global, Hsla, Result, Role, SharedString, Stateful, Svg, div,
+    px, rgb, svg,
+};
 use warsha_core::theme::{self, ChromeMode, ChromePalette, Rgb};
 
 /// The interface colours of the theme (SPEC.md, section 5.3).
@@ -13,6 +17,10 @@ pub struct Colors {
     pub canvas: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
+    pub line: Hsla,
+    pub accent: Hsla,
+    /// The colour of a terminal in lists and headers.
+    pub shell: Hsla,
 }
 
 impl Global for Colors {}
@@ -36,6 +44,9 @@ pub fn init(cx: &mut App) {
         canvas: hsla(chrome.canvas),
         text: hsla(chrome.foreground),
         muted: hsla(chrome.secondary),
+        line: hsla(chrome.separator),
+        accent: hsla(chrome.accent(theme)),
+        shell: hsla(theme.palette[2]),
     };
     cx.set_global(colors);
     let mode = if chrome.dark {
@@ -57,7 +68,7 @@ fn hsla(color: Rgb) -> Hsla {
     rgb(color.value()).into()
 }
 
-gpui_kit::assets::icon_assets!(Icons, [Maximize2, Minus, X]);
+gpui_kit::assets::icon_assets!(Icons, [Columns2, Maximize2, Minimize2, Minus, Rows2, X]);
 
 /// Our icons, and those of the component library.
 pub struct Assets;
@@ -84,4 +95,42 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .flex_none()
         .size(px(size))
         .text_color(color)
+}
+
+/// Holds buttons that belong together.
+pub fn button_group(colors: Colors) -> Div {
+    div()
+        .occlude()
+        .flex()
+        .items_center()
+        .h(px(34.0))
+        .px(px(3.0))
+        .rounded_full()
+        .border_1()
+        .border_color(colors.text.opacity(0.10))
+        .bg(colors.text.opacity(0.05))
+}
+
+/// A button with only an icon. `label` is its tooltip and what a screen reader says.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    size: f32,
+    label: &'static str,
+    colors: Colors,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(7.0))
+        .hover(|style| style.bg(colors.text.opacity(0.09)))
+        .active(|style| style.bg(colors.text.opacity(0.14)))
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .child(icon(name, size * 0.54, colors.text.opacity(0.8)))
 }
