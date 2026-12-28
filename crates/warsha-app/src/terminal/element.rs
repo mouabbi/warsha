@@ -22,6 +22,8 @@ const FONTS: [&str; 3] = [ui::TERMINAL_FONT, "Cascadia Mono", "Consolas"];
 const LAST: &str = FONTS[2];
 /// How much of the accent lies behind selected text.
 const SELECTION: f32 = 0.35;
+/// And behind all places of the text that the user searches for.
+const FOUND: f32 = 0.2;
 
 /// What the settings say about text.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -341,8 +343,8 @@ impl Element for TerminalElement {
             terminal.show_held_later(cx);
             terminal.grid.shape_rows(&frame, window);
             let is_focused = terminal.focus.is_focused(window) && window.is_window_active();
-            let selection = ui::Colors::get(cx).accent.opacity(SELECTION);
-            picture(terminal, &frame, bounds, is_focused, selection, window)
+            let accent = ui::Colors::get(cx).accent;
+            picture(terminal, &frame, bounds, is_focused, accent, window)
         });
         picture.began = Some(began);
         picture
@@ -402,7 +404,7 @@ fn picture(
     frame: &Frame,
     bounds: Bounds<Pixels>,
     is_focused: bool,
-    selection: Hsla,
+    accent: Hsla,
     window: &mut Window,
 ) -> Picture {
     let mut picture = Picture::default();
@@ -423,11 +425,11 @@ fn picture(
             }
         }
     }
-    for selected in &frame.selected {
-        let area = terminal
-            .grid
-            .area(selected.col, selected.row, selected.cells);
-        picture.blocks.push(fill(area, selection));
+    let found = frame.found.iter().map(|cells| (cells, FOUND));
+    let selected = frame.selected.iter().map(|cells| (cells, SELECTION));
+    for (cells, part) in found.chain(selected) {
+        let area = terminal.grid.area(cells.col, cells.row, cells.cells);
+        picture.blocks.push(fill(area, accent.opacity(part)));
     }
     let Some(cursor) = frame.cursor else {
         return picture;

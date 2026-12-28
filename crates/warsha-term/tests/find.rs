@@ -1,0 +1,129 @@
+use proptest::prelude::*;
+use warsha_term::engine::{Engine, Size};
+use warsha_term::find::{Found, MOST};
+use warsha_term::frame::Palette;
+use warsha_term::select::Selected;
+
+fn engine(cols: u16, rows: u16, output: &str) -> Engine {
+    let palette = Palette {
+        foreground: 0xffffff,
+        background: 0,
+        cursor: 0xffffff,
+        ansi: [0; 16],
+        keep_readable: false,
+    };
+    let size = Size {
+        cols,
+        rows,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut engine = Engine::new(size, 2000, palette);
+    engine.feed(output.as_bytes());
+    engine
+}
+
+fn at(place: usize, count: usize) -> Found {
+    Found { place, count }
+}
+
+fn cells(row: u16, col: u16, cells: u16) -> Selected {
+    Selected { row, col, cells }
+}
+
+#[test]
+fn it_goes_from_the_newest_place_up_and_around() {
+    let mut engine = engine(20, 2, "error 1\r\nfine\r\nerror 2\r\nfine\r\nerror 3");
+    assert_eq!(engine.find("error"), at(1, 3));
+    assert_eq!(engine.frame().selected, [cells(1, 0, 5)]);
+    assert_eq!(engine.find_next(true), at(2, 3));
+    let frame = engine.frame();
+    assert_eq!(frame.selected, [cells(0, 0, 5)], "it scrolls there");
+    assert_eq!(frame.found, [cells(0, 0, 5)]);
+    assert_eq!(engine.find_next(true), at(3, 3));
+    assert_eq!(engine.find_next(true), at(1, 3));
+    assert_eq!(engine.find_next(false), at(3, 3));
+    assert_eq!(engine.find_next(false), at(2, 3));
+    assert_eq!(engine.selected_text().as_deref(), Some("error"));
+}
+
+#[test]
+fn typing_on_keeps_the_place_when_it_still_fits() {
+    let mut engine = engine(20, 5, "foot\r\nfool\r\nfog");
+    assert_eq!(engine.find("fo"), at(1, 3));
+    assert_eq!(engine.find_next(true), at(2, 3));
+    assert_eq!(engine.find("foo"), at(1, 2));
+    assert_eq!(engine.frame().selected, [cells(1, 0, 3)]);
+    assert_eq!(engine.find("foot"), at(1, 1));
+    assert_eq!(engine.find("foots"), at(0, 0));
+    assert!(engine.frame().selected.is_empty());
+    assert!(engine.frame().found.is_empty());
+    assert_eq!(engine.find(""), at(0, 0));
+}
+
+#[test]
+fn signs_mean_themselves_and_large_letters_count_when_typed() {
+    let mut engine = engine(40, 3, "a.b (x|y) C:\\Work [1] ^$ \u{e9}t\u{e9} a-b axb");
+    for text in [
+        "a.b",
+        "(x|y)",
+        "c:\\work",
+        "[1]",
+        "^$",
+        "\u{e9}t\u{e9}",
+        "a-b",
+    ] {
+        assert_eq!(engine.find(text), at(1, 1), "{text}");
+    }
+    assert_eq!(engine.find("C:\\WORK"), at(0, 0));
+}
+
+#[test]
+fn it_finds_text_over_the_end_of_a_row() {
+    let mut engine = engine(10, 3, "12345678 needle 90");
+    assert_eq!(engine.find("needle"), at(1, 1));
+    assert_eq!(engine.frame().found, [cells(0, 9, 1), cells(1, 0, 5)]);
+    // Also when it begins above the picture.
+    engine.feed(b"\r\n\r\n");
+    engine.scroll_to_end();
+    assert_eq!(engine.frame().found, [cells(0, 0, 5)]);
+}
+
+#[test]
+fn it_ends_with_the_place_selected() {
+    let mut engine = engine(20, 3, "one two one");
+    engine.find("one");
+    engine.end_find();
+    let frame = engine.frame();
+    assert!(frame.found.is_empty());
+    assert_eq!(frame.selected, [cells(0, 8, 3)]);
+}
+
+#[test]
+fn many_places_are_counted_to_a_limit() {
+    let mut engine = engine(20, 3, &"x x x\r\n".repeat(600));
+    assert_eq!(engine.find("x"), at(1, MOST));
+}
+
+proptest! {
+    #[test]
+    fn no_output_and_no_text_can_break_it(
+        steps in proptest::collection::vec(
+            (0..5u8, "(\\PC|a|漢|ab|\r\n|\t|\x1b\\[[0-9]?[ABCDHJKLMPSTX@]|\x1b\\[[23];4r){0,12}"),
+            1..30,
+        )
+    ) {
+        let mut engine = engine(12, 4, "");
+        for (step, text) in steps {
+            match step {
+                0 | 1 => { engine.feed(text.as_bytes()); }
+                2 => { engine.find(&text); }
+                3 => { engine.find_next(text.len() % 2 == 0); }
+                _ => engine.scroll(text.len() as i32 - 5),
+            }
+            for place in engine.frame().found {
+                prop_assert!(place.row < 4 && place.col + place.cells <= 12);
+            }
+        }
+    }
+}

@@ -211,6 +211,8 @@ pub struct Frame {
     pub cursor: Option<Cursor>,
     /// What the user selected.
     pub selected: Vec<Selected>,
+    /// Where the text is that the user searches for.
+    pub found: Vec<Selected>,
 }
 
 /// Keeps the rows of the last picture, so that only changed ones are made again.
@@ -255,6 +257,7 @@ impl Painter {
             rows: self.rows.clone(),
             cursor: cursor(term, palette),
             selected: Vec::new(),
+            found: Vec::new(),
         }
     }
 }

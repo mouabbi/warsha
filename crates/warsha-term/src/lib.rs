@@ -2,6 +2,7 @@
 
 pub mod boxes;
 pub mod engine;
+pub mod find;
 pub mod frame;
 mod guard;
 pub mod keys;

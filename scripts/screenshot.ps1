@@ -243,6 +243,27 @@ $graphics.Dispose(); $image.Dispose()
 [System.Windows.Forms.SendKeys]::SendWait('^+c')
 Start-Sleep -Seconds 1
 $part = [System.Windows.Forms.Clipboard]::GetText()
+# Finding text selects it. After Escape it can be copied.
+[System.Windows.Forms.SendKeys]::SendWait('^+f')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('789')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('~~')
+Start-Sleep -Seconds 1
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-find.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('^+f')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('short{ESC}')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('^c')
+Start-Sleep -Seconds 1
+$word = [System.Windows.Forms.Clipboard]::GetText()
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
 # Programs run, so it asks. Enter means yes.
 Start-Sleep -Seconds 3
@@ -274,6 +295,7 @@ if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did
 $ids = @(Get-Content $shells -ErrorAction Ignore)
 if ($ids.Count -ne 3 -or $ids[0] -ne $ids[1] -or $ids[1] -eq $ids[2]) { throw "After the drag, the shells were '$ids'." }
 if ($line -cne '0123456789' * 30) { throw "Three clicks copied '$line'." }
+if ($word -cne 'short') { throw "The search selected '$word'." }
 if ($part -cnotmatch '^\r\n[0-9]{3,200}$') { throw "The mouse selected '$part'." }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
