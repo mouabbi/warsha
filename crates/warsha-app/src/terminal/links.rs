@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    Context, IntoElement, Modifiers, ModifiersChangedEvent, ParentElement, Pixels, Point,
-    SharedString, Styled, Task, div, px,
+    Context, IntoElement, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, SharedString, Styled, Task, div, px,
 };
-use warsha_core::paths::written_file;
+use warsha_core::paths::{local_folder, written_file};
 use warsha_term::links::{Link, Target};
 use warsha_term::select::Selected;
 
@@ -22,6 +22,8 @@ pub struct Pointing {
     links: Vec<Link>,
     /// What a click opens.
     ready: Option<(Opens, Vec<Selected>)>,
+    /// Whether the user can see where it leads.
+    is_shown: bool,
     looks: Option<Task<()>>,
 }
 
@@ -42,8 +44,9 @@ impl Pointing {
     }
 
     /// Where the link leads, as its text can say something else.
-    pub fn label(&self, colors: Colors) -> Option<impl IntoElement + use<>> {
+    pub fn label(&mut self, colors: Colors) -> Option<impl IntoElement + use<>> {
         let (opens, _) = self.ready.as_ref()?;
+        self.is_shown = true;
         let text = match opens {
             Opens::Web(address) => address.clone(),
             Opens::File(path) => format!("Show in Explorer: {}", path.display()),
@@ -62,7 +65,8 @@ impl Pointing {
                 .bg(colors.surface)
                 .text_color(colors.text)
                 .text_size(px(12.0))
-                .truncate()
+                // The host is at the start, and never longer than this.
+                .line_clamp(4)
                 .child(SharedString::from(text)),
         )
     }
@@ -88,7 +92,7 @@ impl Terminal {
     }
 
     /// Whether there is another link now. The output moves under the mouse, so this is also called
-    /// at each picture.
+    /// before each picture.
     pub fn look_for_links(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) -> bool {
         // Ctrl with Alt is AltGr, and Shift selects.
         let is_asking = modifiers.control && !modifiers.alt && !modifiers.shift;
@@ -106,6 +110,7 @@ impl Terminal {
         self.pointing.links = links;
         self.pointing.looks = None;
         self.pointing.ready = None;
+        self.pointing.is_shown = false;
         if let [
             Link {
                 target: Target::Web(address),
@@ -122,7 +127,12 @@ impl Terminal {
             .filter_map(|link| match &link.target {
                 Target::File(name) => {
                     let path = written_file(name, folder.as_deref())?;
-                    Some((PathBuf::from(path), link.cells.clone()))
+                    // Without `..`, and without the names of devices.
+                    let path = std::path::absolute(path).ok()?;
+                    let is_on_drive = local_folder(path.to_str()?).is_some();
+                    // Explorer shows it in the folder above.
+                    let is_right = is_on_drive && path.parent().is_some();
+                    is_right.then(|| (path, link.cells.clone()))
                 }
                 Target::Web(_) => None,
             })
@@ -145,12 +155,23 @@ impl Terminal {
         true
     }
 
-    /// Returns whether there was a link to open.
-    pub fn open_link(&mut self, cx: &mut Context<Self>) -> bool {
-        match &self.pointing.ready {
-            Some((Opens::Web(address), _)) => cx.open_url(address),
-            Some((Opens::File(path), _)) => cx.reveal_path(path),
-            None => return false,
+    /// A click with Ctrl. Only what the user saw is opened. Returns whether there was a link.
+    pub fn open_link(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        self.pointing.mouse = Some(event.position);
+        let is_new = self.look_for_links(event.modifiers, cx);
+        if is_new {
+            cx.notify();
+        }
+        if is_new || !self.pointing.is_shown || event.button != MouseButton::Left {
+            return false;
+        }
+        // The second click of two does nothing more.
+        if event.click_count == 1 {
+            match &self.pointing.ready {
+                Some((Opens::Web(address), _)) => cx.open_url(address),
+                Some((Opens::File(path), _)) => cx.reveal_path(path),
+                None => return false,
+            }
         }
         true
     }

@@ -44,8 +44,7 @@ impl Terminal {
     /// The program gets a click when it asked for the mouse. Otherwise the left button selects.
     /// A link that is shown as one comes before both.
     pub fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        self.point_at(Some(event.position), event.modifiers, cx);
-        if event.button == MouseButton::Left && event.click_count == 1 && self.open_link(cx) {
+        if self.open_link(event, cx) {
             return;
         }
         // One button at a time.

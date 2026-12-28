@@ -507,7 +507,9 @@ impl Focusable for Terminal {
 }
 
 impl Render for Terminal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.look_for_links(window.modifiers(), cx);
+        let label = self.pointing.label(ui::Colors::get(cx));
         let wants_mouse = self.engine().wants_mouse(Mods::default());
         let is_link = self.pointing.is_link();
         div()
@@ -529,7 +531,7 @@ impl Render for Terminal {
             })
             .relative()
             .child(TerminalElement::new(cx.entity()))
-            .children(self.pointing.label(ui::Colors::get(cx)))
+            .children(label)
     }
 }
 

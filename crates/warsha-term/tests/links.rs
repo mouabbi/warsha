@@ -49,6 +49,8 @@ fn web_addresses_end_before_the_sentence() {
     assert_eq!(link("See https://"), []);
     assert_eq!(link("See ftp://a.b/c"), []);
     assert_eq!(link("See https://good.com@bad.com/"), []);
+    assert_eq!(link("See https:///good.com@bad.com/"), []);
+    assert_eq!(link("See (https://a.b/c[d])])."), web("https://a.b/c[d]"));
     assert_eq!(link("See https://a.b/@me"), web("https://a.b/@me"));
     // One inside another belongs to it.
     let text = "https://a.b/https://c.d https://e.f";
@@ -82,6 +84,15 @@ fn a_link_over_several_rows_is_one() {
     assert_eq!(engine.links_at(4, 2), []);
     assert_eq!(engine.links_at(10, 0), []);
     assert_eq!(engine.links_at(0, 4), []);
+}
+
+#[test]
+fn an_address_is_never_cut() {
+    let long = format!("https://a.b/{}", "x".repeat(1900));
+    assert_eq!(engine(40, 60, &long).links_at(0, 0).len(), 1);
+    // Here it goes on further than it is read.
+    assert_eq!(engine(10, 200, &long).links_at(0, 0), []);
+    assert_eq!(engine(10, 200, &long).links_at(0, 190), []);
 }
 
 #[test]
@@ -127,6 +138,7 @@ fn a_program_can_name_the_target_of_a_text() {
         "https://",
         "https://a b",
         "https://good.com@bad.com",
+        "https:///good.com@bad.com",
         "https://a.b/\u{202e}moc",
     ] {
         assert_eq!(link(address), [], "{address}");

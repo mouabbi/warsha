@@ -16,7 +16,9 @@ use crate::select::Selected;
 use crate::status::folder_url;
 
 /// A line that takes many rows is read this far above and below.
-const ROWS_BESIDE: i32 = 30;
+const ROWS_BESIDE: i32 = 100;
+/// Names in the internet are not longer.
+const LONGEST_HOST: usize = 253;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -49,7 +51,14 @@ impl Engine {
         while last < below && self.goes_on(last) {
             last += 1;
         }
-        let letters = self.letters(self.first_row(line, top), last);
+        let first = self.first_row(line, top);
+        let letters = self.letters(first, last);
+        // What goes on where nothing was read would come out cut.
+        let begins_before = first > self.term.topmost_line() && self.goes_on(first - 1);
+        let ends_after = self.goes_on(last);
+        let is_whole = |range: &Range<usize>| {
+            !(begins_before && range.start == 0 || ends_after && range.end == letters.len())
+        };
         let is_here = |letter: &Letter| (letter.start..=letter.end).contains(&point);
         let Some(at) = letters.iter().position(is_here) else {
             return Vec::new();
@@ -74,12 +83,13 @@ impl Engine {
                 .collect();
         }
         let text: Vec<char> = letters.iter().map(|letter| letter.c).collect();
-        if let Some(range) = web(&text, at) {
+        if let Some(range) = web(&text, at).filter(is_whole) {
             let address = text[range.clone()].iter().collect();
             return vec![link(Target::Web(address), range)];
         }
         files(&text, at)
             .into_iter()
+            .filter(is_whole)
             .map(|range| {
                 let name = text[range.clone()].iter().collect();
                 link(Target::File(name), range)
@@ -99,7 +109,7 @@ fn around<T>(items: &[T], at: usize, is_like: impl Fn(&T) -> bool) -> Range<usiz
 fn target(address: &str) -> Option<Target> {
     let letters: Vec<char> = address.chars().collect();
     if scheme(&letters).is_some_and(|len| letters.len() > len) {
-        let is_right = letters.iter().all(is_part) && has_no_name(&letters);
+        let is_right = letters.iter().all(is_part) && has_clear_host(&letters);
         return is_right.then(|| Target::Web(address.to_owned()));
     }
     let folder = folder_url(address.as_bytes())?;
@@ -129,10 +139,15 @@ fn is_part(c: &char) -> bool {
     c.is_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(*c)
 }
 
-/// `https://bank.com@other.com` leads to `other.com`.
-fn has_no_name(address: &[char]) -> bool {
+/// Whether everybody reads the host as browsers do. `https://bank.com@other.com` leads to
+/// `other.com`, and so does `https:///bank.com@other.com`.
+fn has_clear_host(address: &[char]) -> bool {
     let host = address.iter().skip(scheme(address).unwrap_or(0));
-    !host.take_while(|c| !"/?#".contains(**c)).any(|c| *c == '@')
+    let host: Vec<_> = host.take_while(|c| !"/?#".contains(**c)).collect();
+    host.first()
+        .is_some_and(|c| c.is_alphanumeric() || **c == '[')
+        && host.len() <= LONGEST_HOST
+        && !host.contains(&&'@')
 }
 
 /// The web address that has the letter `at`.
@@ -148,7 +163,7 @@ fn web(text: &[char], at: usize) -> Option<Range<usize>> {
         let end = start + len + without_end(rest);
         if (start..end).contains(&at) {
             let is_short = text[start..end].iter().collect::<String>().len() <= LONGEST_LINK;
-            let is_right = end > start + len && is_short && has_no_name(&text[start..end]);
+            let is_right = end > start + len && is_short && has_clear_host(&text[start..end]);
             return is_right.then_some(start..end);
         }
         start = end;
@@ -158,20 +173,21 @@ fn web(text: &[char], at: usize) -> Option<Range<usize>> {
 
 /// The length without what belongs to the sentence around it.
 fn without_end(text: &[char]) -> usize {
-    let mut len = text.len();
-    while let Some(last) = len.checked_sub(1).map(|at| text[at]) {
-        let count = |wanted: char| text[..len].iter().filter(|c| **c == wanted).count();
-        let is_beside = match last {
-            ')' => count(')') > count('('),
-            ']' => count(']') > count('['),
-            _ => ".,;:!?'*_~".contains(last),
+    let count = |wanted: char| text.iter().filter(|c| **c == wanted).count();
+    // Closing brackets that have no opening one.
+    let mut round = count(')').saturating_sub(count('('));
+    let mut square = count(']').saturating_sub(count('['));
+    let is_beside = |c: &&char| {
+        let open = match **c {
+            ')' => &mut round,
+            ']' => &mut square,
+            c => return ".,;:!?'*_~".contains(c),
         };
-        if !is_beside {
-            break;
-        }
-        len -= 1;
-    }
-    len
+        let is_open = *open > 0;
+        *open = open.saturating_sub(1);
+        is_open
+    };
+    text.len() - text.iter().rev().take_while(is_beside).count()
 }
 
 /// What can be the name of a file: the text in quotes, which can have spaces, and the word.

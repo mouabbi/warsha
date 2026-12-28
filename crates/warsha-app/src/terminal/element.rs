@@ -346,7 +346,6 @@ impl Element for TerminalElement {
             terminal.grid.origin = terminal.grid.whole(bounds.origin + point(padding, padding));
             terminal.grid.bounds = bounds;
             terminal.fit(cells(bounds, &terminal.grid));
-            terminal.look_for_links(window.modifiers(), cx);
             let frame = terminal.engine().frame();
             terminal.show_held_later(cx);
             terminal.grid.shape_rows(&frame, window);
