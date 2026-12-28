@@ -42,15 +42,30 @@ impl Engine {
             By::Block => SelectionType::Block,
         };
         let (point, side) = place(&self.term, x, row);
+        // For a bracket, the engine would look for the other one, through the whole history and at
+        // each picture. It is a word of its own here.
+        self.bracket = None;
+        if by == By::Word && "()[]{}<>".contains(self.term.grid()[point].c) {
+            self.bracket = Some(point);
+            let mut selection = Selection::new(SelectionType::Simple, point, Side::Left);
+            selection.update(point, Side::Right);
+            self.term.selection = Some(selection);
+            return;
+        }
         self.term.selection = Some(Selection::new(ty, point, side));
     }
 
-    /// Moves the end of the selection, if there is one.
-    pub fn select_to(&mut self, x: f32, row: i32) {
-        let (point, side) = place(&self.term, x, row);
+    /// Moves the end of the selection. Returns whether there is one, if only from a click.
+    pub fn select_to(&mut self, x: f32, row: i32) -> bool {
+        let (point, mut side) = place(&self.term, x, row);
+        // The mouse moves a little while it clicks. The bracket stays selected.
+        if self.bracket == Some(point) {
+            side = Side::Right;
+        }
         if let Some(selection) = &mut self.term.selection {
             selection.update(point, side);
         }
+        self.term.selection.is_some()
     }
 
     pub fn unselect(&mut self) {
@@ -71,7 +86,7 @@ impl Engine {
         let mut text = String::new();
         for line in range.start.line.0..=range.end.line.0 {
             let row = &grid[Line(line)];
-            let (from, to) = columns(&range, Line(line), last);
+            let (from, to) = self.columns(&range, Line(line));
             let start = text.len();
             for cell in (from.0..=to.0).map(|col| &row[Column(col)]) {
                 if cell
@@ -88,8 +103,11 @@ impl Engine {
             if goes_on && to == last {
                 continue;
             }
-            // Cells that nothing was written to look like spaces.
-            text.truncate(start + text[start..].trim_end_matches(' ').len());
+            // Cells that nothing was written to look like spaces. Spaces before more text stay.
+            let mut after = (to.0 + 1..=last.0).map(|col| &row[Column(col)]);
+            if range.is_block || after.all(|cell| cell.c == ' ') {
+                text.truncate(start + text[start..].trim_end_matches(' ').len());
+            }
             if line < range.end.line.0 {
                 text.push('\n');
             }
@@ -103,13 +121,12 @@ impl Engine {
             return Vec::new();
         };
         let offset = self.term.grid().display_offset() as i32;
-        let last = self.term.last_column();
         let rows = 0..self.term.screen_lines() as i32;
         let lines = rows.map(|row| (row, Line(row - offset)));
         lines
             .filter(|(_, line)| (range.start.line..=range.end.line).contains(line))
             .filter_map(|(row, line)| {
-                let (from, to) = columns(&range, line, last);
+                let (from, to) = self.columns(&range, line);
                 Some(Selected {
                     row: row as u16,
                     col: from.0 as u16,
@@ -123,21 +140,28 @@ impl Engine {
     fn range(&self) -> Option<SelectionRange> {
         self.term.selection.as_ref()?.to_range(&self.term)
     }
-}
 
-/// The first and the last selected column of a line.
-fn columns(range: &SelectionRange, line: Line, last: Column) -> (Column, Column) {
-    let from = if range.is_block || line == range.start.line {
-        range.start.column
-    } else {
-        Column(0)
-    };
-    let to = if range.is_block || line == range.end.line {
-        range.end.column
-    } else {
-        last
-    };
-    (from.min(last), to.min(last))
+    /// The first and the last selected column of a line. Half of a wide letter takes all of it.
+    fn columns(&self, range: &SelectionRange, line: Line) -> (Column, Column) {
+        let last = self.term.last_column();
+        let from = if range.is_block || line == range.start.line {
+            range.start.column.min(last)
+        } else {
+            Column(0)
+        };
+        let to = if range.is_block || line == range.end.line {
+            range.end.column.min(last)
+        } else {
+            last
+        };
+        let row = &self.term.grid()[line];
+        let is_second = row[from].flags.contains(Flags::WIDE_CHAR_SPACER);
+        let is_first = row[to].flags.contains(Flags::WIDE_CHAR);
+        (
+            Column(from.0 - usize::from(is_second && from.0 > 0)),
+            Column(to.0 + usize::from(is_first && to < last)),
+        )
+    }
 }
 
 /// The cell at a place in the picture, and which half of it. Above and below the picture, it is

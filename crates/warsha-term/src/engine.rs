@@ -8,6 +8,7 @@ use std::time::Instant;
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::Point;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
 
@@ -101,6 +102,8 @@ pub struct Engine {
     palette: Palette,
     painter: Painter,
     history: usize,
+    /// The place of the bracket that a double click took.
+    pub(crate) bracket: Option<Point>,
 }
 
 impl Engine {
@@ -120,6 +123,7 @@ impl Engine {
             palette,
             painter: Painter::default(),
             history,
+            bracket: None,
         }
     }
 

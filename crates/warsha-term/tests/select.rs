@@ -49,10 +49,17 @@ fn letters_are_taken_from_the_middle_of_a_cell() {
     assert_eq!(text(&mut engine, By::Letter, (6.0, 0), (20.0, 2)), all);
     // Beside the picture, it goes to the start or the end.
     assert_eq!(text(&mut engine, By::Letter, (6.0, 0), (3.0, 9)), all);
-    // A click selects nothing.
+    // Spaces before more text belong to it.
+    assert_eq!(text(&mut engine, By::Letter, (0.0, 0), (6.0, 0)), "hello ");
+    // A click selects nothing, but the next one can go on from there.
     engine.select(By::Letter, 3.2, 0);
     assert_eq!(engine.selected_text(), None);
     assert!(engine.frame().selected.is_empty());
+    assert!(!engine.has_selection());
+    assert!(engine.select_to(5.0, 0));
+    assert_eq!(engine.selected_text().as_deref(), Some("lo"));
+    engine.unselect();
+    assert!(!engine.select_to(5.0, 0));
 }
 
 #[test]
@@ -61,6 +68,7 @@ fn a_double_click_takes_paths_and_addresses() {
     let mut word = |x| text(&mut engine, By::Word, (x, 0), (x, 0));
     assert_eq!(word(6.0), "C:\\work\\main.rs:12");
     assert_eq!(word(30.0), "https://a.b/c?d=1");
+    assert_eq!(word(23.0), "(");
 }
 
 #[test]
@@ -81,7 +89,9 @@ fn wide_letters_and_accents_are_copied_once() {
     let all = text(&mut engine, By::Letter, (0.0, 0), (20.0, 0));
     assert_eq!(all, "漢字 e\u{301} مرحبا");
     // Also from the second half of a wide letter.
-    assert_eq!(text(&mut engine, By::Letter, (2.0, 0), (4.0, 0)), "字");
+    assert_eq!(text(&mut engine, By::Letter, (3.0, 0), (4.0, 0)), "字");
+    // And up to its first half.
+    assert_eq!(text(&mut engine, By::Letter, (0.0, 0), (1.0, 0)), "漢");
 }
 
 #[test]
@@ -117,7 +127,9 @@ proptest! {
                 1 => engine.select(By::Word, x, row),
                 2 => engine.select(By::Line, x, row),
                 3 => engine.select(By::Block, x, row),
-                4 => engine.select_to(x, row),
+                4 => {
+                    engine.select_to(x, row);
+                }
                 5 => engine.scroll(row),
                 6 => {
                     let cols = (x.abs() as u16).max(2);
