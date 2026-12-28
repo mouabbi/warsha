@@ -10,7 +10,8 @@ pub fn shown_line(text: &str) -> String {
     let mut shown = String::with_capacity(text.len().min(LONGEST));
     let (mut count, mut before) = (0, None);
     // The end of a line in a file of Windows.
-    for c in text.strip_suffix('\r').unwrap_or(text).chars() {
+    let mut signs = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
+    while let Some(c) = signs.next() {
         if count >= LONGEST {
             shown.push('…');
             break;
@@ -23,7 +24,9 @@ pub fn shown_line(text: &str) -> String {
                 count += spaces;
                 continue;
             }
-            c if c.is_control() || is_hidden(before, c) => shown.push(char::REPLACEMENT_CHARACTER),
+            c if c.is_control() || is_hidden(before, c, signs.peek().copied()) => {
+                shown.push(char::REPLACEMENT_CHARACTER)
+            }
             c => shown.push(c),
         }
         before = Some(c);
@@ -33,12 +36,20 @@ pub fn shown_line(text: &str) -> String {
 }
 
 /// Whether nobody would see this sign, or it changes what is seen after it.
-fn is_hidden(before: Option<char>, c: char) -> bool {
-    match c {
-        // Persian, languages of India and emoji need these two between their signs.
-        '\u{200c}' | '\u{200d}' => before.is_none_or(|before| before.is_ascii()),
-        // It makes a picture of the sign before.
-        '\u{fe0f}' => before.is_none_or(char::is_alphabetic),
+fn is_hidden(before: Option<char>, c: char, after: Option<char>) -> bool {
+    let is_joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
+    match (before, c) {
+        // Persian, languages of India and emoji need these two between their signs, but never
+        // two in a row: a hidden text could be made of them.
+        (before, '\u{200c}' | '\u{200d}') => {
+            before.is_none_or(|before| before.is_ascii() || is_joiner(before))
+        }
+        // It makes a picture of the sign before, which can be a digit in a box.
+        (Some('0'..='9' | '#' | '*'), '\u{fe0f}') => after != Some('\u{20e3}'),
+        (Some('ℹ' | 'Ⓜ' | '\u{1f170}'..='\u{1f17f}'), '\u{fe0f}') => false,
+        (before, '\u{fe0f}') => before.is_none_or(|before| {
+            before.is_ascii() || before.is_alphabetic() || is_joiner(before) || before == c
+        }),
         _ => matches!(c,
             '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}'

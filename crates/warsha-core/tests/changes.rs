@@ -15,6 +15,11 @@ fn a_line_cannot_hide_something() {
     assert_eq!(shown_line("let \u{3164} = 1"), "let \u{fffd} = 1");
     assert_eq!(shown_line("a\u{e0061}\u{fe01}"), "a\u{fffd}\u{fffd}");
     assert_eq!(shown_line("a\u{200d}b\u{fe0f}"), "a\u{fffd}b\u{fffd}");
+    assert_eq!(shown_line("a1\u{fe0f}"), "a1\u{fffd}");
+    // Many of them in a row could be a whole hidden text.
+    let count = |text| shown_line(text).matches('\u{fffd}').count();
+    assert_eq!(count("\"\u{fe0f}\u{200d}\u{200c}\u{200d}\""), 3);
+    assert_eq!(count("é\u{200d}\u{200c}\u{200d}\u{fe0f}"), 3);
 }
 
 #[test]
@@ -24,6 +29,8 @@ fn signs_that_a_language_or_a_picture_needs_stay() {
         "👩\u{200d}💻",
         "❤\u{fe0f}",
         "1\u{fe0f}\u{20e3}",
+        "ℹ\u{fe0f}",
+        "❤\u{fe0f}\u{200d}🔥",
     ] {
         assert_eq!(shown_line(text), text);
     }
