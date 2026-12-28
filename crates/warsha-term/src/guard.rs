@@ -103,7 +103,6 @@ impl Handler for Guard<'_> {
         self.term.set_hyperlink(link.filter(fits));
     }
 
-    /// Answered now: the program can change the color with its next letters.
     // Blinking is not drawn, and the engine would keep the shape of now for the program.
     fn set_private_mode(&mut self, mode: PrivateMode) {
         if mode != BLINKING {
@@ -117,6 +116,16 @@ impl Handler for Guard<'_> {
         }
     }
 
+    fn report_private_mode(&mut self, mode: PrivateMode) {
+        if mode == BLINKING {
+            let answer = "\x1b[?12;2$y".to_owned();
+            self.events.add(Event::PtyWrite(answer));
+        } else {
+            self.term.report_private_mode(mode);
+        }
+    }
+
+    /// Answered now: the program can change the color with its next letters.
     fn dynamic_color_sequence(&mut self, prefix: String, index: usize, end: &str) {
         if let Some(color) = self.palette.number(self.term.colors(), index) {
             let [_, r, g, b] = color.to_be_bytes();
@@ -190,7 +199,6 @@ impl Handler for Guard<'_> {
         fn reset_state();
         fn reverse_index();
         fn terminal_attribute(attr: Attr);
-        fn report_private_mode(mode: PrivateMode);
         fn set_mode(mode: Mode);
         fn unset_mode(mode: Mode);
         fn report_mode(mode: Mode);

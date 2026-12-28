@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Boxes and bars that programs draw have no gaps between their cells. Lines of text have 8% more room, which the
+  settings change.
 - A screen reader tells the row that the arrows choose in the command palette.
 - Text is selected with the mouse: letters, words (two clicks), lines (three clicks), or a block
   with Alt. Ctrl+Shift+C copies, and Ctrl+C too while text is selected. A command that takes several
