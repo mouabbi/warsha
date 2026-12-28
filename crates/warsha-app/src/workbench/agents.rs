@@ -6,9 +6,10 @@ use gpui_kit::{Context, Window};
 use warsha_core::agents::{AGENTS, folders};
 use warsha_core::layout::Side;
 use warsha_session::program::Program;
-use warsha_session::shells::{self, Places};
+use warsha_session::shells::{self, Places, Shell};
 
 use super::Workbench;
+use crate::terminal::Wanted;
 
 impl Workbench {
     /// Not on the main thread, as a folder of `PATH` can be in the network.
@@ -22,8 +23,7 @@ impl Workbench {
                 Some((agent, file))
             });
             let shells = shells::find(&Places::of_this_pc(), Path::is_file);
-            let shells = shells.into_iter().map(|shell| shell.name);
-            (found.collect::<Vec<_>>(), shells.collect::<Vec<_>>())
+            (found.collect::<Vec<_>>(), shells)
         });
         cx.spawn(async move |this, cx| {
             let (agents, shells) = found.await;
@@ -55,12 +55,18 @@ impl Workbench {
 
     pub(super) fn start_shell(
         &mut self,
-        shell: String,
+        shell: Shell,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let folder = self.active_folder(cx);
-        self.start_beside(folder, Some(shell), self.program.clone(), window, cx);
+        self.start_beside(
+            folder,
+            Some(Wanted::Known(shell)),
+            self.program.clone(),
+            window,
+            cx,
+        );
     }
 
     fn active_folder(&self, cx: &Context<Self>) -> Option<String> {
@@ -71,7 +77,7 @@ impl Workbench {
     fn start_beside(
         &mut self,
         folder: Option<String>,
-        shell: Option<String>,
+        shell: Option<Wanted>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,

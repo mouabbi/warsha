@@ -111,6 +111,7 @@ $process = Start-Process $program -PassThru
 $null = $process.Handle
 Start-Sleep -Seconds 12
 Save-Screen 'screenshot-again.png'
+$after = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 $again = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)").Name
 Stop-Process -Id $process.Id -Force
 Remove-Item $agent, $started -ErrorAction Ignore
@@ -125,6 +126,7 @@ Write-Output 'A workspace closed with its terminals.'
 if ($bash -notmatch 'Windows\\\\System32') { throw "Git Bash did not tell its folder: $bash" }
 Write-Output 'Git Bash started from the menu, and told its folder.'
 if ($again -notcontains 'bash.exe' -or $again -notcontains 'powershell.exe') { throw "After the restart there were: $again" }
+if ($after -notmatch 'Windows\\\\System32') { throw "Git Bash came back in another folder: $after" }
 Write-Output 'It came back after a restart.'
 Write-Output 'The menu gave a name, and the arrow hid the terminals.'
 Write-Output 'The agent started in the folder of the active terminal.'

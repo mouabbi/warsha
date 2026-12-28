@@ -105,6 +105,34 @@ pub struct Terminal {
     began: Instant,
 }
 
+/// A shell other than the usual one.
+pub enum Wanted {
+    /// It was found already.
+    Known(Shell),
+    /// From the last time.
+    Named(String),
+}
+
+impl Wanted {
+    fn name(&self) -> &str {
+        match self {
+            Self::Known(shell) => &shell.name,
+            Self::Named(name) => name,
+        }
+    }
+
+    /// Can take long.
+    fn find(self) -> Option<Shell> {
+        match self {
+            Self::Known(shell) => Some(shell),
+            Self::Named(name) => {
+                let shells = shells::find(&Places::of_this_pc(), Path::is_file);
+                shells.into_iter().find(|shell| shell.name == name)
+            }
+        }
+    }
+}
+
 impl Terminal {
     pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let size = Size {
@@ -165,7 +193,7 @@ impl Terminal {
     pub fn again(
         program: Program,
         folder: Option<String>,
-        shell: Option<String>,
+        shell: Option<Wanted>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -175,26 +203,41 @@ impl Terminal {
             return this;
         }
         this.folder = Arc::new(Mutex::new(folder.clone()));
-        this.shell.clone_from(&shell);
+        this.shell = shell.as_ref().map(|shell| shell.name().to_owned());
         this.waiting = this.program.take();
-        let looks = cx.background_executor().spawn(async move {
-            // A drive that sleeps or is in the network can take long.
-            let folder = folder.map(PathBuf::from).filter(|folder| folder.is_dir());
-            let shell = shell.and_then(|name| {
-                let shells = shells::find(&Places::of_this_pc(), Path::is_file);
-                shells.into_iter().find(|shell| shell.name == name)
-            });
-            (folder, shell)
+        // Each part by itself: a drive that sleeps or is in the network can take long, and what
+        // was found until then counts.
+        let there: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+        let looks_for_folder = cx.background_executor().spawn({
+            let there = Arc::clone(&there);
+            async move {
+                let folder = folder.map(PathBuf::from).filter(|folder| folder.is_dir());
+                *lock(&there) = folder;
+            }
         });
+        let found: Arc<Mutex<Option<Shell>>> = Arc::default();
+        let looks_for_shell = cx.background_executor().spawn({
+            let found = Arc::clone(&found);
+            async move {
+                let shell = shell.and_then(Wanted::find);
+                *lock(&found) = shell;
+            }
+        });
+        let start = move |this: &mut Self, cx: &mut Context<Self>| {
+            let (folder, shell) = (lock(&there).take(), lock(&found).take());
+            this.start_in(folder, shell.as_ref(), cx);
+        };
+        let start_late = start.clone();
         cx.spawn(async move |this, cx| {
-            let (folder, shell) = looks.await;
-            let _ = this.update(cx, |this, cx| this.start_in(folder, shell.as_ref(), cx));
+            looks_for_folder.await;
+            looks_for_shell.await;
+            let _ = this.update(cx, start);
         })
         .detach();
         let waits = cx.background_executor().timer(LONGEST_LOOK);
         cx.spawn(async move |this, cx| {
             waits.await;
-            let _ = this.update(cx, |this, cx| this.start_in(None, None, cx));
+            let _ = this.update(cx, start_late);
         })
         .detach();
         this

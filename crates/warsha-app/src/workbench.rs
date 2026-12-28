@@ -29,6 +29,7 @@ use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::program::Program;
+use warsha_session::shells::Shell;
 
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
@@ -36,7 +37,7 @@ use self::names::Naming;
 use self::palette::{Palette, Shows};
 use self::themes::Gallery;
 use crate::open;
-use crate::terminal::Terminal;
+use crate::terminal::{Terminal, Wanted};
 use crate::ui::{Colors, button_group, icon, icon_button};
 
 const TOP_BAR: f32 = 48.0;
@@ -127,8 +128,8 @@ pub struct Workbench {
     palette: Option<Palette>,
     /// The agents on this PC, with their files.
     agents: Vec<(&'static Agent, PathBuf)>,
-    /// The names of the shells on this PC.
-    shells: Vec<String>,
+    /// The shells on this PC.
+    shells: Vec<Shell>,
     find: Option<Find>,
     naming: Option<Naming>,
     /// Chosen with Enter, which is still down and would answer what comes next.
@@ -173,9 +174,9 @@ impl Workbench {
         let mut terminals = HashMap::new();
         for pane in panes {
             let known = open::pane(pane, cx);
+            let shell = known.shell.map(Wanted::Named);
             let program = first.clone().unwrap_or_else(|| program.clone());
-            let terminal =
-                cx.new(|cx| Terminal::again(program, known.folder, known.shell, window, cx));
+            let terminal = cx.new(|cx| Terminal::again(program, known.folder, shell, window, cx));
             Self::listen_to(pane, &terminal, window, cx);
             terminals.insert(pane, terminal);
         }
@@ -273,7 +274,7 @@ impl Workbench {
         &mut self,
         pane: PaneId,
         folder: Option<String>,
-        shell: Option<String>,
+        shell: Option<Wanted>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,

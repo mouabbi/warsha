@@ -15,6 +15,7 @@ use warsha_core::agents::AGENTS;
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
+use warsha_session::shells::Shell;
 
 use super::sidebar::{mark, state_name, with_folder};
 use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
@@ -100,8 +101,7 @@ enum Does {
     Terminal(PaneId),
     Theme(&'static Theme),
     Start(PathBuf),
-    /// By its name.
-    Shell(String),
+    Shell(Shell),
     /// Opens the page that tells how to install an agent.
     SetUp(&'static str),
 }
@@ -208,7 +208,7 @@ impl Workbench {
             });
         let shells = self.shells.iter().map(|shell| {
             let does = Does::Shell(shell.clone());
-            Entry::new(format!("Open {shell}"), "In this folder", does)
+            Entry::new(format!("Open {}", shell.name), "In this folder", does)
         });
         here.chain(shells).chain(missing)
     }
