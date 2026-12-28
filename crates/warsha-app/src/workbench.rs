@@ -135,8 +135,6 @@ pub struct Workbench {
     target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
-    /// The question before closing the window is on the screen.
-    is_asking: bool,
 }
 
 impl Workbench {
@@ -200,7 +198,6 @@ impl Workbench {
             on_release: None,
             target: None,
             area: Rect::new(0.0, 0.0),
-            is_asking: false,
         }
     }
 
@@ -319,10 +316,11 @@ impl Workbench {
         if running == 0 {
             return true;
         }
-        if self.is_asking {
+        // A window that is minimized would hide the question.
+        window.activate_window();
+        if window.has_active_prompt() {
             return false;
         }
-        self.is_asking = true;
         let question = if running == 1 {
             format!("Close {APP_NAME}? 1 terminal is running.")
         } else {
@@ -336,13 +334,9 @@ impl Workbench {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            let is_yes = matches!(answer.await, Ok(0));
-            let _ = this.update_in(cx, |this, window, _| {
-                this.is_asking = false;
-                if is_yes {
-                    window.remove_window();
-                }
-            });
+            if matches!(answer.await, Ok(0)) {
+                let _ = this.update_in(cx, |_, window, _| window.remove_window());
+            }
         })
         .detach();
         false
@@ -374,6 +368,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another question would take the place of the first one.
+        if window.has_active_prompt() {
+            return;
+        }
         let mut terminals = panes.iter().filter_map(|pane| self.terminals.get(pane));
         let is_running = terminals.any(|terminal| terminal.read(cx).is_running());
         if !is_running && panes.len() < 2 {

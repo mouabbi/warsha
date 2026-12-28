@@ -9,6 +9,8 @@ mod measure;
 #[cfg(windows)]
 mod open;
 #[cfg(windows)]
+mod question;
+#[cfg(windows)]
 mod terminal;
 #[cfg(windows)]
 mod ui;

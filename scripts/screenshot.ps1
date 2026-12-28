@@ -25,10 +25,21 @@ Add-Type -Namespace Warsha -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
 '@
+# The colour of the empty part of the sidebar. A question makes everything behind it darker.
+function Get-Shade([IntPtr]$Window) {
+    $rect = New-Object Warsha.Native+Rect
+    $null = [Warsha.Native]::GetWindowRect($Window, [ref]$rect)
+    $image = New-Object System.Drawing.Bitmap 1, 1
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($rect.Left + 130, $rect.Bottom - 60, 0, 0, $image.Size)
+    $color = $image.GetPixel(0, 0)
+    $graphics.Dispose(); $image.Dispose()
+    $color.R + $color.G + $color.B
+}
 # Waits until the question is on the screen, or gone. Keys that come earlier are lost.
-function Wait-Question([IntPtr]$Window, [bool]$Open) {
+function Wait-Question([IntPtr]$Window, [int]$Plain, [bool]$Open) {
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    while (([Warsha.Native]::GetForegroundWindow() -ne $Window) -ne $Open) {
+    while (((Get-Shade $Window) -lt $Plain - 15) -ne $Open) {
         if ($clock.Elapsed.TotalSeconds -gt 15) { throw "The question did not $(if ($Open) { 'open' } else { 'close' })." }
         Start-Sleep -Milliseconds 50
     }
@@ -78,10 +89,11 @@ $back = 'back.txt'
 Remove-Item $back -ErrorAction Ignore
 [System.Windows.Forms.SendKeys]::SendWait('^+t')
 Start-Sleep -Seconds 5
+$plain = Get-Shade $window
 [System.Windows.Forms.SendKeys]::SendWait('^+w')
-Wait-Question $window $true
+Wait-Question $window $plain $true
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-Wait-Question $window $false
+Wait-Question $window $plain $false
 $place = (Join-Path (Get-Location) $back)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
 Start-Sleep -Seconds 3

@@ -72,8 +72,7 @@ impl Workbench {
             }
             return;
         }
-        // The question before closing is a window of its own, but the user is here.
-        if window.is_window_active() || self.is_asking {
+        if window.is_window_active() {
             return;
         }
         let last = self.last_message.get(&pane);

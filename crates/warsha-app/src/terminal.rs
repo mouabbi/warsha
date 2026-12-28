@@ -459,6 +459,9 @@ impl Terminal {
             let bytes = keys::paste(&text, self.engine().mode());
             return self.type_in(bytes, cx);
         }
+        if window.has_active_prompt() {
+            return;
+        }
         let lines = text.lines().count();
         let answer = window.prompt(
             PromptLevel::Warning,

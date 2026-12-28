@@ -9,7 +9,7 @@ use warsha_session::local::Program;
 use warsha_session::shells;
 
 use crate::workbench::Workbench;
-use crate::{config, open, ui};
+use crate::{config, open, question, ui};
 
 pub fn run() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -22,6 +22,7 @@ pub fn run() {
             config::init(cx);
             open::init(first.is_none(), cx);
             ui::init(cx);
+            question::init(cx);
             crate::terminal::init(cx);
             crate::workbench::init(cx);
             let (bounds, display) = match open::place(cx) {
