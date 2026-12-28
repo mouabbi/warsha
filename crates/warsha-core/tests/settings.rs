@@ -63,7 +63,7 @@ fn a_first_start_uses_the_defaults_of_govi() {
     } = loaded.content;
     assert_eq!(
         (appearance.theme.as_str(), appearance.interface),
-        ("paper", ChromeMode::Follow)
+        ("graphite", ChromeMode::Follow)
     );
     assert_eq!(
         (terminal.font.as_str(), terminal.font_size),

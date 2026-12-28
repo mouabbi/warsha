@@ -233,7 +233,7 @@ The `+` menu contains, in order: New workspace, Project templates, Start an agen
 
 - Interface colours are computed from the terminal theme with Govi's `GoviChromePalette` formula (`GoviAppearance.swift`, between `BEGIN CHROME MATH` and `END CHROME MATH`). Port it exactly and test it on every theme.
 - Text contrast is at least 4.5:1, or 7:1 in high contrast mode.
-- Default theme: Paper (light). Graphite is the default dark theme. Ship all 9 presets with Govi's exact values.
+- Default theme: Graphite (dark). Paper is the default light theme. Ship all 9 presets with Govi's exact values.
 
 | State | Mark | Colour |
 |---|---|---|

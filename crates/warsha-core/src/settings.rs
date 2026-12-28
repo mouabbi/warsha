@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::document::Document;
-use crate::theme::ChromeMode;
+use crate::theme::{ChromeMode, DEFAULT_THEME};
 
 pub const FONT_SIZES: RangeInclusive<u8> = 10..=28;
 pub const PADDINGS: RangeInclusive<u8> = 0..=32;
@@ -67,7 +67,7 @@ pub enum CursorShape {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            theme: "paper".into(),
+            theme: DEFAULT_THEME.into(),
             interface: ChromeMode::Follow,
             other: Map::new(),
         }

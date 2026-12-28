@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The terminal is dark by default (Graphite). It was white, as Govi's first theme.
 - `just bench` measures size, start, memory, idle use, typing and printing, next to Windows Terminal.
 - `WARSHA_RECORD=<new file>` notes what agents report about themselves, for test files: kinds, times
   and lengths, never the text.
