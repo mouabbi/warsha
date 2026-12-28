@@ -7,6 +7,8 @@ Remove-Item (Join-Path $env:APPDATA 'Warsha/workspaces/open.json*') -ErrorAction
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Status -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
 '@
 $here = (Get-Location).Path
 $ids = Join-Path $here 'status.txt'
@@ -58,6 +60,9 @@ foreach ($x in 45..268) { foreach ($y in 70..680) {
 } }
 $image.Dispose()
 if (Test-Path $ids) { throw 'The question was answered too early.' }
+# The window was in front, so Windows had nothing to tell.
+function Get-Messages { [int](powershell -NoProfile -Command "`$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; try { @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('Warsha.Terminal')).Count } catch { 0 }") }
+$early = Get-Messages
 # The menu shows the same one.
 Send '^+a' 1
 (Save-Screen 'screenshot-waiting.png').Dispose()
@@ -66,8 +71,23 @@ Send '{ESC}' 1
 Send '^+j' 1
 Send 'yes~' 3
 $answered = Test-Path $ids
+# The same question again, while the window is minimized.
+Remove-Item $asked
+Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File $asks $ids $asked~" 1
+$null = [Status.Native]::ShowWindow($process.MainWindowHandle, 6)
+for ($i = 0; $i -lt 60 -and -not (Test-Path $asked); $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep -Seconds 2
+$told = Get-Messages
+(Save-Screen 'screenshot-message.png').Dispose()
+# Back at the terminal, the message is over.
+$null = [Status.Native]::ShowWindow($process.MainWindowHandle, 9)
+$null = [Status.Native]::SetForegroundWindow($process.MainWindowHandle)
+Start-Sleep -Seconds 3
+$left = Get-Messages
 Stop-Process -Id $process.Id -Force
 Remove-Item $works, $asks, $asked, $ids -ErrorAction Ignore
 if ($orange -lt 5) { throw "The mark of the program that waits is missing: $orange orange points." }
 if (-not $answered) { throw 'The shortcut did not go to the terminal that waits.' }
+if ($early -ne 0 -or $told -ne 1 -or $left -ne 0) { throw "Messages of Windows: $early in front, $told minimized, $left after coming back." }
+Write-Output 'Windows told about the question while the window was minimized, and only then.'
 Write-Output "The mark was there ($orange orange points), and the shortcut went to the terminal that waits."

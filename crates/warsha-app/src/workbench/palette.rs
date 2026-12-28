@@ -211,7 +211,7 @@ impl Workbench {
             if let Does::Terminal(pane) = entry.does
                 && let Some(terminal) = self.terminals.get(&pane)
             {
-                terminal.update(cx, |terminal, _| terminal.mark_as_seen());
+                terminal.update(cx, |terminal, cx| terminal.mark_as_seen(cx));
             }
         }
         self.close_palette(window, cx);

@@ -4,6 +4,7 @@ mod element;
 mod links;
 mod select;
 mod status;
+pub use status::WantsUser;
 
 use std::fs::File;
 use std::io::Write as _;
@@ -218,8 +219,7 @@ impl Terminal {
             }
             is_new
         };
-        let state = self.state();
-        let has_state = std::mem::replace(&mut self.known_state, state) != state;
+        let has_state = self.note_state(cx);
         self.watch_work(cx);
         if self.is_drawn || has_title || has_folder || has_state {
             self.is_drawn = false;

@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gpui_kit::Context;
+use gpui_kit::{Context, EventEmitter};
 use warsha_core::activity::{Activity, Signal, State};
 use warsha_term::engine::Happened;
 use warsha_term::status::{self, Progress, PromptMark, StatusEvent};
@@ -12,6 +12,11 @@ use warsha_term::status::{self, Progress, PromptMark, StatusEvent};
 use super::{Terminal, lock};
 
 const TICK: Duration = Duration::from_secs(1);
+
+/// The program waits for the user, finished its work, or failed.
+pub struct WantsUser;
+
+impl EventEmitter<WantsUser> for Terminal {}
 
 /// Returns whether the state changed.
 pub fn keep_state(activity: &Mutex<Activity>, happened: &[Happened]) -> bool {
@@ -84,17 +89,26 @@ impl Terminal {
     }
 
     /// The user knows about it without going there.
-    pub fn mark_as_seen(&mut self) {
-        self.look(true);
-        self.look(false);
+    pub fn mark_as_seen(&mut self, cx: &mut Context<Self>) {
+        self.look(true, cx);
+        self.look(false, cx);
     }
 
     /// Called before each picture. What the user looks at needs no mark.
-    pub fn look(&mut self, looking: bool) {
-        let mut activity = lock(&self.activity);
-        activity.look(looking, Instant::now());
+    pub fn look(&mut self, looking: bool, cx: &mut Context<Self>) {
+        lock(&self.activity).look(looking, Instant::now());
         // The picture shows this one, so the same state again later is news.
-        self.known_state = activity.state();
+        self.note_state(cx);
+    }
+
+    /// Returns whether the state is another one than the last time.
+    pub(super) fn note_state(&mut self, cx: &mut Context<Self>) -> bool {
+        let state = self.state();
+        let is_new = std::mem::replace(&mut self.known_state, state) != state;
+        if is_new && state.wants_attention() {
+            cx.emit(WantsUser);
+        }
+        is_new
     }
 
     /// Work can end without a word. This looks after it each second, and only while there is some.
@@ -115,8 +129,7 @@ impl Terminal {
                         this.ticks = None;
                     }
                     // A picture without a change would only cost power.
-                    let state = this.state();
-                    if std::mem::replace(&mut this.known_state, state) != state {
+                    if this.note_state(cx) {
                         cx.notify();
                     }
                     goes_on

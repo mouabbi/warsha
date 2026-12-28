@@ -2,13 +2,14 @@
 
 mod drag;
 mod find;
+pub mod messages;
 mod names;
 mod palette;
 mod sidebar;
 mod text;
 mod themes;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -107,6 +108,8 @@ pub struct Workbench {
     spaces: Spaces,
     /// Each pane of `spaces` has one.
     terminals: HashMap<PaneId, Entity<Terminal>>,
+    /// Those with a message of Windows on the screen or in its list.
+    told: HashSet<PaneId>,
     has_sidebar: bool,
     /// Only the terminals are shown.
     is_focus_mode: bool,
@@ -145,6 +148,13 @@ impl Workbench {
         // GPUI tells the new screen only after the move.
         cx.observe_window_display(window, |_, window, cx| open::keep_place(window, cx))
             .detach();
+        // A window that is minimized gets no pictures, so this cannot wait for one.
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.look_at_terminals(window, cx);
+            cx.notify();
+        })
+        .detach();
+        Self::listen_to_messages(window, cx);
         let spaces = open::spaces(cx);
         let panes = spaces.list().iter().flat_map(|space| space.layout.panes());
         // A program starts when its terminal is first shown, so the other workspaces cost nothing.
@@ -153,6 +163,7 @@ impl Workbench {
             let folder = open::folder(pane, cx);
             let program = first.clone().unwrap_or_else(|| program.clone());
             let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
+            Self::listen_to(pane, &terminal, window, cx);
             terminals.insert(pane, terminal);
         }
         if let Some(terminal) = spaces.active().and_then(|pane| terminals.get(&pane)) {
@@ -162,6 +173,7 @@ impl Workbench {
         Self {
             program,
             terminals,
+            told: HashSet::new(),
             spaces,
             has_sidebar: true,
             is_focus_mode: false,
@@ -249,6 +261,7 @@ impl Workbench {
     ) {
         let program = self.program.clone();
         let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
+        Self::listen_to(pane, &terminal, window, cx);
         self.terminals.insert(pane, terminal);
         cx.notify();
     }
@@ -589,12 +602,7 @@ impl Render for Workbench {
         if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
         }
-        let active = self.spaces.active();
-        for (pane, terminal) in &self.terminals {
-            let is_here = active == Some(*pane) && window.is_window_active();
-            let looking = is_here && terminal.read(cx).focus_handle(cx).is_focused(window);
-            terminal.update(cx, |terminal, _| terminal.look(looking));
-        }
+        self.look_at_terminals(window, cx);
         let terminals = &self.terminals;
         let folders: HashMap<_, _> = terminals
             .iter()
