@@ -1,0 +1,117 @@
+//! Every action of the window, once, for the shortcuts, the buttons and the command palette
+//! (SPEC.md, section 5.8).
+
+/// What the user can do. The order is that of the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Command {
+    NewWorkspace,
+    SplitRight,
+    SplitBelow,
+    CloseTerminal,
+    ZoomTerminal,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    ToggleSidebar,
+    Themes,
+    Palette,
+}
+
+impl Command {
+    pub const ALL: [Self; 12] = [
+        Self::NewWorkspace,
+        Self::SplitRight,
+        Self::SplitBelow,
+        Self::CloseTerminal,
+        Self::ZoomTerminal,
+        Self::FocusLeft,
+        Self::FocusRight,
+        Self::FocusUp,
+        Self::FocusDown,
+        Self::ToggleSidebar,
+        Self::Themes,
+        Self::Palette,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::NewWorkspace => "New workspace",
+            Self::SplitRight => "Split right",
+            Self::SplitBelow => "Split below",
+            Self::CloseTerminal => "Close terminal",
+            Self::ZoomTerminal => "Fill the window with this terminal, or show all",
+            Self::FocusLeft => "Go to the terminal at the left",
+            Self::FocusRight => "Go to the terminal at the right",
+            Self::FocusUp => "Go to the terminal above",
+            Self::FocusDown => "Go to the terminal below",
+            Self::ToggleSidebar => "Show or hide the sidebar",
+            Self::Themes => "Choose a theme",
+            Self::Palette => "Search commands",
+        }
+    }
+
+    /// The keys, with names joined by `-`, such as `ctrl-shift-t`.
+    pub fn keys(self) -> &'static str {
+        match self {
+            Self::NewWorkspace => "ctrl-shift-t",
+            Self::SplitRight => "ctrl-shift-d",
+            Self::SplitBelow => "ctrl-shift-s",
+            Self::CloseTerminal => "ctrl-shift-w",
+            Self::ZoomTerminal => "ctrl-shift-enter",
+            Self::FocusLeft => "alt-left",
+            Self::FocusRight => "alt-right",
+            Self::FocusUp => "alt-up",
+            Self::FocusDown => "alt-down",
+            Self::ToggleSidebar => "ctrl-shift-l",
+            // This will open all settings (T26.2).
+            Self::Themes => "ctrl-,",
+            Self::Palette => "ctrl-shift-k",
+        }
+    }
+
+    /// The keys as people write them, such as `Ctrl+Shift+T`.
+    pub fn shown_keys(self) -> String {
+        let names = self.keys().split('-').map(|name| {
+            let mut letters = name.chars();
+            let first = letters.next().map(|first| first.to_ascii_uppercase());
+            first.into_iter().chain(letters).collect::<String>()
+        });
+        names.collect::<Vec<_>>().join("+")
+    }
+}
+
+/// The places of the texts that fit what the user typed, the best first. Each typed word must be
+/// in the text. Texts that fit equally well keep their order.
+pub fn search<T: AsRef<str>>(typed: &str, texts: &[T]) -> Vec<usize> {
+    let typed = typed.to_lowercase();
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    let mut found: Vec<(usize, usize)> = texts
+        .iter()
+        .enumerate()
+        .filter_map(|(place, text)| Some((distance(&words, text.as_ref())?, place)))
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, place)| place).collect()
+}
+
+/// Lower is better: a word at the start of the text, then at the start of one of its words, then
+/// inside a word. `None` when a word is missing.
+fn distance(words: &[&str], text: &str) -> Option<usize> {
+    let text = text.to_lowercase();
+    let mut sum = 0;
+    for word in words {
+        let mut best = None;
+        for (at, _) in text.match_indices(word) {
+            let is_start = !text[..at].ends_with(char::is_alphanumeric);
+            let rank = match (at, is_start) {
+                (0, _) => 0,
+                (_, true) => 1,
+                (_, false) => 2,
+            };
+            best = Some(best.map_or(rank, |best: usize| best.min(rank)));
+        }
+        sum += best?;
+    }
+    Some(sum)
+}
