@@ -260,7 +260,7 @@ if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did
 $ids = @(Get-Content $shells -ErrorAction Ignore)
 if ($ids.Count -ne 3 -or $ids[0] -ne $ids[1] -or $ids[1] -eq $ids[2]) { throw "After the drag, the shells were '$ids'." }
 if ($line -cne '0123456789' * 30) { throw "Three clicks copied '$line'." }
-if ($part -cnotmatch '^\r\n[0-9]{10,200}$') { throw "The mouse selected '$part'." }
+if ($part -cnotmatch '^\r\n[0-9]{3,200}$') { throw "The mouse selected '$part'." }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

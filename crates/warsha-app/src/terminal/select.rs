@@ -34,13 +34,14 @@ impl Terminal {
         let (x, row) = self.grid.place_at(event.position);
         {
             let mut engine = self.engine();
-            if event.modifiers.shift && engine.has_selection() {
-                engine.select_to(x, row);
-            } else {
+            if !(event.modifiers.shift && engine.select_to(x, row)) {
                 engine.select(by, x, row);
             }
         }
-        self.selecting.mouse = Some(event.position);
+        self.selecting = Selecting {
+            mouse: Some(event.position),
+            scrolls: None,
+        };
         cx.notify();
     }
 
@@ -48,9 +49,9 @@ impl Terminal {
     /// to the whole window.
     pub fn follow_mouse(this: &Entity<Self>, window: &mut Window) {
         let terminal = this.downgrade();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase.capture() {
-                let _ = terminal.update(cx, |this, cx| this.mouse_moved(event, cx));
+                let _ = terminal.update(cx, |this, cx| this.mouse_moved(event, window, cx));
             }
         });
         let terminal = this.downgrade();
@@ -61,7 +62,7 @@ impl Terminal {
         });
     }
 
-    fn mouse_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting.mouse.is_none() {
             return;
         }
@@ -75,10 +76,10 @@ impl Terminal {
         if self.lines_beside(event.position) == 0 {
             self.selecting.scrolls = None;
         } else if self.selecting.scrolls.is_none() {
-            self.selecting.scrolls = Some(cx.spawn(async move |this, cx| {
+            self.selecting.scrolls = Some(cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(SCROLL_EVERY).await;
-                    if this.update(cx, Self::scroll_beside).is_err() {
+                    if !matches!(this.update_in(cx, Self::scroll_beside), Ok(true)) {
                         return;
                     }
                 }
@@ -86,13 +87,18 @@ impl Terminal {
         }
     }
 
-    /// The mouse can stand still, so this does not wait for it to move.
-    fn scroll_beside(&mut self, cx: &mut Context<Self>) {
-        if let Some(mouse) = self.selecting.mouse {
-            let lines = self.lines_beside(mouse);
-            self.engine().scroll(lines);
-            self.select_to(mouse, cx);
-        }
+    /// The mouse can stand still, so this does not wait for it to move. Returns whether to go on:
+    /// a key can bring another terminal while the button is down.
+    fn scroll_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_here = self.focus.is_focused(window) && window.is_window_active();
+        let Some(mouse) = self.selecting.mouse.filter(|_| is_here) else {
+            self.selecting.mouse = None;
+            return false;
+        };
+        let lines = self.lines_beside(mouse);
+        self.engine().scroll(lines);
+        self.select_to(mouse, cx);
+        true
     }
 
     fn lines_beside(&self, mouse: Point<Pixels>) -> i32 {
@@ -107,15 +113,22 @@ impl Terminal {
     }
 
     /// Copies the selected text and ends the selection, so that the next Ctrl+C goes to the
-    /// program. Returns whether there was any.
+    /// program. Returns whether there was a selection, if only of empty cells.
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(text) = self.engine().selected_text() else {
-            return false;
+        let text = {
+            let mut engine = self.engine();
+            if !engine.has_selection() {
+                return false;
+            }
+            let text = engine.selected_text();
+            engine.unselect();
+            text
         };
-        // As Windows programs expect it.
-        let text = text.replace('\n', "\r\n");
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.engine().unselect();
+        if let Some(text) = text {
+            // As Windows programs expect it.
+            let text = text.replace('\n', "\r\n");
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
         // The key repeats while it is down. That must not end the program.
         self.skip_held_key();
         cx.notify();
