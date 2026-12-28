@@ -33,6 +33,20 @@ impl State {
     pub fn wants_attention(self) -> bool {
         matches!(self, Self::NeedsInput | Self::Done | Self::Error)
     }
+
+    /// The state that one mark for several terminals shows: a question first, as work stands still
+    /// until the user answers.
+    pub fn most_urgent(states: impl Iterator<Item = Self>) -> Self {
+        let order = [
+            Self::Idle,
+            Self::Working,
+            Self::Done,
+            Self::Error,
+            Self::NeedsInput,
+        ];
+        let states = states.max_by_key(|state| order.iter().position(|other| other == state));
+        states.unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

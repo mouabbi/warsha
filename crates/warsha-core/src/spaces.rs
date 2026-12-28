@@ -19,6 +19,8 @@ pub struct Space {
     /// The terminal that has the focus while the workspace is shown. Always in the layout, and
     /// never hidden by another one that is zoomed.
     pub active: PaneId,
+    /// The sidebar hides its terminals.
+    pub collapsed: bool,
 }
 
 impl Space {
@@ -106,6 +108,7 @@ impl Spaces {
                 name: workspace.name.as_deref().and_then(clean_name),
                 layout: workspace.layout.clone(),
                 active,
+                collapsed: workspace.collapsed,
             });
         }
         if spaces.list.is_empty() {
@@ -131,6 +134,7 @@ impl Spaces {
             workspace.name = space.name.clone();
             workspace.layout = space.layout.clone();
             workspace.focus = Some(space.active);
+            workspace.collapsed = space.collapsed;
             workspace.panes = (space.layout.panes().into_iter())
                 .map(|pane| {
                     let mut kept = panes.remove(&pane).unwrap_or_default();
@@ -166,6 +170,13 @@ impl Spaces {
         }
     }
 
+    /// Hides the terminals of a workspace in the sidebar, or shows them again.
+    pub fn collapse(&mut self, number: u64) {
+        if let Some(space) = self.list.iter_mut().find(|space| space.number == number) {
+            space.collapsed = !space.collapsed;
+        }
+    }
+
     /// Adds a workspace with one pane, and shows it.
     pub fn add(&mut self) -> PaneId {
         let pane = self.new_pane();
@@ -180,6 +191,7 @@ impl Spaces {
             name: None,
             layout: Layout::new(pane),
             active: pane,
+            collapsed: false,
         });
         self.next_space += 1;
         self.shown = self.list.len() - 1;

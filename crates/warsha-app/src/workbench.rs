@@ -3,6 +3,7 @@
 mod agents;
 mod drag;
 mod find;
+mod menus;
 pub mod messages;
 mod names;
 mod palette;

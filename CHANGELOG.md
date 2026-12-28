@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The right mouse button opens a menu on a workspace and on a terminal in the sidebar.
+- A workspace in the sidebar can hide its terminals. It then shows how many there are, and the most
+  urgent mark. It stays so at the next start.
 - The + button at the top opens a menu that starts Claude Code, Codex and other agents that are on this
   PC, beside the active terminal and in its folder. For the others it opens the page of their makers.
 - When Warsha is not in front, Windows tells you that a terminal waits, is done or has failed, and the

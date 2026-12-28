@@ -289,3 +289,18 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_collapsed_workspace_stays_collapsed() {
+    let mut spaces = two_workspaces();
+    spaces.collapse(2);
+    spaces.collapse(9);
+    let mut window = Window::default();
+    assert!(spaces.keep_in(&mut window, |_| None));
+    let mut again = Spaces::open(&window, PaneId(9));
+    let collapsed: Vec<_> = again.list().iter().map(|space| space.collapsed).collect();
+    assert_eq!(collapsed, [false, true]);
+    again.collapse(2);
+    assert!(again.keep_in(&mut window, |_| None));
+    assert!(!window.workspaces[1].collapsed);
+}

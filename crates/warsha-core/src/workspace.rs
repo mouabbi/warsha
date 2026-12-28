@@ -48,6 +48,8 @@ pub struct Workspace {
     pub layout: Layout,
     pub focus: Option<PaneId>,
     pub panes: BTreeMap<PaneId, Pane>,
+    /// The sidebar shows only its name.
+    pub collapsed: bool,
     /// Values this version does not know. They are written back unchanged.
     #[serde(flatten)]
     pub other: Map<String, Value>,
