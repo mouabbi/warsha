@@ -20,6 +20,8 @@ fn a_title_of_a_program_stays() {
     assert_eq!(title(Some("✳ Fix the tests"), "claude"), "✳ Fix the tests");
     assert_eq!(title(Some("run C:\\a\\b.exe"), "pwsh"), "run C:\\a\\b.exe");
     assert_eq!(title(Some("build.exe"), "pwsh"), "build.exe");
+    let building = r"Building: C:\out\app.exe";
+    assert_eq!(title(Some(building), "pwsh"), building);
 }
 
 #[test]
