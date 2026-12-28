@@ -39,6 +39,8 @@ pub struct Changes {
     /// The place of the file whose lines are shown.
     chosen: usize,
     lines: Shown,
+    /// The path of the file that `lines` belongs to.
+    lines_of: String,
     files_scroll: UniformListScrollHandle,
     lines_scroll: UniformListScrollHandle,
     /// Stop the Git commands that nobody waits for any more.
@@ -122,6 +124,7 @@ impl Workbench {
             folder: folder.clone().unwrap_or_default().into(),
             chosen: 0,
             lines: Shown::Nothing("".into()),
+            lines_of: String::new(),
             files_scroll: UniformListScrollHandle::new(),
             lines_scroll: UniformListScrollHandle::new(),
             looks: Cancel::default(),
@@ -173,7 +176,7 @@ impl Workbench {
         changes.found = match found {
             Ok(Some(files)) => Found::Files(Arc::new(files)),
             Ok(None) => Found::Nothing("This folder is in no Git repository.".into()),
-            Err(error) => Found::Nothing(error.to_string().into()),
+            Err(error) => Found::Nothing(shown_text(&error.to_string()).into()),
         };
         let same = changes
             .files()
@@ -190,17 +193,18 @@ impl Workbench {
         changes.reads.cancel();
         let cancel = Cancel::default();
         changes.reads = cancel.clone();
-        let is_same = changes.chosen == place && matches!(changes.lines, Shown::Lines { .. });
         changes.chosen = place;
         let Found::Files(files) = &changes.found else {
             changes.lines = Shown::Nothing("".into());
             return;
         };
-        if place >= files.status.files.len() {
+        let Some(file) = files.status.files.get(place) else {
             changes.lines = Shown::Nothing("Nothing changed since the last commit.".into());
             return;
-        }
-        if !is_same {
+        };
+        // After reading again, the old lines of the same file stay until the new ones are here.
+        if changes.lines_of != file.path || !matches!(changes.lines, Shown::Lines { .. }) {
+            changes.lines_of.clone_from(&file.path);
             changes.lines = Shown::Nothing("Reading…".into());
             changes.lines_scroll = UniformListScrollHandle::new();
         }
@@ -217,11 +221,11 @@ impl Workbench {
                     Ok(lines) => {
                         let lines: Vec<_> = lines.iter().map(Line::new).collect();
                         let longest = lines.iter().enumerate();
-                        let widest = longest.max_by_key(|(_, line)| line.text.chars().count());
+                        let widest = longest.max_by_key(|(_, line)| width(&line.text));
                         let widest = widest.map_or(0, |(place, _)| place);
                         Shown::Lines { lines, widest }
                     }
-                    Err(error) => Shown::Nothing(error.to_string().into()),
+                    Err(error) => Shown::Nothing(shown_text(&error.to_string()).into()),
                 }
             }
         });
@@ -254,12 +258,10 @@ impl Workbench {
         let Some(changes) = &self.changes else {
             return;
         };
-        let Shown::Lines { lines, .. } = &changes.lines else {
-            return;
-        };
         let scroll = changes.lines_scroll.0.borrow().base_handle.clone();
         let height = scroll.bounds().size.height;
-        let most = (px(LINE) * lines.len() as f32 - height).max(px(0.0));
+        // Rows are drawn in whole points of the screen, so their height is not exactly `LINE`.
+        let most = scroll.max_offset().y;
         let mut offset = scroll.offset();
         offset.y = (offset.y - height * 0.9 * by).clamp(-most, px(0.0));
         scroll.set_offset(offset);
@@ -407,6 +409,19 @@ impl Line {
     }
 }
 
+/// What Git says can have the name of a file in it.
+fn shown_text(text: &str) -> String {
+    let lines: Vec<_> = text.lines().map(shown_line).collect();
+    lines.join("\n")
+}
+
+/// Nearly, to find the widest line: letters of Chinese and pictures need two places.
+fn width(text: &str) -> usize {
+    text.chars()
+        .map(|c| if c < '\u{1100}' { 1 } else { 2 })
+        .sum()
+}
+
 /// Why a file has no lines to show.
 fn empty(file: &File) -> &'static str {
     match file.lines {
@@ -447,7 +462,7 @@ fn header(changes: &Changes, colors: Colors, cx: &Context<Workbench>) -> Div {
                 removed += r;
             }
         }
-        warning.clone_from(&status.warning);
+        warning = status.warning.as_deref().map(shown_text);
     }
     let count = match changes.files().len() {
         0 => String::new(),
@@ -617,7 +632,7 @@ fn draw_line(line: &Line, colors: Colors) -> Div {
     let number = |number: &SharedString| {
         div()
             .flex_none()
-            .w(px(40.0))
+            .w(px(52.0))
             .pr(px(6.0))
             .text_right()
             .text_color(colors.muted.opacity(0.7))

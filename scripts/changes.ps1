@@ -61,7 +61,7 @@ $null = [Changes.Native]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
 Send "cls; cd $folder~" 3
 $before = Get-Colors 'screenshot-project.png'
 Send '^+g' 5
-# The files are notes.md, old.txt and src/main.rs in the order of Git, the new one at the end.
+# old.txt, src/main.rs and then the new notes.md.
 $seen = foreach ($n in 1..3) {
     , (Get-Colors "screenshot-changes-$n.png")
     Send '{DOWN}' 3

@@ -12,6 +12,21 @@ fn a_line_cannot_hide_something() {
     // CVE-2021-42574: the text after such a sign is drawn in another order.
     assert_eq!(shown_line("a\u{202e}b\u{2066}c"), "a\u{fffd}b\u{fffd}c");
     assert_eq!(shown_line("a\u{200b}\u{1b}[31m"), "a\u{fffd}\u{fffd}[31m");
+    assert_eq!(shown_line("let \u{3164} = 1"), "let \u{fffd} = 1");
+    assert_eq!(shown_line("a\u{e0061}\u{fe01}"), "a\u{fffd}\u{fffd}");
+    assert_eq!(shown_line("a\u{200d}b\u{fe0f}"), "a\u{fffd}b\u{fffd}");
+}
+
+#[test]
+fn signs_that_a_language_or_a_picture_needs_stay() {
+    for text in [
+        "می\u{200c}خواهم",
+        "👩\u{200d}💻",
+        "❤\u{fe0f}",
+        "1\u{fe0f}\u{20e3}",
+    ] {
+        assert_eq!(shown_line(text), text);
+    }
 }
 
 #[test]
