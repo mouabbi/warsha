@@ -4,22 +4,23 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Element, ElementId, ElementInputHandler, Entity, Font, FontStyle,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign, TextRun,
+    App, BorderStyle, Bounds, Element, ElementId, ElementInputHandler, Entity, Font, FontFeatures,
+    FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels,
+    Point, ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign, TextRun,
     UnderlineStyle, Window, fill, font, outline, point, px, relative, rgb, size,
 };
 use warsha_term::engine::Size;
 use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
 
 use super::Terminal;
-use crate::measure;
+use crate::{measure, ui};
 
 const FONT_SIZE: f32 = 14.0;
 /// Around the cells, as in SPEC.md, section 5.1.
 const PADDING: f32 = 14.0;
-/// The first one that is installed. Windows 10 does not always have the first.
-const FONTS: [&str; 2] = ["Cascadia Mono", "Consolas"];
+/// The first one that is there. The first comes with the app, and the last with every Windows.
+const FONTS: [&str; 3] = [ui::TERMINAL_FONT, "Cascadia Mono", "Consolas"];
+const LAST: &str = FONTS[2];
 
 /// The place of the cells on the screen, and the text of the last picture.
 #[derive(Default)]
@@ -66,8 +67,10 @@ impl Grid {
         let text = window.text_system();
         let installed = text.all_font_names();
         let is_installed = |name: &&&str| installed.iter().any(|other| other == **name);
-        let family = FONTS.iter().find(is_installed).unwrap_or(&FONTS[1]);
-        let font = font(*family);
+        let family = FONTS.iter().find(is_installed).unwrap_or(&LAST);
+        let mut font = font(*family);
+        // `!=` stays two signs. The setting for it comes with the settings screen.
+        font.features = FontFeatures::disable_ligatures();
         let id = text.resolve_font(&font);
         // Whole pixels of the screen keep box lines without gaps.
         let whole = |length: Pixels| px((f32::from(length) * scale).round().max(1.0) / scale);
@@ -102,7 +105,7 @@ impl Grid {
     }
 
     fn shape(&self, text: &str, style: &Style, window: &mut Window) -> ShapedLine {
-        let mut font = self.font.clone().unwrap_or_else(|| font(FONTS[1]));
+        let mut font = self.font.clone().unwrap_or_else(|| font(LAST));
         if style.bold {
             font.weight = FontWeight::BOLD;
         }

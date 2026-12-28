@@ -51,7 +51,7 @@ impl Folder {
 }
 
 #[test]
-fn a_first_start_uses_the_defaults_of_govi() {
+fn a_first_start_uses_the_defaults() {
     let folder = Folder::new();
     let loaded = folder.load();
     assert!(loaded.problem.is_none() && !loaded.file.is_read_only());

@@ -1,4 +1,5 @@
 [graph]
+# `just deny` names each of these itself. Add a new one there too.
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 
 [advisories]

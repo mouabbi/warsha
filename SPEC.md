@@ -265,6 +265,7 @@ Menus 0.12 s, sidebar and focus mode 0.16 s, pane buttons 0.12 s. No motion when
 | Name and logo | Own name, logo and icon. Never use Govi's wordmark or the Ghostty name |
 | Window buttons | Three round buttons at the left, as Govi. A setting switches to Windows buttons at the right |
 | Icons | Apple's SF Symbols cannot be used on Windows. Use Lucide icons of the same shape, and redraw Govi's own sidebar icons |
+| Default theme | Graphite (dark) in place of Paper |
 | Interface font | Geist, under its open font licence |
 | Glass effect | Solid tinted panel by default. Windows 11 blur is optional, because it costs graphics time |
 | Agent logos | Use only where the owner's brand rules allow it; otherwise a neutral icon |
