@@ -19,7 +19,7 @@ try {
     $bytes = New-Object byte[] 100
     $text = ''
     # The end of `ESC [ < 0 ; column ; row m`, when the button goes up.
-    while ($text -notmatch 'm$') { $text += [Text.Encoding]::ASCII.GetString($bytes, 0, $stream.Read($bytes, 0, 100)) }
+    while ($text -cnotmatch 'm$') { $text += [Text.Encoding]::ASCII.GetString($bytes, 0, $stream.Read($bytes, 0, 100)) }
     Set-Content $Out $text.Replace($escape, 'ESC')
 } finally {
     [Console]::Write("$escape[?1006l$escape[?1000l")
