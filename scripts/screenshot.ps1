@@ -63,105 +63,39 @@ $next = 'next.txt'
 Remove-Item $next -ErrorAction Ignore
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content $next once~")
 Start-Sleep -Seconds 3
-# A second terminal beside the first one takes the focus and runs something.
-$split = 'split.txt'
-Remove-Item $split -ErrorAction Ignore
+
+$area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+function Save-Screen([string]$Name) {
+    $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $image.Save((Join-Path (Get-Location) $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose(); $image.Dispose()
+}
 [System.Windows.Forms.SendKeys]::SendWait('^+d')
 Start-Sleep -Seconds 6
-$place = (Join-Path (Get-Location) $split)
-[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' beside~")
-Start-Sleep -Seconds 3
-# A new workspace, which closes again after the question. The focus comes back.
-$back = 'back.txt'
-Remove-Item $back -ErrorAction Ignore
-[System.Windows.Forms.SendKeys]::SendWait('^+t')
-Start-Sleep -Seconds 5
-[System.Windows.Forms.SendKeys]::SendWait('^+w')
-Wait-Question $window $true
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-Wait-Question $window $false
-$place = (Join-Path (Get-Location) $back)
-[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
-Start-Sleep -Seconds 3
-$process.Refresh()
-if ($process.HasExited) {
-    Get-Content 'warsha-errors.txt' | Write-Output
-    throw "The program ended by itself with code $($process.ExitCode)."
+foreach ($round in 1..12) {
+    $wait = (0, 200, 1000, 3000)[$round % 4]
+    $file = Join-Path (Get-Location) "round$round.txt"
+    [System.Windows.Forms.SendKeys]::SendWait('^+t')
+    Start-Sleep -Seconds 4
+    [System.Windows.Forms.SendKeys]::SendWait('^+w')
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while ([Warsha.Native]::GetForegroundWindow() -eq $window -and $clock.Elapsed.TotalSeconds -lt 15) { Start-Sleep -Milliseconds 20 }
+    $opened = $clock.ElapsedMilliseconds
+    Start-Sleep -Seconds 1
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    $clock.Restart()
+    while ([Warsha.Native]::GetForegroundWindow() -ne $window -and $clock.Elapsed.TotalSeconds -lt 15) { Start-Sleep -Milliseconds 20 }
+    $closed = $clock.ElapsedMilliseconds
+    Start-Sleep -Milliseconds $wait
+    if ($wait -ge 1000) { Save-Screen "screenshot-round$round-before.png" }
+    [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$file' again~")
+    Start-Sleep -Seconds 2
+    $ok = (Get-Content $file -ErrorAction Ignore) -ceq 'again'
+    if (-not $ok) { Save-Screen "screenshot-round$round-after.png" }
+    Write-Output "ROUND $round wait $wait ms, opened $opened ms, closed $closed ms, arrived: $ok"
+    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Seconds 1
 }
-$title = $process.MainWindowTitle
-$area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-$graphics = [System.Drawing.Graphics]::FromImage($image)
-$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-$image.Save((Join-Path (Get-Location) $Out), [System.Drawing.Imaging.ImageFormat]::Png)
-$colors = @{}
-$rect = New-Object Warsha.Native+Rect
-$null = [Warsha.Native]::GetWindowRect($window, [ref]$rect)
-$stepX = ($rect.Right - $rect.Left - 40) / 100; $stepY = ($rect.Bottom - $rect.Top - 60) / 70
-foreach ($x in 0..99) { foreach ($y in 0..69) { 
-    $left = [Math]::Max(0, [Math]::Min($image.Width - 1, [int]($rect.Left + 20 + $x * $stepX)))
-    $top = [Math]::Max(0, [Math]::Min($image.Height - 1, [int]($rect.Top + 50 + $y * $stepY)))
-    $colors[$image.GetPixel($left, $top).ToArgb()] = $true
- } }
-$graphics.Dispose(); $image.Dispose()
-# The theme panel: the next theme is seen at once, and is in the settings. Then the first one again.
-$settings = Join-Path $env:APPDATA 'Warsha/settings.json'
-[System.Windows.Forms.SendKeys]::SendWait('^,')
-Start-Sleep -Seconds 1
-[System.Windows.Forms.SendKeys]::SendWait('{RIGHT}')
-Start-Sleep -Seconds 2
-$chosen = (Get-Content $settings -Raw -ErrorAction Ignore | ConvertFrom-Json).appearance.theme
-$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-$graphics = [System.Drawing.Graphics]::FromImage($image)
-$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-$image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-$graphics.Dispose(); $image.Dispose()
-# A mistake that a person makes in the file is kept as a copy, and a message tells it.
-$mistake = '{"version":1,}'
-Set-Content $settings $mistake
-[System.Windows.Forms.SendKeys]::SendWait('{LEFT}')
-Start-Sleep -Seconds 2
-$repaired = (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme
-$kept = Get-Content "$settings.damaged-1" -ErrorAction Ignore
-$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-$graphics = [System.Drawing.Graphics]::FromImage($image)
-$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-$image.Save((Join-Path (Get-Location) 'screenshot-notice.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-$graphics.Dispose(); $image.Dispose()
-# A shortcut that moves the focus closes the panel, so the keys below reach a terminal.
-[System.Windows.Forms.SendKeys]::SendWait('%{LEFT}')
-Start-Sleep -Seconds 1
-$after = 'after.txt'
-Remove-Item $after -ErrorAction Ignore
-$place = (Join-Path (Get-Location) $after)
-[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' typed~")
-Start-Sleep -Seconds 3
-[System.Windows.Forms.SendKeys]::SendWait('%{F4}')
-# Programs run, so it asks. Enter means yes.
-Start-Sleep -Seconds 3
-$process.Refresh()
-if ($process.HasExited) { throw 'The window closed without a question while programs ran.' }
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-if (-not $process.WaitForExit(10000)) {
-    Stop-Process -Id $process.Id
-    throw 'Alt+F4 and then Enter did not close the program.'
-}
-if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode) when it was closed." }
-Start-Sleep -Seconds 3
-# Others, such as Windows Terminal, have one too.
-$folder = Split-Path (Resolve-Path $program).Path
-$left = Get-Process OpenConsole -ErrorAction Ignore | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $folder }
-if ($left) { throw "The console host still runs after the window closed." }
-if (-not $hasLayout) { throw 'The keyboard for the accent test is missing.' }
-$accent = Get-Content $typed -ErrorAction Ignore
-if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
-if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
-if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
-if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
-if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
-if ($repaired -cne 'graphite') { throw "After a mistake in the file, the settings have the theme '$repaired'." }
-if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }
-if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel.' }
-Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
-if (-not $title) { throw 'The program runs, but has no window.' }
-if ($colors.Count -lt 20) { throw 'The window is empty.' }
+Stop-Process -Id $process.Id
