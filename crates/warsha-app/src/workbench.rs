@@ -599,7 +599,7 @@ fn draw_divider(divider: &Divider, colors: Colors) -> impl IntoElement + use<> {
 }
 
 /// The three round buttons at the left. Windows itself does the work, as for its own buttons.
-fn window_buttons(window: &Window, colors: Colors, cx: &mut Context<Workbench>) -> Div {
+fn window_buttons(window: &Window, colors: Colors, cx: &Context<Workbench>) -> Div {
     let this = cx.entity().downgrade();
     let resting = (!window.is_window_active()).then(|| colors.text.opacity(0.2));
     let button = |id: &'static str, label, color: u32, sign, area| {
