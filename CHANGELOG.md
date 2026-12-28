@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- F11 shows only the terminals, and everything again. Ctrl+Shift+P searches the terminals of all
+  workspaces.
 - Workspaces can have names: click one twice in the sidebar, or press Ctrl+Shift+U.
 - Hold Ctrl and click a web address to open it in the browser, or a file to see it in Explorer. While
   Ctrl is down, Warsha shows where the link leads.

@@ -32,7 +32,8 @@ fn no_shortcut_takes_keys_that_the_shell_or_windows_needs() {
             !(mods.contains(&"shift") && mods.contains(&"alt")),
             "{keys}"
         );
-        assert!(!mods.is_empty(), "{keys}");
+        // Alone, only the key that fills the window in other Windows programs too.
+        assert!(!mods.is_empty() || keys == "f11", "{keys}");
     }
 }
 
@@ -42,6 +43,7 @@ fn keys_are_shown_as_people_write_them() {
     assert_eq!(Command::ZoomTerminal.shown_keys(), "Ctrl+Shift+Enter");
     assert_eq!(Command::FocusLeft.shown_keys(), "Alt+Left");
     assert_eq!(Command::Settings.shown_keys(), "Ctrl+,");
+    assert_eq!(Command::FocusMode.shown_keys(), "F11");
     assert_eq!(Command::LargerText.shown_keys(), "Ctrl+=");
     assert_eq!(Command::SmallerText.shown_keys(), "Ctrl+-");
 }

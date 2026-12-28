@@ -23,6 +23,7 @@ impl Workbench {
         let workspace = space.number;
         let name = space.title();
         self.has_sidebar = true;
+        self.is_focus_mode = false;
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(name)

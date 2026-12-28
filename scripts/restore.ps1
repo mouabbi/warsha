@@ -7,7 +7,11 @@ $file = Join-Path $env:APPDATA 'Warsha/workspaces/open.json'
 Remove-Item "$file*" -ErrorAction Ignore
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Restore -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 '@
 $here = (Get-Location).Path
 function Start-Warsha {
@@ -86,6 +90,38 @@ Remove-Item $where -ErrorAction Ignore
 # The one on the right was split from it, so it has the same folder.
 Send "Set-Content '$where' {(}Get-Location{)}.Path~" 3
 Save-Picture 'screenshot-folders.png'
+# In focus mode, the terminals get the room of the bars. A click on the thin bar ends it.
+$heights = foreach ($step in 1..3) {
+    Remove-Item $named -ErrorAction Ignore
+    Send "Set-Content '$named' {(}[Console]::WindowHeight{)}~" 3
+    Get-Content $named -ErrorAction Ignore
+    if ($step -eq 1) { Send '{F11}' 2 }
+    if ($step -eq 2) {
+        Save-Picture 'screenshot-focus.png'
+        $rect = New-Object Restore.Native+Rect
+        $null = [Restore.Native]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
+        $null = [Restore.Native]::SetCursorPos(($rect.Left + $rect.Right) / 2, $rect.Top + 14)
+        Start-Sleep -Milliseconds 500
+        [Restore.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+        [Restore.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+        Start-Sleep -Seconds 2
+    }
+}
+# The search for terminals goes from the left one to the second one of the workspace with this name.
+Send '%{LEFT}' 1
+Send '^+u' 1
+Send 'api~' 1
+Send '^+p' 1
+Send 'api 2' 1
+Save-Picture 'screenshot-terminals.png'
+Send '~' 1
+Remove-Item $named -ErrorAction Ignore
+Send "Set-Content '$named' `$PID~" 3
+Send '%{LEFT}' 1
+Send "Add-Content '$named' `$PID~" 3
+$both = @(Get-Content $named -ErrorAction Ignore)
+if ([int]$heights[1] -le [int]$heights[0] -or $heights[2] -ne $heights[0]) { throw "The heights were '$heights'." }
+if ($both.Count -ne 2 -or $both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force
