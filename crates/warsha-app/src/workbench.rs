@@ -1,5 +1,6 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
+mod drag;
 mod palette;
 mod sidebar;
 mod themes;
@@ -9,8 +10,8 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, Window,
-    WindowControlArea, black, div, px, rgb,
+    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, SharedString,
+    Window, WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
 use warsha_core::commands::Command;
@@ -18,6 +19,7 @@ use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
+use self::drag::{Chip, DraggedPane, Target};
 use self::palette::Palette;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
@@ -75,6 +77,8 @@ pub struct Workbench {
     has_themes: bool,
     themes_focus: FocusHandle,
     palette: Option<Palette>,
+    /// Where a terminal that is being dragged would go.
+    target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
     /// The question before closing the window is on the screen.
@@ -110,6 +114,7 @@ impl Workbench {
             has_themes: false,
             themes_focus: cx.focus_handle(),
             palette: None,
+            target: None,
             area: Rect::new(0.0, 0.0),
             is_asking: false,
         }
@@ -224,7 +229,11 @@ impl Workbench {
         );
         cx.spawn_in(window, async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
-                let _ = this.update_in(cx, |this, window, cx| this.close(pane, window, cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.close(pane, window, cx);
+                    // Enter can still be down.
+                    this.skip_held_key(cx);
+                });
             }
         })
         .detach();
@@ -317,8 +326,11 @@ impl Workbench {
             .size_full()
             .overflow_hidden()
             .on_drag_move(cx.listener(Self::drag_divider))
+            .on_drag_move(cx.listener(Self::drag_pane))
+            .on_drop(cx.listener(Self::drop_pane))
             .children(panes)
             .children(dividers.map(|divider| draw_divider(&divider, colors)))
+            .children(self.draw_target(colors, cx))
     }
 
     fn pane(
@@ -331,7 +343,11 @@ impl Workbench {
         let Some(terminal) = self.terminals.get(&pane) else {
             return Empty.into_any_element();
         };
-        let title = terminal.read(cx).title();
+        let title = SharedString::from(terminal.read(cx).title());
+        let dragged = DraggedPane {
+            pane,
+            title: title.clone(),
+        };
         let is_active = pane == space.active;
         let is_split = space.layout.panes().len() > 1;
         let is_zoomed = space.layout.zoomed() == Some(pane);
@@ -400,6 +416,9 @@ impl Workbench {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| this.focus(pane, window, cx)),
                     )
+                    .on_drag(dragged, |dragged, offset, _, cx| {
+                        cx.new(|_| Chip::new(dragged, offset))
+                    })
                     .child(icon("square-terminal", 14.0, colors.shell))
                     .child(
                         div()
@@ -461,6 +480,7 @@ impl Render for Workbench {
             .bg(colors.canvas)
             .text_color(colors.text)
             .text_size(px(13.0))
+            .capture_key_down(cx.listener(Self::cancel_drag))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
                 this.run(*command, window, cx);
             }))

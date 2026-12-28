@@ -1,6 +1,8 @@
 //! The workspaces of a window: which terminals each one has, and which one is shown.
 
-use crate::layout::{Divider, DividerId, Layout, MAX_PANES, MIN_PANE, PaneId, Rect, Side};
+use crate::layout::{
+    Divider, DividerId, DropZone, Layout, MAX_PANES, MIN_PANE, PaneId, Rect, Side,
+};
 
 /// A layout of terminals. The sidebar shows it as one group.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,15 +75,20 @@ impl Spaces {
 
     /// Adds a workspace with one pane, and shows it.
     pub fn add(&mut self) -> PaneId {
-        let active = self.new_pane();
+        let pane = self.new_pane();
+        self.push(pane);
+        pane
+    }
+
+    /// Adds a workspace with this pane, and shows it.
+    fn push(&mut self, pane: PaneId) {
         self.list.push(Space {
             number: self.next_space,
-            layout: Layout::new(active),
-            active,
+            layout: Layout::new(pane),
+            active: pane,
         });
         self.next_space += 1;
         self.shown = self.list.len() - 1;
-        active
     }
 
     /// Puts a new pane beside one of the workspace shown, and gives it the focus. Returns `None`
@@ -101,30 +108,109 @@ impl Spaces {
         Some(new)
     }
 
-    /// Takes a pane out. A workspace without panes goes too.
-    pub fn close(&mut self, pane: PaneId) -> Closed {
-        let Some(at) = self.place(pane) else {
-            return Closed::Unknown;
-        };
-        let had_focus = self.active() == Some(pane);
-        let space = &mut self.list[at];
-        match space.layout.close(pane) {
-            Ok(Some(next)) if space.active == pane => space.active = next,
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                self.list.remove(at);
-                // The one before takes the place of the last one.
-                if self.shown > at || self.shown == self.list.len() {
-                    self.shown = self.shown.saturating_sub(1);
+    /// Moves a pane to another one, in the same workspace or in another one, and gives it the
+    /// focus. Returns whether it moved. Nothing changes when a pane would get too small.
+    pub fn dock(&mut self, pane: PaneId, target: PaneId, zone: DropZone, area: Rect) -> bool {
+        self.attempt(|spaces| {
+            let (from, to) = (spaces.place(pane)?, spaces.place(target)?);
+            if pane == target {
+                return None;
+            }
+            match zone {
+                _ if from == to => spaces.list[to].layout.dock(pane, target, zone).ok()?,
+                DropZone::Centre => {
+                    let source = &mut spaces.list[from];
+                    source.layout.replace(pane, target).ok()?;
+                    if source.active == pane {
+                        source.active = target;
+                    }
+                    spaces.list[to].layout.replace(target, pane).ok()?;
+                }
+                DropZone::Edge(side) => {
+                    spaces.list[to].layout.split(target, pane, side).ok()?;
+                    spaces.take_out(from, pane)?;
                 }
             }
-            Err(_) => return Closed::Unknown,
+            if !spaces.focus(pane) {
+                return None;
+            }
+            let areas = spaces.shown()?.layout.areas(area);
+            let is_small = |(p, room): &(PaneId, Rect)| match zone {
+                DropZone::Edge(side) => {
+                    (*p == pane || *p == target) && room.length(side.axis()) < MIN_PANE
+                }
+                DropZone::Centre => false,
+            };
+            (!areas.iter().any(is_small)).then_some(())
+        })
+    }
+
+    /// Moves a pane to the workspace with this number, beside its active pane, and gives it the
+    /// focus. Returns whether it moved.
+    pub fn move_to(&mut self, pane: PaneId, number: u64, area: Rect) -> bool {
+        let Some(space) = self.list.iter().find(|space| space.number == number) else {
+            return false;
+        };
+        let target = space.active;
+        !space.layout.contains(pane)
+            && [Side::Right, Side::Bottom]
+                .into_iter()
+                .any(|side| self.dock(pane, target, DropZone::Edge(side), area))
+    }
+
+    /// Moves a pane to a new workspace, and gives it the focus. Returns whether it moved: a pane
+    /// that is alone already has a workspace of its own.
+    pub fn move_to_new(&mut self, pane: PaneId) -> bool {
+        self.attempt(|spaces| {
+            let from = spaces.place(pane)?;
+            if spaces.list[from].layout.panes().len() < 2 {
+                return None;
+            }
+            spaces.take_out(from, pane)?;
+            spaces.push(pane);
+            Some(())
+        })
+    }
+
+    /// Keeps what `change` did only if it worked.
+    fn attempt(&mut self, change: impl FnOnce(&mut Self) -> Option<()>) -> bool {
+        let mut new = self.clone();
+        let worked = change(&mut new).is_some();
+        if worked {
+            *self = new;
+        }
+        worked
+    }
+
+    /// Takes a pane out. A workspace without panes goes too.
+    pub fn close(&mut self, pane: PaneId) -> Closed {
+        let had_focus = self.active() == Some(pane);
+        let at = self.place(pane);
+        if at.and_then(|at| self.take_out(at, pane)).is_none() {
+            return Closed::Unknown;
         }
         match self.active() {
             None => Closed::Last,
             Some(next) if had_focus => Closed::Focus(next),
             Some(_) => Closed::Beside,
         }
+    }
+
+    /// Takes a pane out of the workspace at this place in the list.
+    fn take_out(&mut self, at: usize, pane: PaneId) -> Option<()> {
+        let space = self.list.get_mut(at)?;
+        match space.layout.close(pane).ok()? {
+            Some(next) if space.active == pane => space.active = next,
+            Some(_) => {}
+            None => {
+                self.list.remove(at);
+                // The one before takes the place of the last one.
+                if self.shown > at || self.shown == self.list.len() {
+                    self.shown = self.shown.saturating_sub(1);
+                }
+            }
+        }
+        Some(())
     }
 
     /// Gives a pane the focus and shows its workspace. Returns whether the pane is here.
