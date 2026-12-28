@@ -1,5 +1,6 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
+mod palette;
 mod sidebar;
 mod themes;
 
@@ -12,10 +13,12 @@ use gpui_kit::{
     WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
+use warsha_core::commands::Command;
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
+use self::palette::Palette;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
 
@@ -25,46 +28,39 @@ const MARGIN: f32 = 12.0;
 const HEADER: f32 = 30.0;
 const CONTEXT: &str = "Workbench";
 
+/// One of the actions that have a shortcut.
+#[derive(Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = warsha, no_json)]
+struct Run(Command);
+
+// Keys that only mean something while a panel is open.
 gpui_kit::actions!(
     warsha,
     [
-        NewWorkspace,
-        ToggleSidebar,
-        OpenThemes,
         CloseThemes,
         PreviousTheme,
         NextTheme,
-        SplitRight,
-        SplitBelow,
-        CloseTerminal,
-        ZoomPane,
-        FocusLeft,
-        FocusRight,
-        FocusUp,
-        FocusDown,
+        ClosePalette,
+        PaletteUp,
+        PaletteDown,
     ]
 );
 
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
+    cx.bind_keys(Command::ALL.map(|command| KeyBinding::new(command.keys(), Run(command), on)));
     let themes = Some(themes::CONTEXT);
+    // As deep as the keys of the text field itself, which come earlier and so do not count.
+    let field = format!("{} > Input", palette::CONTEXT);
+    let field = Some(field.as_str());
     cx.bind_keys([
         KeyBinding::new("escape", CloseThemes, themes),
         KeyBinding::new("enter", CloseThemes, themes),
         KeyBinding::new("left", PreviousTheme, themes),
         KeyBinding::new("right", NextTheme, themes),
-        // This will open all settings (T26.2).
-        KeyBinding::new("ctrl-,", OpenThemes, on),
-        KeyBinding::new("ctrl-shift-t", NewWorkspace, on),
-        KeyBinding::new("ctrl-shift-l", ToggleSidebar, on),
-        KeyBinding::new("ctrl-shift-d", SplitRight, on),
-        KeyBinding::new("ctrl-shift-s", SplitBelow, on),
-        KeyBinding::new("ctrl-shift-w", CloseTerminal, on),
-        KeyBinding::new("ctrl-shift-enter", ZoomPane, on),
-        KeyBinding::new("alt-left", FocusLeft, on),
-        KeyBinding::new("alt-right", FocusRight, on),
-        KeyBinding::new("alt-up", FocusUp, on),
-        KeyBinding::new("alt-down", FocusDown, on),
+        KeyBinding::new("escape", ClosePalette, field),
+        KeyBinding::new("up", PaletteUp, field),
+        KeyBinding::new("down", PaletteDown, field),
     ]);
 }
 
@@ -78,6 +74,7 @@ pub struct Workbench {
     sidebar_width: f32,
     has_themes: bool,
     themes_focus: FocusHandle,
+    palette: Option<Palette>,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
     /// The question before closing the window is on the screen.
@@ -112,8 +109,34 @@ impl Workbench {
             sidebar_width: sidebar::WIDTH,
             has_themes: false,
             themes_focus: cx.focus_handle(),
+            palette: None,
             area: Rect::new(0.0, 0.0),
             is_asking: false,
+        }
+    }
+
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::NewWorkspace => self.new_workspace(window, cx),
+            Command::SplitRight => self.split_active(Side::Right, window, cx),
+            Command::SplitBelow => self.split_active(Side::Bottom, window, cx),
+            Command::CloseTerminal => {
+                if let Some(pane) = self.spaces.active() {
+                    self.ask_to_close(pane, window, cx);
+                }
+            }
+            Command::ZoomTerminal => {
+                if let Some(pane) = self.spaces.active() {
+                    self.zoom(pane, window, cx);
+                }
+            }
+            Command::FocusLeft => self.move_focus(Side::Left, window, cx),
+            Command::FocusRight => self.move_focus(Side::Right, window, cx),
+            Command::FocusUp => self.move_focus(Side::Top, window, cx),
+            Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
+            Command::ToggleSidebar => self.toggle_sidebar(cx),
+            Command::Themes => self.toggle_themes(window, cx),
+            Command::Palette => self.toggle_palette(window, cx),
         }
     }
 
@@ -125,12 +148,12 @@ impl Workbench {
         cx.notify();
     }
 
-    fn new_workspace(&mut self, _: &NewWorkspace, window: &mut Window, cx: &mut Context<Self>) {
+    fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.spaces.add();
         self.start(pane, window, cx);
     }
 
-    fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.has_sidebar = !self.has_sidebar;
         cx.notify();
     }
@@ -232,6 +255,23 @@ impl Workbench {
         }
     }
 
+    /// After a panel closed.
+    fn back_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.spaces.active() {
+            self.focus(pane, window, cx);
+        }
+        self.skip_held_key(cx);
+        cx.notify();
+    }
+
+    /// The key that closed a panel can still be down, and must not go on in the terminal.
+    fn skip_held_key(&self, cx: &mut Context<Self>) {
+        let active = self.spaces.active();
+        if let Some(terminal) = active.and_then(|pane| self.terminals.get(&pane)) {
+            terminal.update(cx, |terminal, _| terminal.skip_held_key());
+        }
+    }
+
     fn zoom(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.spaces.zoom(pane);
         self.focus(pane, window, cx);
@@ -296,42 +336,45 @@ impl Workbench {
         let is_split = space.layout.panes().len() > 1;
         let is_zoomed = space.layout.zoomed() == Some(pane);
         let (zoom_icon, zoom_label) = if is_zoomed {
-            ("minimize-2", "Show all terminals (Ctrl+Shift+Enter)")
+            ("minimize-2", "Show all terminals")
         } else {
-            ("maximize-2", "Fill the window (Ctrl+Shift+Enter)")
+            ("maximize-2", "Fill the window")
         };
+        let zoom_label = format!("{zoom_label} ({})", Command::ZoomTerminal.shown_keys());
         let group = format!("pane {}", pane.0);
-        let button =
-            |id: &'static str, name, label| icon_button((id, pane.0), name, 22.0, label, colors);
-        let buttons = div()
-            .flex()
-            .flex_none()
-            .when(!is_active, |buttons| {
-                let hovered = group.clone();
-                buttons
-                    .invisible()
-                    .group_hover(hovered, |style| style.visible())
-            })
-            .child(
-                button("right", "columns-2", "Split right (Ctrl+Shift+D)").on_click(cx.listener(
-                    move |this, _, window, cx| this.split(pane, Side::Right, window, cx),
-                )),
-            )
-            .child(
-                button("below", "rows-2", "Split below (Ctrl+Shift+S)").on_click(cx.listener(
-                    move |this, _, window, cx| this.split(pane, Side::Bottom, window, cx),
-                )),
-            )
-            .when(is_split, |buttons| {
-                buttons.child(
-                    button("zoom", zoom_icon, zoom_label).on_click(
-                        cx.listener(move |this, _, window, cx| this.zoom(pane, window, cx)),
-                    ),
+        let button = |id: &'static str, name, label: String| {
+            icon_button((id, pane.0), name, 22.0, label, colors)
+        };
+        let buttons =
+            div()
+                .flex()
+                .flex_none()
+                .when(!is_active, |buttons| {
+                    let hovered = group.clone();
+                    buttons
+                        .invisible()
+                        .group_hover(hovered, |style| style.visible())
+                })
+                .child(
+                    button("right", "columns-2", label(Command::SplitRight)).on_click(cx.listener(
+                        move |this, _, window, cx| this.split(pane, Side::Right, window, cx),
+                    )),
                 )
-            })
-            .child(button("close", "x", "Close (Ctrl+Shift+W)").on_click(
-                cx.listener(move |this, _, window, cx| this.ask_to_close(pane, window, cx)),
-            ));
+                .child(
+                    button("below", "rows-2", label(Command::SplitBelow)).on_click(cx.listener(
+                        move |this, _, window, cx| this.split(pane, Side::Bottom, window, cx),
+                    )),
+                )
+                .when(is_split, |buttons| {
+                    buttons.child(button("zoom", zoom_icon, zoom_label).on_click(
+                        cx.listener(move |this, _, window, cx| this.zoom(pane, window, cx)),
+                    ))
+                })
+                .child(
+                    button("close", "x", label(Command::CloseTerminal)).on_click(
+                        cx.listener(move |this, _, window, cx| this.ask_to_close(pane, window, cx)),
+                    ),
+                );
         div()
             .group(group)
             .size_full()
@@ -402,6 +445,13 @@ impl Render for Workbench {
         if self.has_themes && !self.themes_focus.is_focused(window) {
             self.has_themes = false;
         }
+        if self
+            .palette
+            .as_ref()
+            .is_some_and(|palette| !palette.is_focused(window, cx))
+        {
+            self.palette = None;
+        }
         div()
             .key_context(CONTEXT)
             .relative()
@@ -411,36 +461,8 @@ impl Render for Workbench {
             .bg(colors.canvas)
             .text_color(colors.text)
             .text_size(px(13.0))
-            .on_action(cx.listener(Self::new_workspace))
-            .on_action(cx.listener(Self::toggle_sidebar))
-            .on_action(cx.listener(Self::toggle_themes))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
-                this.split_active(Side::Right, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SplitBelow, window, cx| {
-                this.split_active(Side::Bottom, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseTerminal, window, cx| {
-                if let Some(pane) = this.spaces.active() {
-                    this.ask_to_close(pane, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ZoomPane, window, cx| {
-                if let Some(pane) = this.spaces.active() {
-                    this.zoom(pane, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
-                this.move_focus(Side::Left, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
-                this.move_focus(Side::Right, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusUp, window, cx| {
-                this.move_focus(Side::Top, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
-                this.move_focus(Side::Bottom, window, cx);
+            .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
+                this.run(*command, window, cx);
             }))
             .child(self.top_bar(sidebar_width, window, colors, cx))
             .child(
@@ -465,6 +487,13 @@ impl Render for Workbench {
                 all.child(self.themes(window, colors, cx))
             })
             .children(Self::notice(colors, cx))
+            .children(
+                self.palette
+                    .as_ref()
+                    .map(|palette| self.draw_palette(palette, window, colors, cx))
+                    .into_iter()
+                    .flatten(),
+            )
     }
 }
 
@@ -476,12 +505,9 @@ impl Workbench {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> Div {
-        let split = |side| {
-            cx.listener(
-                move |this: &mut Self, _: &gpui_kit::ClickEvent, window, cx| {
-                    this.split_active(side, window, cx);
-                },
-            )
+        let button = |command: Command, name| {
+            icon_button(command.title(), name, 28.0, label(command), colors)
+                .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
         };
         div()
             .relative()
@@ -520,68 +546,26 @@ impl Workbench {
                                     .child(APP_NAME),
                             )
                             .child(
-                                button_group(colors).child(
-                                    icon_button(
-                                        "sidebar",
-                                        "panel-left",
-                                        28.0,
-                                        "Show or hide the sidebar (Ctrl+Shift+L)",
-                                        colors,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.toggle_sidebar(&ToggleSidebar, window, cx);
-                                        },
-                                    )),
-                                ),
+                                button_group(colors)
+                                    .child(button(Command::ToggleSidebar, "panel-left"))
+                                    .child(button(Command::Palette, "search")),
                             ),
                     )
                     .child(div().flex_1())
                     .child(
                         button_group(colors)
-                            .child(
-                                icon_button(
-                                    "split right",
-                                    "columns-2",
-                                    28.0,
-                                    "Split right (Ctrl+Shift+D)",
-                                    colors,
-                                )
-                                .on_click(split(Side::Right)),
-                            )
-                            .child(
-                                icon_button(
-                                    "split below",
-                                    "rows-2",
-                                    28.0,
-                                    "Split below (Ctrl+Shift+S)",
-                                    colors,
-                                )
-                                .on_click(split(Side::Bottom)),
-                            )
-                            .child(
-                                icon_button(
-                                    "new workspace",
-                                    "plus",
-                                    28.0,
-                                    "New workspace (Ctrl+Shift+T)",
-                                    colors,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.new_workspace(&NewWorkspace, window, cx);
-                                    },
-                                )),
-                            )
-                            .child(
-                                icon_button("themes", "palette", 28.0, "Theme (Ctrl+,)", colors)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_themes(&OpenThemes, window, cx);
-                                    })),
-                            ),
+                            .child(button(Command::SplitRight, "columns-2"))
+                            .child(button(Command::SplitBelow, "rows-2"))
+                            .child(button(Command::NewWorkspace, "plus"))
+                            .child(button(Command::Themes, "palette")),
                     ),
             )
     }
+}
+
+/// The name of a button, with its shortcut.
+fn label(command: Command) -> String {
+    format!("{} ({})", command.title(), command.shown_keys())
 }
 
 fn place(area: Rect) -> Div {

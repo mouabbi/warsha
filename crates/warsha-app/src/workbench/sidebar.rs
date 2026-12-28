@@ -5,10 +5,11 @@ use gpui_kit::{
     AnyElement, Context, Div, DragMoveEvent, Empty, FontWeight, Role, SharedString, Stateful,
     Window, div, linear_color_stop, linear_gradient, px,
 };
+use warsha_core::commands::Command;
 use warsha_core::layout::PaneId;
 use warsha_core::spaces::{Space, sidebar_width};
 
-use super::{MARGIN, NewWorkspace, Workbench};
+use super::{MARGIN, Workbench, label};
 use crate::ui::{Colors, icon, icon_button};
 
 pub const WIDTH: f32 = 228.0;
@@ -65,11 +66,11 @@ impl Workbench {
                             "add workspace",
                             "plus",
                             28.0,
-                            "New workspace (Ctrl+Shift+T)",
+                            label(Command::NewWorkspace),
                             colors,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.new_workspace(&NewWorkspace, window, cx);
+                            this.new_workspace(window, cx);
                         })),
                     ),
             )
@@ -127,12 +128,18 @@ impl Workbench {
         let title = SharedString::from(terminal.read(cx).title());
         let is_active = self.spaces.active() == Some(pane);
         let group = format!("row {}", pane.0);
-        let close = icon_button(("end", pane.0), "x", 20.0, "Close (Ctrl+Shift+W)", colors)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // Not also a click on the row.
-                cx.stop_propagation();
-                this.ask_to_close(pane, window, cx);
-            }));
+        let close = icon_button(
+            ("end", pane.0),
+            "x",
+            20.0,
+            label(Command::CloseTerminal),
+            colors,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            // Not also a click on the row.
+            cx.stop_propagation();
+            this.ask_to_close(pane, window, cx);
+        }));
         row(("terminal", pane.0), title.clone())
             .group(group.clone())
             .ml(px(INDENT))

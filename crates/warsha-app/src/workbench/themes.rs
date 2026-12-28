@@ -2,24 +2,19 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, MouseButton, Role, SharedString,
-    Stateful, Window, black, div, px, rgb, white,
+    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Role, SharedString, Stateful, Window,
+    black, div, px, rgb, white,
 };
 use warsha_core::theme::{PRESETS, Rgb, Theme};
 
-use super::{CloseThemes, MARGIN, NextTheme, OpenThemes, PreviousTheme, TOP_BAR, Workbench};
+use super::{CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, Workbench};
 use crate::config::Config;
-use crate::ui::{self, Colors, TERMINAL_FONT, icon_button};
+use crate::ui::{self, Colors, TERMINAL_FONT, floating, icon_button};
 
 pub const CONTEXT: &str = "Themes";
 
 impl Workbench {
-    pub(super) fn toggle_themes(
-        &mut self,
-        _: &OpenThemes,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn toggle_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_themes {
             return self.close_themes(&CloseThemes, window, cx);
         }
@@ -31,10 +26,7 @@ impl Workbench {
 
     fn close_themes(&mut self, _: &CloseThemes, window: &mut Window, cx: &mut Context<Self>) {
         self.has_themes = false;
-        if let Some(pane) = self.spaces.active() {
-            self.focus(pane, window, cx);
-        }
-        cx.notify();
+        self.back_to_terminal(window, cx);
     }
 
     fn step_theme(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -45,7 +37,7 @@ impl Workbench {
         self.choose_theme(&PRESETS[next as usize], cx);
     }
 
-    fn choose_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
+    pub(super) fn choose_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
         Config::set_theme(theme, cx);
         ui::apply(theme, cx);
         for terminal in self.terminals.values() {
@@ -143,26 +135,6 @@ impl Workbench {
             );
         Some(notice)
     }
-}
-
-/// A panel over the window (SPEC.md, section 5.2).
-fn floating(id: &'static str, colors: Colors) -> Stateful<Div> {
-    div()
-        .id(id)
-        .absolute()
-        .w(px(420.0))
-        .occlude()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .p(px(14.0))
-        .rounded(px(16.0))
-        .border_1()
-        .border_color(colors.text.opacity(0.16))
-        .bg(colors.surface)
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(12.0), black().opacity(0.28)).blur_radius(px(24.0)),
-        ])
 }
 
 /// A small terminal in the colours of a theme, above its name.

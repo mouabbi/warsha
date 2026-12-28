@@ -6,8 +6,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AssetSource, Div, ElementId, Global, Hsla, Result, Role, SharedString, Stateful, Svg, div,
-    px, rgb, svg,
+    App, AssetSource, BoxShadow, Div, ElementId, Global, Hsla, Result, Role, SharedString,
+    Stateful, Svg, black, div, px, rgb, svg,
 };
 use warsha_core::theme::{self, ChromeMode, ChromePalette, Rgb};
 
@@ -117,6 +117,7 @@ gpui_kit::assets::icon_assets!(
         PanelLeft,
         Plus,
         Rows2,
+        Search,
         SquareTerminal,
         X
     ]
@@ -168,13 +169,14 @@ pub fn icon_button(
     id: impl Into<ElementId>,
     name: &str,
     size: f32,
-    label: &'static str,
+    label: impl Into<SharedString>,
     colors: Colors,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -183,6 +185,26 @@ pub fn icon_button(
         .rounded(px(7.0))
         .hover(|style| style.bg(colors.text.opacity(0.09)))
         .active(|style| style.bg(colors.text.opacity(0.14)))
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .child(icon(name, size * 0.54, colors.text.opacity(0.8)))
+}
+
+/// A panel over the window (SPEC.md, section 5.2).
+pub fn floating(id: &'static str, colors: Colors) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .w(px(420.0))
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(14.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(colors.text.opacity(0.16))
+        .bg(colors.surface)
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(12.0), black().opacity(0.28)).blur_radius(px(24.0)),
+        ])
 }

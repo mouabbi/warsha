@@ -51,6 +51,8 @@ pub struct Terminal {
     shown_title: Option<String>,
     /// Whether it was drawn since the last news. A hidden one is not.
     is_drawn: bool,
+    /// A panel was closed with a key, which can still be down.
+    skips_held_key: bool,
     has_ended: Arc<AtomicBool>,
     local: Option<Local>,
     /// Tells the window that there is something new. One message is enough for any amount.
@@ -94,6 +96,7 @@ impl Terminal {
             title: Arc::default(),
             shown_title: None,
             is_drawn: true,
+            skips_held_key: false,
             has_ended: Arc::default(),
             program: Some(program),
             local: None,
@@ -256,7 +259,17 @@ impl Terminal {
         cx.notify();
     }
 
+    /// Ignores a key that is down already, until it is up or another one comes.
+    pub fn skip_held_key(&mut self) {
+        self.skips_held_key = true;
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.skips_held_key &= event.is_held;
+        if self.skips_held_key {
+            cx.stop_propagation();
+            return;
+        }
         self.sent_accent.clear();
         let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
         if let Some(accent) = keys::accent_before(typed) {
