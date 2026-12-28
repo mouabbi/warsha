@@ -32,13 +32,13 @@ Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File '$asks' '$ids' '$
 Send '^+t' 4
 Send "cls; & '$works'~" 3
 for ($i = 0; $i -lt 60 -and -not (Test-Path $asked); $i++) { Start-Sleep -Milliseconds 500 }
-if (-not (Test-Path $asked)) { throw 'The program did not ask.' }
 Start-Sleep -Seconds 1
 $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
 $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path $here 'screenshot-status.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+if (-not (Test-Path $asked)) { throw 'The program did not ask.' }
 # The sidebar, where nothing else is orange.
 $orange = 0
 foreach ($x in 45..268) { foreach ($y in 70..680) {
