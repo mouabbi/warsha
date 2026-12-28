@@ -82,6 +82,16 @@ impl Command {
         }
     }
 
+    /// Other keys that do the same. The number pad has a plus too, and on a French keyboard the key
+    /// of the 0 is an `à` without Shift.
+    pub fn more_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::LargerText => &["ctrl-+"],
+            Self::UsualText => &["ctrl-à"],
+            _ => &[],
+        }
+    }
+
     /// The keys as people write them, such as `Ctrl+Shift+T`.
     pub fn shown_keys(self) -> String {
         let keys = self.keys();

@@ -52,7 +52,10 @@ gpui_kit::actions!(
 
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
-    cx.bind_keys(Command::ALL.map(|command| KeyBinding::new(command.keys(), Run(command), on)));
+    cx.bind_keys(Command::ALL.into_iter().flat_map(|command| {
+        let keys = command.more_keys().iter().copied().chain([command.keys()]);
+        keys.map(move |keys| KeyBinding::new(keys, Run(command), on))
+    }));
     let themes = Some(themes::CONTEXT);
     // As deep as the keys of the text field itself, which come earlier and so do not count.
     let field = format!("{} > Input", palette::CONTEXT);

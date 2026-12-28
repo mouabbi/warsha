@@ -251,6 +251,10 @@ fn the_user_chooses_the_cursor_until_a_program_does() {
     assert_eq!(kind(&mut engine), Some(CursorKind::Underline));
     engine.feed(b"\x1b[0 q");
     assert_eq!(kind(&mut engine), Some(CursorKind::Block));
+    // Many programs end with this. It says nothing about the shape.
+    engine.feed(b"\x1b[?12h\x1b[?12l");
+    engine.set_cursor(CursorKind::Beam);
+    assert_eq!(kind(&mut engine), Some(CursorKind::Beam));
 }
 
 #[test]

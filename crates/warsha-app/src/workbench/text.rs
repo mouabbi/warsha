@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
+use gpui_kit::{Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, div, px};
 use warsha_core::commands::Command;
 use warsha_core::settings::{CursorShape, FONT_SIZES, PADDINGS, Terminal};
 
@@ -133,7 +133,11 @@ fn choice(name: &'static str, label: String, is_chosen: bool, colors: Colors) ->
         .id(name)
         .role(Role::RadioButton)
         .aria_label(SharedString::from(label))
-        .aria_selected(is_chosen)
+        .aria_toggled(if is_chosen {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .px(px(10.0))
         .py(px(3.0))
         .rounded(px(7.0))
