@@ -635,7 +635,13 @@ fn fonts_for_a_terminal_are_known_by_name() {
     ] {
         assert!(may_be_monospace(font), "{font}");
     }
-    for font in ["Segoe UI", "Arial", "Info", "Geist"] {
+    for font in [
+        "Segoe UI",
+        "Arial",
+        "Info",
+        "Geist",
+        "Symbols Nerd Font Mono",
+    ] {
         assert!(!may_be_monospace(font), "{font}");
     }
 }
@@ -647,6 +653,7 @@ fn fonts_go_around() {
     let step = |now, by| step_font(&fonts, now, by).expect("a font");
     assert_eq!(step("A", 1), "B");
     assert_eq!(step("C", 1), "A");
+    assert_eq!(step("b", 1), "C");
     assert_eq!(step("A", -1), "C");
     assert_eq!(step("not there", -1), "A");
     assert_eq!(step_font(&[], "A", 1), None);

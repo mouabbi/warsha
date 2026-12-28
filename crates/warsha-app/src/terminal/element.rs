@@ -133,9 +133,14 @@ impl Grid {
         }
         let text = window.text_system();
         let installed = text.all_font_names();
-        let is_installed = |name: &&str| installed.iter().any(|other| other == *name);
-        let wanted = std::iter::once(look.font.as_str()).chain(FONTS);
-        let family = wanted.into_iter().find(is_installed).unwrap_or(LAST);
+        // A person can have written the name in the settings.
+        let named = |name: &str| {
+            installed
+                .iter()
+                .find(|font| font.eq_ignore_ascii_case(name))
+        };
+        let mut wanted = std::iter::once(look.font.as_str()).chain(FONTS);
+        let family = wanted.find_map(named).map_or(LAST, String::as_str);
         let mut font = font(family.to_owned());
         if !look.ligatures {
             font.features = FontFeatures::disable_ligatures();

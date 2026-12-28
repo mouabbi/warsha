@@ -71,6 +71,10 @@ pub fn may_be_monospace(font: &str) -> bool {
         "term",
     ];
     let font = font.to_lowercase();
+    if font.starts_with("symbols") {
+        // It has only pictures.
+        return false;
+    }
     // The short names of Nerd Fonts, such as "CaskaydiaCove NF".
     WORDS.iter().any(|word| font.contains(word))
         || [" nf", " nfm"].iter().any(|end| font.ends_with(end))
@@ -79,7 +83,7 @@ pub fn may_be_monospace(font: &str) -> bool {
 /// The font before or after this one in the list, around its ends. One that is not in the list has
 /// the first one after it.
 pub fn step_font(fonts: &[String], now: &str, by: isize) -> Option<String> {
-    let place = fonts.iter().position(|font| font == now);
+    let place = fonts.iter().position(|font| font.eq_ignore_ascii_case(now));
     let next = match place {
         Some(place) => (place as isize + by).rem_euclid(fonts.len() as isize) as usize,
         None => 0,
