@@ -13,7 +13,8 @@ pub struct Config {
     settings: Settings,
     /// Without it, choices last until the app ends.
     edits: Option<Edits<Settings>>,
-    /// What the user has to know about the file, until they close the message.
+    tell: async_channel::Sender<String>,
+    /// What the user has to know about the files, until they close the message.
     problem: Option<String>,
 }
 
@@ -21,19 +22,19 @@ impl Global for Config {}
 
 /// Reads the file at once, because the first picture needs the theme.
 pub fn init(cx: &mut App) {
+    let (tell, told) = async_channel::unbounded();
     let mut config = Config {
+        tell: tell.clone(),
         settings: Settings::default(),
         edits: None,
         problem: None,
     };
-    let folder = std::env::var_os("APPDATA").map(PathBuf::from);
-    if let Some(folder) = folder.filter(|folder| folder.is_absolute()) {
-        let path = folder.join(APP_NAME).join("settings.json");
+    if let Some(folder) = folder() {
+        let path = folder.join("settings.json");
         let loaded = load::<Settings>(&path);
         let name = path.display();
         config.problem = loaded.problem.map(|problem| format!("{name}: {problem}"));
         config.settings = loaded.content;
-        let (tell, told) = async_channel::unbounded();
         let report = move |trouble: String| {
             // It only fails when the app has ended.
             let _ = tell.try_send(trouble);
@@ -42,26 +43,33 @@ pub fn init(cx: &mut App) {
             Ok(edits) => config.edits = Some(edits),
             Err(error) => config.problem = Some(format!("Settings are not saved: {error}.")),
         }
-        cx.spawn(async move |cx| {
-            while let Ok(trouble) = told.recv().await {
-                cx.update(|cx| {
-                    cx.global_mut::<Config>().tell(&trouble);
-                    cx.refresh_windows();
-                });
-            }
-        })
-        .detach();
     } else {
         config.problem =
             Some("Windows gives no folder for settings, so they are not saved.".into());
     }
     cx.set_global(config);
+    cx.spawn(async move |cx| {
+        while let Ok(trouble) = told.recv().await {
+            cx.update(|cx| {
+                Config::report(&trouble, cx);
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
     cx.on_app_quit(|cx| {
         // This waits until the last choice is written.
         drop(cx.global_mut::<Config>().edits.take());
         async {}
     })
     .detach();
+}
+
+/// The folder for the files of this app.
+pub fn folder() -> Option<PathBuf> {
+    let folder = std::env::var_os("APPDATA").map(PathBuf::from);
+    let folder = folder.filter(|folder| folder.is_absolute())?;
+    Some(folder.join(APP_NAME))
 }
 
 impl Config {
@@ -91,9 +99,19 @@ impl Config {
             .change(move |settings| change(&mut settings.terminal));
     }
 
+    /// For other threads: tells the user about trouble with a file.
+    pub fn reporter(cx: &App) -> impl Fn(String) + Send + 'static {
+        let tell = cx.global::<Self>().tell.clone();
+        move |trouble| {
+            // It only fails when the app has ended.
+            let _ = tell.try_send(trouble);
+        }
+    }
+
     /// Adds to a message that is still open.
-    fn tell(&mut self, trouble: &str) {
-        let problem = self.problem.get_or_insert_default();
+    pub fn report(trouble: &str, cx: &mut App) {
+        let problem = &mut cx.global_mut::<Self>().problem;
+        let problem = problem.get_or_insert_default();
         if !problem.contains(trouble) {
             if !problem.is_empty() {
                 problem.push('\n');

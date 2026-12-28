@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::document::Document;
 use crate::layout::{Layout, PaneId};
+use crate::place::Place;
 
 /// The largest number that a pane can have. Every JSON reader keeps it exactly.
 const LARGEST_PANE: u64 = 1 << 53;
@@ -25,6 +26,9 @@ pub struct OpenWindows {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Window {
+    /// Without workspaces, only this comes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     pub workspaces: Vec<Workspace>,
     /// The place in `workspaces` of the one shown.
     pub active: usize,
@@ -96,6 +100,7 @@ impl Document for OpenWindows {
                 let focus = workspace.focus.filter(|pane| panes.contains(pane));
                 workspace.focus = focus.or(panes.first().copied());
             }
+            window.place = window.place.take().filter(Place::makes_sense);
             // What is shown changes when workspaces in front of it disappear.
             let shown = window.active;
             let empty_before = window
@@ -107,7 +112,8 @@ impl Document for OpenWindows {
             window.workspaces.retain(|w| !w.layout.is_empty());
             window.active = (shown - empty_before).min(window.workspaces.len().saturating_sub(1));
         }
-        self.windows.retain(|w| !w.workspaces.is_empty());
+        self.windows
+            .retain(|w| !w.workspaces.is_empty() || w.place.is_some());
         Ok(())
     }
 }
