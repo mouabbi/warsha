@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: the search could freeze the window when the output had wide letters.
 - Programs that use the mouse, such as `vim` or `htop`, get clicks, drags and moves. With Shift, the
   mouse selects text there.
 - Ctrl+Shift+F finds text in the output of a terminal, also far above. Enter goes further up,
