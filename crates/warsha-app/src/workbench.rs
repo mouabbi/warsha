@@ -3,6 +3,7 @@
 mod drag;
 mod palette;
 mod sidebar;
+mod text;
 mod themes;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use gpui_kit::{
 use warsha_core::APP_NAME;
 use warsha_core::commands::Command;
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
+use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
@@ -50,7 +52,10 @@ gpui_kit::actions!(
 
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
-    cx.bind_keys(Command::ALL.map(|command| KeyBinding::new(command.keys(), Run(command), on)));
+    cx.bind_keys(Command::ALL.into_iter().flat_map(|command| {
+        let keys = command.more_keys().iter().copied().chain([command.keys()]);
+        keys.map(move |keys| KeyBinding::new(keys, Run(command), on))
+    }));
     let themes = Some(themes::CONTEXT);
     // As deep as the keys of the text field itself, which come earlier and so do not count.
     let field = format!("{} > Input", palette::CONTEXT);
@@ -145,7 +150,13 @@ impl Workbench {
             Command::FocusUp => self.move_focus(Side::Top, window, cx),
             Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
-            Command::Themes => self.toggle_themes(window, cx),
+            Command::LargerText => self.step_text(1, cx),
+            Command::SmallerText => self.step_text(-1, cx),
+            Command::UsualText => {
+                let usual = settings::Terminal::default().font_size;
+                self.change_terminals(move |terminal| terminal.font_size = usual, cx);
+            }
+            Command::Settings => self.toggle_themes(window, cx),
             Command::Palette => self.toggle_palette(window, cx),
         }
     }
@@ -595,7 +606,7 @@ impl Workbench {
                             .child(button(Command::SplitRight, "columns-2"))
                             .child(button(Command::SplitBelow, "rows-2"))
                             .child(button(Command::NewWorkspace, "plus"))
-                            .child(button(Command::Themes, "palette")),
+                            .child(button(Command::Settings, "palette")),
                     ),
             )
     }

@@ -10,9 +10,9 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
 
-use crate::frame::{Frame, Painter, Palette};
+use crate::frame::{CursorKind, Frame, Painter, Palette};
 use crate::guard::{Budget, Guard};
 use crate::select::BETWEEN_WORDS;
 use crate::status::{SUPPORT_REPLY, StatusEvent, StatusReader};
@@ -74,6 +74,11 @@ impl Events {
             .unwrap_or_else(PoisonError::into_inner)
             .push(event);
     }
+
+    fn clear(&self) {
+        let mut events = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        events.clear();
+    }
 }
 
 impl EventListener for Events {
@@ -96,6 +101,7 @@ pub struct Engine {
     size: Size,
     palette: Palette,
     painter: Painter,
+    history: usize,
     /// The place of the bracket that a double click took.
     pub(crate) bracket: Option<Point>,
 }
@@ -105,13 +111,7 @@ impl Engine {
     pub fn new(size: Size, history: usize, palette: Palette) -> Self {
         let size = size.clamped();
         let events = Events::default();
-        let config = Config {
-            scrolling_history: history,
-            // A program may not read or write the clipboard (SPEC.md, section 10).
-            osc52: Osc52::Disabled,
-            semantic_escape_chars: BETWEEN_WORDS.to_owned(),
-            ..Config::default()
-        };
+        let config = config(history, CursorShape::default());
         Self {
             term: Term::new(config, &size, events.clone()),
             parser: Processor::new(),
@@ -122,8 +122,23 @@ impl Engine {
             size,
             palette,
             painter: Painter::default(),
+            history,
             bracket: None,
         }
+    }
+
+    /// The cursor while the program does not choose one.
+    pub fn set_cursor(&mut self, kind: CursorKind) {
+        let shape = match kind {
+            CursorKind::Block => CursorShape::Block,
+            CursorKind::HollowBlock => CursorShape::HollowBlock,
+            CursorKind::Underline => CursorShape::Underline,
+            CursorKind::Beam => CursorShape::Beam,
+            CursorKind::Hidden => CursorShape::Hidden,
+        };
+        self.term.set_options(config(self.history, shape));
+        // The engine tells the title again. It is not from the program.
+        self.events.clear();
     }
 
     /// Reads output of the program, cut anywhere.
@@ -246,6 +261,20 @@ impl Engine {
         let mut frame = self.painter.paint(&mut self.term, &self.palette);
         frame.selected = self.selected();
         frame
+    }
+}
+
+fn config(history: usize, shape: CursorShape) -> Config {
+    Config {
+        scrolling_history: history,
+        // A program may not read or write the clipboard (SPEC.md, section 10).
+        osc52: Osc52::Disabled,
+        semantic_escape_chars: BETWEEN_WORDS.to_owned(),
+        default_cursor_style: CursorStyle {
+            shape,
+            blinking: false,
+        },
+        ..Config::default()
     }
 }
 

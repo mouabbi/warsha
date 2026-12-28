@@ -8,7 +8,9 @@
   rows is copied as one line.
 - Terminals move with the mouse: drag the header, or the row in the sidebar, onto another terminal or onto a workspace in the sidebar. Programs keep running.
 - A command palette (Ctrl+Shift+K) that finds every action, terminal and theme.
-- A panel with the nine themes (Ctrl+,). A choice is seen at once and kept in the settings.
+- Settings (Ctrl+,): the nine themes, the size of the text, the space around it, the cursor, and signs
+  such as `!=` drawn as one. A choice is seen at once and kept. Ctrl+= and Ctrl+- change the size of
+  the text too, and Ctrl+0 brings back the usual one.
 - The fonts Geist and JetBrains Mono come with the program.
 - Workspaces, and a sidebar that lists them with their terminals.
 - Several terminals side by side: split, close, zoom, drag the line between them, and move with

@@ -118,6 +118,19 @@ $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose(); $image.Dispose()
+# The size of the text, while the panel is open. The keys are plus and zero of the main block.
+foreach ($key in 0xBB, 0xBB, 0x30, 0xBB) {
+    Send-Key 0x11 $false; Send-Key $key $false; Send-Key $key $true; Send-Key 0x11 $true
+}
+Start-Sleep -Seconds 2
+$size = (Get-Content $settings -Raw | ConvertFrom-Json).terminal.font_size
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-larger.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+Send-Key 0x11 $false; Send-Key 0x30 $false; Send-Key 0x30 $true; Send-Key 0x11 $true
+Start-Sleep -Seconds 1
 # A mistake that a person makes in the file is kept as a copy, and a message tells it.
 $mistake = '{"version":1,}'
 Set-Content $settings $mistake
@@ -253,6 +266,7 @@ if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent cam
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
 if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
+if ($size -ne 15) { throw "The settings have the text size '$size'." }
 if ($repaired -cne 'graphite') { throw "After a mistake in the file, the settings have the theme '$repaired'." }
 if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }
 if ("$found" -cne 'nord graphite') { throw "The command palette chose the themes '$found'." }

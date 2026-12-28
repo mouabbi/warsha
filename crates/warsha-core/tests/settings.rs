@@ -69,7 +69,7 @@ fn a_first_start_uses_the_defaults() {
         (terminal.font.as_str(), terminal.font_size),
         ("JetBrains Mono", 14)
     );
-    assert_eq!((terminal.line_height, terminal.padding), (8, 8));
+    assert_eq!((terminal.line_height, terminal.padding), (8, 14));
     assert_eq!(
         (terminal.cursor, terminal.cursor_blinks),
         (CursorShape::Bar, false)

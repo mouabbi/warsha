@@ -16,11 +16,12 @@ use gpui_kit::{
     ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
     UTF16Selection, Window, div,
 };
+use warsha_core::settings::CursorShape;
 use warsha_core::theme::Theme;
 use warsha_core::titles;
 use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
-use warsha_term::frame::Palette;
+use warsha_term::frame::{CursorKind, Palette};
 use warsha_term::keys::{self, Key, Mods, Wheel};
 use warsha_term::record;
 
@@ -81,7 +82,8 @@ impl Terminal {
             cell_width: 8,
             cell_height: 16,
         };
-        let engine = Engine::new(size, HISTORY, palette(Config::theme(cx)));
+        let mut engine = Engine::new(size, HISTORY, palette(Config::theme(cx)));
+        engine.set_cursor(cursor(Config::terminal(cx).cursor));
         let (wake, woken) = async_channel::bounded(1);
         cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
@@ -139,6 +141,13 @@ impl Terminal {
 
     pub fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.engine().set_palette(palette(theme));
+        cx.notify();
+    }
+
+    /// After a change in the settings. The size of the text is read at each painting.
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let kind = cursor(Config::terminal(cx).cursor);
+        self.engine().set_cursor(kind);
         cx.notify();
     }
 
@@ -604,6 +613,14 @@ fn to_mods(modifiers: Modifiers) -> Mods {
         shift: modifiers.shift,
         alt: modifiers.alt,
         ctrl: modifiers.control,
+    }
+}
+
+fn cursor(shape: CursorShape) -> CursorKind {
+    match shape {
+        CursorShape::Bar => CursorKind::Beam,
+        CursorShape::Block => CursorKind::Block,
+        CursorShape::Underline => CursorKind::Underline,
     }
 }
 

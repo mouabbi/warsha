@@ -13,21 +13,41 @@ use warsha_term::engine::Size;
 use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
 
 use super::Terminal;
+use crate::config::Config;
 use crate::{measure, ui};
 
-const FONT_SIZE: f32 = 14.0;
-/// Around the cells, as in SPEC.md, section 5.1.
-const PADDING: f32 = 14.0;
 /// The first one that is there. The first comes with the app, and the last with every Windows.
 const FONTS: [&str; 3] = [ui::TERMINAL_FONT, "Cascadia Mono", "Consolas"];
 const LAST: &str = FONTS[2];
 /// How much of the accent lies behind selected text.
 const SELECTION: f32 = 0.35;
 
+/// What the settings say about text.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Look {
+    size: Pixels,
+    /// Around the cells.
+    padding: Pixels,
+    /// Whether signs such as `!=` are drawn as one.
+    ligatures: bool,
+}
+
+impl Look {
+    fn get(cx: &App) -> Self {
+        let settings = Config::terminal(cx);
+        Self {
+            size: px(settings.font_size.into()),
+            padding: px(settings.padding.into()),
+            ligatures: settings.ligatures,
+        }
+    }
+}
+
 /// The place of the cells on the screen, and the text of the last picture.
 #[derive(Default)]
 pub struct Grid {
     font: Option<Font>,
+    look: Look,
     scale: f32,
     cell: gpui_kit::Size<Pixels>,
     origin: Point<Pixels>,
@@ -84,10 +104,11 @@ impl Grid {
         sign * (distance / self.cell_height()).ceil().clamp(1.0, 10.0) as i32
     }
 
-    /// Measures the font again when the window moves to a screen with another scale.
-    fn measure(&mut self, window: &mut Window) {
+    /// Measures the font again after a change in the settings, and when the window moves to a
+    /// screen with another scale.
+    fn measure(&mut self, look: Look, window: &mut Window) {
         let scale = window.scale_factor();
-        if self.font.is_some() && self.scale == scale {
+        if self.font.is_some() && self.scale == scale && self.look == look {
             return;
         }
         let text = window.text_system();
@@ -95,18 +116,17 @@ impl Grid {
         let is_installed = |name: &&&str| installed.iter().any(|other| other == **name);
         let family = FONTS.iter().find(is_installed).unwrap_or(&LAST);
         let mut font = font(*family);
-        // `!=` stays two signs. The setting for it comes with the settings screen.
-        font.features = FontFeatures::disable_ligatures();
+        if !look.ligatures {
+            font.features = FontFeatures::disable_ligatures();
+        }
         let id = text.resolve_font(&font);
         // Whole pixels of the screen keep box lines without gaps.
         let whole = |length: Pixels| px((f32::from(length) * scale).round().max(1.0) / scale);
-        let height = text.ascent(id, px(FONT_SIZE)) + text.descent(id, px(FONT_SIZE)).abs();
-        self.cell = size(
-            whole(text.layout_width(id, px(FONT_SIZE), 'M')),
-            whole(height),
-        );
+        let height = text.ascent(id, look.size) + text.descent(id, look.size).abs();
+        self.cell = size(whole(text.layout_width(id, look.size, 'M')), whole(height));
         self.font = Some(font);
         self.scale = scale;
+        self.look = look;
         self.rows.clear();
     }
 
@@ -158,7 +178,7 @@ impl Grid {
         let text = SharedString::from(text.to_owned());
         window
             .text_system()
-            .shape_line(text, px(FONT_SIZE), &[run], width)
+            .shape_line(text, self.look.size, &[run], width)
     }
 
     /// Only rows that changed are shaped again.
@@ -244,10 +264,9 @@ impl Element for TerminalElement {
         let began = Instant::now();
         let mut picture = self.terminal.update(cx, |terminal, cx| {
             terminal.is_drawn = true;
-            terminal.grid.measure(window);
-            terminal.grid.origin = terminal
-                .grid
-                .whole(bounds.origin + point(px(PADDING), px(PADDING)));
+            terminal.grid.measure(Look::get(cx), window);
+            let padding = terminal.grid.look.padding;
+            terminal.grid.origin = terminal.grid.whole(bounds.origin + point(padding, padding));
             terminal.fit(cells(bounds, &terminal.grid));
             let frame = terminal.engine().frame();
             terminal.show_held_later(cx);
@@ -298,7 +317,7 @@ impl Element for TerminalElement {
 /// How many cells there is room for.
 fn cells(bounds: Bounds<Pixels>, grid: &Grid) -> Size {
     let room = |length: Pixels, cell: Pixels| {
-        ((length - px(2.0 * PADDING)) / cell).clamp(1.0, 9999.0) as u16
+        ((length - grid.look.padding * 2.0) / cell).clamp(1.0, 9999.0) as u16
     };
     let pixels = |length: Pixels| (f32::from(length) * grid.scale).round() as u16;
     Size {
