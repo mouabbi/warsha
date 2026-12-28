@@ -15,6 +15,7 @@ use warsha_core::agents::AGENTS;
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
+use warsha_session::shells::Shell;
 
 use super::sidebar::{mark, state_name, with_folder};
 use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
@@ -100,6 +101,7 @@ enum Does {
     Terminal(PaneId),
     Theme(&'static Theme),
     Start(PathBuf),
+    Shell(Shell),
     /// Opens the page that tells how to install an agent.
     SetUp(&'static str),
 }
@@ -159,8 +161,8 @@ impl Workbench {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        // A new agent is in the list a moment later.
-        Self::look_for_agents(cx);
+        // A new agent or shell is in the list a moment later.
+        Self::look_for_programs(cx);
         let entries = self.entries_of(shows, cx);
         self.palette = Some(Palette {
             shows,
@@ -186,13 +188,13 @@ impl Workbench {
                     Command::SplitBelow,
                 ];
                 let new = new.map(command_entry).into_iter();
-                new.chain(self.agent_entries()).collect()
+                new.chain(self.program_entries()).collect()
             }
         }
     }
 
-    /// Those that are here first, then help for the others.
-    fn agent_entries(&self) -> impl Iterator<Item = Entry> {
+    /// The agents and shells that are here, then help for the other agents.
+    fn program_entries(&self) -> impl Iterator<Item = Entry> {
         let here = self.agents.iter().map(|(agent, file)| {
             let does = Does::Start(file.clone());
             Entry::new(format!("Start {}", agent.name), "In this folder", does)
@@ -204,10 +206,14 @@ impl Workbench {
                 let does = Does::SetUp(agent.setup);
                 Entry::new(format!("Set up {}", agent.name), "Opens its web page", does)
             });
-        here.chain(missing)
+        let shells = self.shells.iter().map(|shell| {
+            let does = Does::Shell(shell.clone());
+            Entry::new(format!("Open {}", shell.name), "In this folder", does)
+        });
+        here.chain(shells).chain(missing)
     }
 
-    /// The agents on this PC are known now.
+    /// The agents and shells on this PC are known now.
     pub(super) fn renew_palette(&mut self, cx: &mut Context<Self>) {
         let Some(shows) = self.palette.as_ref().map(|palette| palette.shows) else {
             return;
@@ -246,7 +252,7 @@ impl Workbench {
             Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
         });
         let terminals = self.terminal_entries(cx);
-        let commands = commands.chain(self.agent_entries());
+        let commands = commands.chain(self.program_entries());
         commands.chain(terminals).chain(themes).collect()
     }
 
@@ -348,6 +354,7 @@ impl Workbench {
             Does::Terminal(pane) => self.focus(pane, window, cx),
             Does::Theme(theme) => self.choose_theme(theme, cx),
             Does::Start(file) => self.start_agent(&file, window, cx),
+            Does::Shell(shell) => self.start_shell(shell, window, cx),
             Does::SetUp(page) => cx.open_url(page),
         }
         // It can be another terminal now.
@@ -536,6 +543,7 @@ fn draw_row(
         Does::Command(_) => icon("chevron-right", 15.0, colors.muted),
         Does::Terminal(_) => icon("square-terminal", 15.0, colors.shell),
         Does::Theme(_) => icon("palette", 15.0, colors.folder),
+        Does::Shell(_) => icon("square-terminal", 15.0, colors.accent),
         Does::Start(_) => icon("play", 15.0, colors.accent),
         Does::SetUp(_) => icon("external-link", 15.0, colors.muted),
     };

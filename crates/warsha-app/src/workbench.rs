@@ -29,6 +29,7 @@ use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
+use warsha_session::shells::Shell;
 
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
@@ -127,6 +128,8 @@ pub struct Workbench {
     palette: Option<Palette>,
     /// The agents on this PC, with their files.
     agents: Vec<(&'static Agent, PathBuf)>,
+    /// The shells on this PC.
+    shells: Vec<Shell>,
     find: Option<Find>,
     naming: Option<Naming>,
     /// Chosen with Enter, which is still down and would answer what comes next.
@@ -164,7 +167,7 @@ impl Workbench {
         })
         .detach();
         Self::listen_to_messages(window, cx);
-        Self::look_for_agents(cx);
+        Self::look_for_programs(cx);
         let spaces = open::spaces(cx);
         let panes = spaces.list().iter().flat_map(|space| space.layout.panes());
         // A program starts when its terminal is first shown, so the other workspaces cost nothing.
@@ -193,6 +196,7 @@ impl Workbench {
             gallery: None,
             palette: None,
             agents: Vec::new(),
+            shells: Vec::new(),
             find: None,
             naming: None,
             on_release: None,

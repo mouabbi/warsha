@@ -1,12 +1,13 @@
 //! Real shells of Windows in the real console host.
 #![cfg(windows)]
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use warsha_session::local::{Event, Local, Program, Size};
-use warsha_session::shells;
+use warsha_session::shells::{self, Places};
 
 const SIZE: Size = Size {
     cols: 100,
@@ -403,4 +404,47 @@ fn powershell_starts_a_program_and_stays() {
     terminal.read_until(|terminal| terminal.ended.is_some());
     assert_eq!(terminal.ended, Some(Some(4)));
     std::fs::remove_dir_all(&folder).expect("removed");
+}
+
+/// Starts a shell of this PC in `C:\Windows`, as the app does.
+fn open_shell(name: &str) -> Option<Terminal> {
+    let shells = shells::find(&Places::of_this_pc(), Path::is_file);
+    let shell = shells.into_iter().find(|shell| shell.name == name)?;
+    Some(Terminal::start(&Program {
+        program: shell.file.to_str().expect("a path").into(),
+        arguments: shell.arguments,
+        folder: Some("C:\\Windows".into()),
+        environment: shell.environment.into_iter().collect(),
+    }))
+}
+
+#[test]
+fn cmd_reports_its_folder() {
+    let mut terminal = open_shell("Command Prompt").expect("each Windows has it");
+    terminal.read_until(|terminal| terminal.seen.contains("]9;9;C:\\Windows\x1b\\"));
+    terminal.read_until(|terminal| terminal.seen.contains("C:\\Windows>"));
+    terminal.send("cd System32\r");
+    terminal.read_until(|terminal| terminal.seen.contains("]9;9;C:\\Windows\\System32\x1b\\"));
+    terminal.send("exit 5\r");
+    terminal.read_until(|terminal| terminal.ended.is_some());
+    assert_eq!(terminal.ended, Some(Some(5)));
+}
+
+#[test]
+fn git_bash_reports_its_folder() {
+    let Some(mut terminal) = open_shell("Git Bash") else {
+        // GitHub's machines have it.
+        assert!(std::env::var_os("CI").is_none(), "no Git Bash");
+        return;
+    };
+    let is_in = |terminal: &Terminal, folder: &str| {
+        let seen = terminal.seen.to_lowercase();
+        seen.contains(&format!("]9;9;{folder}\x1b\\"))
+    };
+    terminal.read_until(|terminal| is_in(terminal, "c:/windows"));
+    terminal.send("cd System32\r");
+    terminal.read_until(|terminal| is_in(terminal, "c:/windows/system32"));
+    terminal.send("exit 6\r");
+    terminal.read_until(|terminal| terminal.ended.is_some());
+    assert_eq!(terminal.ended, Some(Some(6)));
 }
