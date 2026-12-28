@@ -100,6 +100,7 @@ impl Document for OpenWindows {
                 let focus = workspace.focus.filter(|pane| panes.contains(pane));
                 workspace.focus = focus.or(panes.first().copied());
             }
+            window.place = window.place.take().filter(Place::makes_sense);
             // What is shown changes when workspaces in front of it disappear.
             let shown = window.active;
             let empty_before = window

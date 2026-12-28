@@ -43,7 +43,7 @@ function Test-Same([string]$What, $Before, $After) {
 
 $process = Start-Warsha
 $null = [Place.Native]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 90, 70, 700, 500, 0x14)
-Start-Sleep -Seconds 2
+# Closed at once: the end of the program waits for the file.
 $moved = Get-Place $process
 if ($moved[0] -ne 90 -or $moved[2] -ne 700) { throw "The window is at $moved." }
 Stop-Warsha $process
@@ -51,6 +51,8 @@ Stop-Warsha $process
 $process = Start-Warsha
 Test-Same 'The moved window' $moved (Get-Place $process)
 $null = [Place.Native]::ShowWindow($process.MainWindowHandle, 3)
+Start-Sleep -Seconds 2
+$null = [Place.Native]::ShowWindow($process.MainWindowHandle, 6)
 Start-Sleep -Seconds 2
 Stop-Warsha $process
 

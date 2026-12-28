@@ -88,6 +88,10 @@ pub fn keep_place(window: &Window, cx: &mut App) {
     let Some(display) = window.display(cx) else {
         return;
     };
+    // Windows moves a minimized window to -32000, and GPUI does not say then that it is maximized.
+    if f32::from(window.bounds().origin.x) * window.scale_factor() < -30000.0 {
+        return;
+    }
     let bounds = window.window_bounds();
     let maximized = matches!(bounds, WindowBounds::Maximized(_));
     let place = Place::new(

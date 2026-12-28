@@ -122,6 +122,9 @@ impl Workbench {
         });
         cx.observe_window_bounds(window, |_, window, cx| open::keep_place(window, cx))
             .detach();
+        // GPUI tells the new screen only after the move.
+        cx.observe_window_display(window, |_, window, cx| open::keep_place(window, cx))
+            .detach();
         let spaces = Spaces::new();
         let terminal = cx.new(|cx| Terminal::new(first, window, cx));
         Self {

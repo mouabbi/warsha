@@ -40,12 +40,17 @@ impl Place {
         }
     }
 
+    /// Whether a window can be there. JSON can also say numbers that are too large.
+    pub fn makes_sense(&self) -> bool {
+        let numbers = [self.left, self.top, self.width, self.height];
+        numbers.iter().all(|n| n.is_finite()) && self.width > 0.0 && self.height > 0.0
+    }
+
     /// The screen to use, as its place in the list, and the window on it: all of it can be seen.
     /// When its screen is gone, it opens in the middle of the first one. `None` without a screen,
     /// or when the place makes no sense.
     pub fn on(&self, screens: &[Screen], smallest: (f64, f64)) -> Option<(usize, Rect)> {
-        let numbers = [self.left, self.top, self.width, self.height];
-        if !numbers.iter().all(|n| n.is_finite()) || self.width <= 0.0 || self.height <= 0.0 {
+        if !self.makes_sense() {
             return None;
         }
         let same = (self.screen.as_ref())

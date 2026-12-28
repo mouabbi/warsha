@@ -14,7 +14,10 @@ fuzz_target!(|file: &[u8]| {
     };
     let mut seen = BTreeSet::new();
     for window in &open.windows {
-        assert!(window.active < window.workspaces.len());
+        // Without workspaces, a window only has its place.
+        let is_empty = window.workspaces.is_empty();
+        assert!(window.active < window.workspaces.len() || is_empty && window.active == 0);
+        assert!(!is_empty || window.place.is_some());
         for workspace in &window.workspaces {
             let panes = workspace.layout.panes();
             assert!(panes.iter().all(|pane| seen.insert(*pane)));
