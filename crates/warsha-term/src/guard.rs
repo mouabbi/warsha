@@ -6,8 +6,8 @@ use alacritty_terminal::event::Event;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{
     Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
-    KeyboardModesApplyBehavior, LineClearMode, Mode, PrivateMode, Rgb, StandardCharset,
-    TabulationClearMode,
+    KeyboardModesApplyBehavior, LineClearMode, Mode, NamedPrivateMode, PrivateMode, Rgb,
+    StandardCharset, TabulationClearMode,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -25,6 +25,8 @@ const LONGEST_LINK: usize = 2083;
 const LETTERS_PER_BYTE: usize = 64;
 /// For output that the engine held back and reads at once.
 const MOST_LETTERS: usize = 16 * 1024 * 1024;
+
+const BLINKING: PrivateMode = PrivateMode::Named(NamedPrivateMode::BlinkingCursor);
 
 /// How many letters may still come.
 #[derive(Debug)]
@@ -102,6 +104,19 @@ impl Handler for Guard<'_> {
     }
 
     /// Answered now: the program can change the color with its next letters.
+    // Blinking is not drawn, and the engine would keep the shape of now for the program.
+    fn set_private_mode(&mut self, mode: PrivateMode) {
+        if mode != BLINKING {
+            self.term.set_private_mode(mode);
+        }
+    }
+
+    fn unset_private_mode(&mut self, mode: PrivateMode) {
+        if mode != BLINKING {
+            self.term.unset_private_mode(mode);
+        }
+    }
+
     fn dynamic_color_sequence(&mut self, prefix: String, index: usize, end: &str) {
         if let Some(color) = self.palette.number(self.term.colors(), index) {
             let [_, r, g, b] = color.to_be_bytes();
@@ -175,8 +190,6 @@ impl Handler for Guard<'_> {
         fn reset_state();
         fn reverse_index();
         fn terminal_attribute(attr: Attr);
-        fn set_private_mode(mode: PrivateMode);
-        fn unset_private_mode(mode: PrivateMode);
         fn report_private_mode(mode: PrivateMode);
         fn set_mode(mode: Mode);
         fn unset_mode(mode: Mode);

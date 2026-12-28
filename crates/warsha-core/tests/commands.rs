@@ -7,9 +7,13 @@ use warsha_core::commands::{Command, search};
 #[test]
 fn each_command_has_its_own_name_and_keys() {
     let names: HashSet<_> = Command::ALL.iter().map(|c| c.title()).collect();
-    let keys: HashSet<_> = Command::ALL.iter().map(|c| c.keys()).collect();
+    let keys: Vec<_> = Command::ALL
+        .iter()
+        .flat_map(|c| c.more_keys().iter().copied().chain([c.keys()]))
+        .collect();
+    let different: HashSet<_> = keys.iter().collect();
     assert_eq!(names.len(), Command::ALL.len());
-    assert_eq!(keys.len(), Command::ALL.len());
+    assert_eq!(different.len(), keys.len());
 }
 
 #[test]
@@ -18,8 +22,9 @@ fn no_shortcut_takes_keys_that_the_shell_or_windows_needs() {
         let keys = command.keys();
         let parts: Vec<_> = keys.split('-').collect();
         let (key, mods) = parts.split_last().unwrap();
-        // SPEC.md, section 5.8.
-        let is_letter = key.len() == 1 && key.chars().all(char::is_alphabetic);
+        // SPEC.md, section 5.8. Ctrl with 2 to 8 are characters, but 0 is none.
+        let is_letter =
+            key.len() == 1 && *key != "0" && key.chars().all(|c| c.is_ascii_alphanumeric());
         assert!(!is_letter || mods.contains(&"shift"), "{keys}");
         assert!(!is_letter || mods.contains(&"ctrl"), "{keys}");
         assert!(!(mods.contains(&"ctrl") && mods.contains(&"alt")), "{keys}");

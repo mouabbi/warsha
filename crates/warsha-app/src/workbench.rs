@@ -52,7 +52,10 @@ gpui_kit::actions!(
 
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
-    cx.bind_keys(Command::ALL.map(|command| KeyBinding::new(command.keys(), Run(command), on)));
+    cx.bind_keys(Command::ALL.into_iter().flat_map(|command| {
+        let keys = command.more_keys().iter().copied().chain([command.keys()]);
+        keys.map(move |keys| KeyBinding::new(keys, Run(command), on))
+    }));
     let themes = Some(themes::CONTEXT);
     // As deep as the keys of the text field itself, which come earlier and so do not count.
     let field = format!("{} > Input", palette::CONTEXT);
@@ -126,6 +129,8 @@ impl Workbench {
     }
 
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        // After another action, Enter that goes up belongs to that one.
+        self.closes_on_release = false;
         match command {
             Command::NewWorkspace => self.new_workspace(window, cx),
             Command::SplitRight => self.split_active(Side::Right, window, cx),
