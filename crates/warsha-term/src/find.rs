@@ -67,12 +67,20 @@ impl Finder {
 }
 
 fn folded(c: char, is_exact: bool) -> char {
-    if is_exact || c.is_ascii_lowercase() {
+    if is_exact {
         return c;
     }
-    let mut small = c.to_lowercase();
-    // One letter that becomes two stays as it is.
-    small.next().filter(|_| small.next().is_none()).unwrap_or(c)
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    // Two small letters can have the same large one, as in Greek.
+    let large = only(c.to_uppercase()).unwrap_or(c);
+    only(large.to_lowercase()).unwrap_or(large)
+}
+
+/// `None` when one letter becomes several.
+fn only(mut letters: impl Iterator<Item = char>) -> Option<char> {
+    letters.next().filter(|_| letters.next().is_none())
 }
 
 /// A letter of the output and its cells.
@@ -194,21 +202,25 @@ impl Engine {
         let mut letters: Vec<Letter> = Vec::new();
         // The empty cell before a wide letter that did not fit in the row belongs to it.
         let mut before = None;
+        let mut is_wide = false;
         for row in first.0..=last.0 {
             for column in 0..columns {
                 let point = Point::new(Line(row), Column(column));
                 let cell = &self.term.grid()[point];
                 if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     before = Some(point);
-                } else if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    if let Some(letter) = letters.last_mut() {
-                        letter.end = point;
-                    }
+                } else if is_wide
+                    && cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                    && let Some(letter) = letters.last_mut()
+                {
+                    letter.end = point;
                 } else {
                     let start = before.take().unwrap_or(point);
                     let (c, end) = (cell.c, point);
                     letters.push(Letter { c, start, end });
                 }
+                // Without its letter, the second half is an empty cell.
+                is_wide = cell.flags.contains(Flags::WIDE_CHAR);
             }
         }
         letters

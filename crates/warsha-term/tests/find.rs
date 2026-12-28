@@ -96,6 +96,24 @@ fn wide_letters_at_the_edges_do_not_lead_it_around() {
 }
 
 #[test]
+fn letters_of_other_languages_are_found_in_both_sizes() {
+    let greek = "\u{39f}\u{394}\u{39f}\u{3a3} \u{3bf}\u{3b4}\u{3bf}\u{3c2}";
+    let mut engine = engine(20, 3, greek);
+    assert_eq!(engine.find("\u{3bf}\u{3b4}\u{3bf}\u{3c2}"), at(1, 2));
+    let mut engine = self::engine(20, 3, "10 \u{3bc}s \u{c9}T\u{c9} stra\u{df}e");
+    for text in ["\u{b5}s", "\u{e9}t\u{e9}", "stra\u{df}e"] {
+        assert_eq!(engine.find(text), at(1, 1), "{text}");
+    }
+}
+
+#[test]
+fn half_a_wide_letter_is_an_empty_cell() {
+    let mut engine = engine(20, 3, "ab漢c\x1b[3G\x1b[P");
+    assert_eq!(engine.find("abc"), at(0, 0));
+    assert_eq!(engine.find("ab c"), at(1, 1));
+}
+
+#[test]
 fn places_do_not_lie_over_each_other() {
     let mut engine = engine(20, 3, "----  ---");
     assert_eq!(engine.find("--"), at(1, 3));
