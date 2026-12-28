@@ -32,8 +32,35 @@ impl Colors {
     }
 }
 
+/// The interface font and the terminal font. Both are under the SIL Open Font License; see NOTICE.
+pub const FONT: &str = "Geist";
+pub const TERMINAL_FONT: &str = "JetBrains Mono";
+
+macro_rules! font_files {
+    ($($name:literal),* $(,)?) => {
+        [$(Cow::Borrowed(include_bytes!(concat!("../fonts/", $name, ".ttf")).as_slice())),*]
+    };
+}
+
+fn load_fonts(cx: &mut App) {
+    let files: [Cow<'static, [u8]>; 7] = font_files![
+        "Geist-Regular",
+        "Geist-Medium",
+        "Geist-SemiBold",
+        "JetBrainsMono-Regular",
+        "JetBrainsMono-Bold",
+        "JetBrainsMono-Italic",
+        "JetBrainsMono-BoldItalic",
+    ];
+    // Without them, fonts of Windows take their place.
+    if let Err(error) = cx.text_system().add_fonts(files.into()) {
+        eprintln!("The fonts could not be loaded: {error}");
+    }
+}
+
 /// Gives the interface, and the parts of the component library, the colours of a theme.
 pub fn init(cx: &mut App) {
+    load_fonts(cx);
     let theme = theme::preset(theme::DEFAULT_THEME);
     let chrome = ChromePalette::new(
         theme.background,
@@ -58,6 +85,7 @@ pub fn init(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
+        theme.font_family = FONT.into();
         theme.colors.background = colors.canvas;
         theme.colors.foreground = colors.text;
         theme.colors.popover = hsla(chrome.surface);
