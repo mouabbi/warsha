@@ -123,6 +123,7 @@ gpui_kit::assets::icon_assets!(
     Icons,
     [
         Bell,
+        Check,
         ChevronDown,
         ChevronUp,
         Columns2,
