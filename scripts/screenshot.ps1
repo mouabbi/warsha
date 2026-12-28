@@ -74,8 +74,9 @@ function Save-Screen([string]$Name) {
 }
 [System.Windows.Forms.SendKeys]::SendWait('^+d')
 Start-Sleep -Seconds 6
-foreach ($round in 1..12) {
-    $wait = (0, 200, 1000, 3000)[$round % 4]
+$bad = 0
+foreach ($round in 1..15) {
+    $wait = (0, 3000)[$round % 2]
     $file = Join-Path (Get-Location) "round$round.txt"
     [System.Windows.Forms.SendKeys]::SendWait('^+t')
     Start-Sleep -Seconds 4
@@ -89,13 +90,16 @@ foreach ($round in 1..12) {
     while ([Warsha.Native]::GetForegroundWindow() -ne $window -and $clock.Elapsed.TotalSeconds -lt 15) { Start-Sleep -Milliseconds 20 }
     $closed = $clock.ElapsedMilliseconds
     Start-Sleep -Milliseconds $wait
-    if ($wait -ge 1000) { Save-Screen "screenshot-round$round-before.png" }
+    $front = [Warsha.Native]::GetForegroundWindow() -eq $window
     [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$file' again~")
-    Start-Sleep -Seconds 2
-    $ok = (Get-Content $file -ErrorAction Ignore) -ceq 'again'
+    $front = "$front " + ([Warsha.Native]::GetForegroundWindow() -eq $window)
+    $clock.Restart()
+    do { Start-Sleep -Milliseconds 100; $ok = (Get-Content $file -ErrorAction Ignore) -ceq 'again' } until ($ok -or $clock.Elapsed.TotalSeconds -gt 15)
+    if (-not $ok) { $bad++ }
     if (-not $ok) { Save-Screen "screenshot-round$round-after.png" }
-    Write-Output "ROUND $round wait $wait ms, opened $opened ms, closed $closed ms, arrived: $ok"
+    Write-Output "ROUND $round wait $wait ms, opened $opened ms, closed $closed ms, in front: $front, arrived: $ok after $($clock.ElapsedMilliseconds) ms"
     [System.Windows.Forms.SendKeys]::SendWait('^c')
     Start-Sleep -Seconds 1
 }
 Stop-Process -Id $process.Id
+Write-Output "ROUND 99 lost $bad of 15"
