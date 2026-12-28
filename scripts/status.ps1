@@ -37,9 +37,10 @@ Start-Sleep -Seconds 7
 $process.Refresh()
 if ([Status.Native]::GetForegroundWindow() -ne $process.MainWindowHandle) { throw 'The window is not in front.' }
 # The one that asks is in another workspace, so nobody sees its question.
-Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File '$asks' '$ids' '$asked'~" 1
+# No quotes: on the keyboard of GitHub's machines, a quote and a space make only a quote.
+Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File $asks $ids $asked~" 1
 Send '^+t' 4
-Send "cls; & '$works'~" 3
+Send "cls; & $works~" 3
 for ($i = 0; $i -lt 60 -and -not (Test-Path $asked); $i++) { Start-Sleep -Milliseconds 500 }
 Start-Sleep -Seconds 1
 $image = Save-Screen 'screenshot-status.png'
