@@ -306,6 +306,7 @@ impl Terminal {
             }
             Err(error) => {
                 if let Some(usual) = self.usual.take() {
+                    eprintln!("A terminal did not start in its last folder: {error}");
                     return self.start(&usual, size);
                 }
                 let text = ended(&format!("did not start: {error}"));

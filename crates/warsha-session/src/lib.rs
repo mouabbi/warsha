@@ -3,3 +3,4 @@
 pub mod hc;
 #[cfg(windows)]
 pub mod local;
+pub mod shells;
