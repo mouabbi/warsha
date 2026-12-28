@@ -153,7 +153,7 @@ fn keeps_saving() {
         content, mut file, ..
     } = open(Path::new(&path));
     let last = content.windows.first().map_or(0, |_| count_of(&content));
-    for count in last + 1.. {
+    for count in last + 1..=u32::MAX {
         let result = file.save_and_keep_older(&named(&count.to_string()));
         result.expect("it can be saved");
     }
