@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ctrl+Shift+F finds text in the output of a terminal, also far above. Enter goes further up,
+  Shift+Enter down. The place that was found stays selected, ready to copy.
 - Boxes and bars that programs draw have no gaps between their cells. Lines of text have 8% more room, which the
   settings change.
 - A screen reader tells the row that the arrows choose in the command palette.

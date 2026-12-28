@@ -117,16 +117,19 @@ impl Engine {
 
     /// The selected cells of the picture.
     pub(crate) fn selected(&self) -> Vec<Selected> {
-        let Some(range) = self.range() else {
-            return Vec::new();
-        };
+        let range = self.range();
+        range.map_or_else(Vec::new, |range| self.cells(&range))
+    }
+
+    /// The part of a range that is in the picture.
+    pub(crate) fn cells(&self, range: &SelectionRange) -> Vec<Selected> {
         let offset = self.term.grid().display_offset() as i32;
         let rows = 0..self.term.screen_lines() as i32;
         let lines = rows.map(|row| (row, Line(row - offset)));
         lines
             .filter(|(_, line)| (range.start.line..=range.end.line).contains(line))
             .filter_map(|(row, line)| {
-                let (from, to) = self.columns(&range, line);
+                let (from, to) = self.columns(range, line);
                 Some(Selected {
                     row: row as u16,
                     col: from.0 as u16,
@@ -137,7 +140,7 @@ impl Engine {
             .collect()
     }
 
-    fn range(&self) -> Option<SelectionRange> {
+    pub(crate) fn range(&self) -> Option<SelectionRange> {
         self.term.selection.as_ref()?.to_range(&self.term)
     }
 

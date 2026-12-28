@@ -13,6 +13,7 @@ pub enum Command {
     FocusRight,
     FocusUp,
     FocusDown,
+    Find,
     ToggleSidebar,
     LargerText,
     SmallerText,
@@ -22,7 +23,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::NewWorkspace,
         Self::SplitRight,
         Self::SplitBelow,
@@ -32,6 +33,7 @@ impl Command {
         Self::FocusRight,
         Self::FocusUp,
         Self::FocusDown,
+        Self::Find,
         Self::ToggleSidebar,
         Self::LargerText,
         Self::SmallerText,
@@ -51,6 +53,7 @@ impl Command {
             Self::FocusRight => "Go to the terminal at the right",
             Self::FocusUp => "Go to the terminal above",
             Self::FocusDown => "Go to the terminal below",
+            Self::Find => "Find in the output of this terminal",
             Self::ToggleSidebar => "Show or hide the sidebar",
             Self::LargerText => "Larger text",
             Self::SmallerText => "Smaller text",
@@ -72,6 +75,7 @@ impl Command {
             Self::FocusRight => "alt-right",
             Self::FocusUp => "alt-up",
             Self::FocusDown => "alt-down",
+            Self::Find => "ctrl-shift-f",
             Self::ToggleSidebar => "ctrl-shift-l",
             Self::LargerText => "ctrl-=",
             // The second one is the key.

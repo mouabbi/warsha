@@ -1,6 +1,7 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
 mod drag;
+mod find;
 mod palette;
 mod sidebar;
 mod text;
@@ -22,6 +23,7 @@ use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
 use self::drag::{Chip, DraggedPane, Target};
+use self::find::Find;
 use self::palette::Palette;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
@@ -47,6 +49,9 @@ gpui_kit::actions!(
         ClosePalette,
         PaletteUp,
         PaletteDown,
+        CloseFind,
+        FindOlder,
+        FindNewer,
     ]
 );
 
@@ -60,6 +65,8 @@ pub fn init(cx: &mut App) {
     // As deep as the keys of the text field itself, which come earlier and so do not count.
     let field = format!("{} > Input", palette::CONTEXT);
     let field = Some(field.as_str());
+    let find = format!("{} > Input", find::CONTEXT);
+    let find = Some(find.as_str());
     cx.bind_keys([
         KeyBinding::new("escape", CloseThemes, themes),
         KeyBinding::new("enter", CloseThemes, themes),
@@ -68,6 +75,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", ClosePalette, field),
         KeyBinding::new("up", PaletteUp, field),
         KeyBinding::new("down", PaletteDown, field),
+        KeyBinding::new("escape", CloseFind, find),
+        KeyBinding::new("enter", FindOlder, find),
+        KeyBinding::new("up", FindOlder, find),
+        KeyBinding::new("shift-enter", FindNewer, find),
+        KeyBinding::new("down", FindNewer, find),
     ]);
 }
 
@@ -82,6 +94,7 @@ pub struct Workbench {
     has_themes: bool,
     themes_focus: FocusHandle,
     palette: Option<Palette>,
+    find: Option<Find>,
     /// "Close terminal" was chosen with Enter, which is still down.
     closes_on_release: bool,
     /// Where a terminal that is being dragged would go.
@@ -121,6 +134,7 @@ impl Workbench {
             has_themes: false,
             themes_focus: cx.focus_handle(),
             palette: None,
+            find: None,
             closes_on_release: false,
             target: None,
             area: Rect::new(0.0, 0.0),
@@ -150,6 +164,7 @@ impl Workbench {
             Command::FocusUp => self.move_focus(Side::Top, window, cx),
             Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
+            Command::Find => self.open_find(window, cx),
             Command::LargerText => self.step_text(1, cx),
             Command::SmallerText => self.step_text(-1, cx),
             Command::UsualText => {
@@ -261,6 +276,7 @@ impl Workbench {
             return;
         }
         self.terminals.remove(&pane);
+        self.find = self.find.take().filter(|find| find.pane != pane);
         match closed {
             Closed::Focus(next) => self.focus(next, window, cx),
             Closed::Last => window.remove_window(),
@@ -451,7 +467,14 @@ impl Workbench {
                         buttons.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(terminal.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(terminal.clone())
+                    .children(self.draw_find(pane, colors, cx)),
+            )
             .into_any_element()
     }
 }
@@ -477,7 +500,10 @@ impl Render for Workbench {
             let terminal = self.terminals.get(pane);
             terminal.is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window))
         });
-        if let Some(focused) = focused {
+        // The text field over a terminal belongs to it.
+        let finds = self.find.as_ref();
+        let finds = finds.filter(|find| find.is_focused(window, cx));
+        if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
         }
         // Another shortcut or a button gave the focus to a terminal. Keys go there now.

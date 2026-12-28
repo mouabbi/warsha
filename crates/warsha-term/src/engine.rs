@@ -9,6 +9,7 @@ use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point;
+use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
 
@@ -102,6 +103,8 @@ pub struct Engine {
     palette: Palette,
     painter: Painter,
     history: usize,
+    /// What the user searches for.
+    pub(crate) finder: Option<RegexSearch>,
     /// The place of the bracket that a double click took.
     pub(crate) bracket: Option<Point>,
 }
@@ -124,6 +127,7 @@ impl Engine {
             painter: Painter::default(),
             history,
             bracket: None,
+            finder: None,
         }
     }
 
@@ -260,6 +264,7 @@ impl Engine {
     pub fn frame(&mut self) -> Frame {
         let mut frame = self.painter.paint(&mut self.term, &self.palette);
         frame.selected = self.selected();
+        frame.found = self.found();
         frame
     }
 }

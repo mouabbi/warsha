@@ -1,4 +1,4 @@
-//! Selecting text with the mouse, and copying it.
+//! Selecting text with the mouse, finding it, and copying it.
 
 use std::time::Duration;
 
@@ -6,6 +6,7 @@ use gpui_kit::{
     ClipboardItem, Context, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     Task, Window,
 };
+use warsha_term::find::Found;
 use warsha_term::select::By;
 
 use super::Terminal;
@@ -60,6 +61,22 @@ impl Terminal {
                 let _ = terminal.update(cx, |this, _| this.selecting = Selecting::default());
             }
         });
+    }
+
+    /// Finds a text as it is written.
+    pub fn find(&mut self, text: &str, cx: &mut Context<Self>) -> Found {
+        cx.notify();
+        self.engine().find(text)
+    }
+
+    pub fn find_next(&mut self, is_older: bool, cx: &mut Context<Self>) -> Found {
+        cx.notify();
+        self.engine().find_next(is_older)
+    }
+
+    pub fn end_find(&mut self, cx: &mut Context<Self>) {
+        self.engine().end_find();
+        cx.notify();
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
