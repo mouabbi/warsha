@@ -119,9 +119,15 @@ Remove-Item $named -ErrorAction Ignore
 Send "Set-Content '$named' `$PID~" 3
 Send '%{LEFT}' 1
 Send "Add-Content '$named' `$PID~" 3
+# Back to the second one, and forward again.
+Send '^+o' 1
+Send "Add-Content '$named' `$PID~" 3
+Send '^+i' 1
+Send "Add-Content '$named' `$PID~" 3
 $both = @(Get-Content $named -ErrorAction Ignore)
 if ([int]$heights[1] -le [int]$heights[0] -or $heights[2] -ne $heights[0]) { throw "The heights were '$heights'." }
-if ($both.Count -ne 2 -or $both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
+if ($both.Count -ne 4 -or $both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
+if ($both[2] -ne $both[0] -or $both[3] -ne $both[1]) { throw "Back and forward went to '$both'." }
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force

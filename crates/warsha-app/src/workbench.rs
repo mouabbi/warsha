@@ -19,12 +19,13 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable,
-    FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, SharedString, Window,
-    WindowControlArea, black, div, px, rgb,
+    FontWeight, Hsla, KeyBinding, MouseButton, MouseDownEvent, NavigationDirection, PromptLevel,
+    Render, Role, SharedString, Window, WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
 use warsha_core::agents::Agent;
 use warsha_core::commands::Command;
+use warsha_core::history::{History, Way};
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
@@ -134,6 +135,8 @@ pub struct Workbench {
     naming: Option<Naming>,
     /// Chosen with Enter, which is still down and would answer what comes next.
     on_release: Option<Command>,
+    /// The terminals that the user was in.
+    history: History,
     /// Where a terminal that is being dragged would go.
     target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
@@ -201,6 +204,7 @@ impl Workbench {
             find: None,
             naming: None,
             on_release: None,
+            history: History::default(),
             target: None,
             area: Rect::new(0.0, 0.0),
         }
@@ -238,6 +242,8 @@ impl Workbench {
             Command::FocusRight => self.move_focus(Side::Right, window, cx),
             Command::FocusUp => self.move_focus(Side::Top, window, cx),
             Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
+            Command::Back => self.go(Way::Back, window, cx),
+            Command::Forward => self.go(Way::Forward, window, cx),
             Command::NextWaiting => self.go_to_waiting(window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::Find => self.open_find(window, cx),
@@ -255,6 +261,14 @@ impl Workbench {
                 self.is_focus_mode = !self.is_focus_mode;
                 cx.notify();
             }
+        }
+    }
+
+    fn go(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        let terminals = &self.terminals;
+        let next = self.history.step(way, |pane| terminals.contains_key(&pane));
+        if let Some(pane) = next {
+            self.focus(pane, window, cx);
         }
     }
 
@@ -672,6 +686,9 @@ impl Render for Workbench {
         if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
         }
+        if let Some(active) = self.spaces.active() {
+            self.history.visit(active);
+        }
         self.look_at_terminals(window, cx);
         let terminals = &self.terminals;
         let known: HashMap<_, _> = terminals
@@ -703,7 +720,21 @@ impl Render for Workbench {
             .capture_key_down(cx.listener(Self::key_down))
             .capture_key_up(cx.listener(Self::key_up))
             // What a drag before left behind is not for the next one.
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.target = None))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                this.target = None;
+                // The buttons at the side of a mouse, as in a browser.
+                if let MouseButton::Navigate(direction) = event.button
+                    && !cx.has_active_drag()
+                    && !window.has_active_prompt()
+                {
+                    cx.stop_propagation();
+                    let command = match direction {
+                        NavigationDirection::Back => Command::Back,
+                        NavigationDirection::Forward => Command::Forward,
+                    };
+                    this.run(command, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
                 // A drag ends first, with the mouse or with Escape.
                 if !cx.has_active_drag() {
@@ -779,6 +810,12 @@ impl Workbench {
                         .bg(colors.waits),
                 )
             });
+        let step = |command, name, way| {
+            let next = self
+                .history
+                .next(way, |pane| self.terminals.contains_key(&pane));
+            button(command, name).when(next.is_none(), |button| button.opacity(0.4))
+        };
         let plus = icon_button("new", "plus", 28.0, "Start something new", colors).on_click(
             cx.listener(|this, _, window, cx| this.toggle_palette(Shows::New, window, cx)),
         );
@@ -823,6 +860,12 @@ impl Workbench {
                                     .child(button(Command::ToggleSidebar, "panel-left"))
                                     .child(button(Command::Palette, "search")),
                             ),
+                    )
+                    .child(
+                        button_group(colors)
+                            .ml(px(10.0))
+                            .child(step(Command::Back, "chevron-left", Way::Back))
+                            .child(step(Command::Forward, "chevron-right", Way::Forward)),
                     )
                     .child(div().flex_1())
                     .child(

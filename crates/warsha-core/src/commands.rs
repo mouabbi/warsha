@@ -15,6 +15,8 @@ pub enum Command {
     FocusRight,
     FocusUp,
     FocusDown,
+    Back,
+    Forward,
     FindTerminal,
     NextWaiting,
     Notifications,
@@ -29,7 +31,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::NewWorkspace,
         Self::RenameWorkspace,
         Self::SplitRight,
@@ -41,6 +43,8 @@ impl Command {
         Self::FocusRight,
         Self::FocusUp,
         Self::FocusDown,
+        Self::Back,
+        Self::Forward,
         Self::FindTerminal,
         Self::NextWaiting,
         Self::Notifications,
@@ -67,6 +71,8 @@ impl Command {
             Self::FocusRight => "Go to the terminal at the right",
             Self::FocusUp => "Go to the terminal above",
             Self::FocusDown => "Go to the terminal below",
+            Self::Back => "Back to the terminal before",
+            Self::Forward => "Forward to the next terminal",
             Self::FindTerminal => "Go to a terminal of any workspace",
             Self::NextWaiting => "Go to the terminal that waits for you the longest",
             Self::Notifications => "Show the terminals that wait for you",
@@ -95,6 +101,9 @@ impl Command {
             Self::FocusRight => "alt-right",
             Self::FocusUp => "alt-up",
             Self::FocusDown => "alt-down",
+            // As in Vim, where Ctrl+O and Ctrl+I do this for places in files.
+            Self::Back => "ctrl-shift-o",
+            Self::Forward => "ctrl-shift-i",
             Self::FindTerminal => "ctrl-shift-p",
             Self::NextWaiting => "ctrl-shift-j",
             Self::Notifications => "ctrl-shift-a",

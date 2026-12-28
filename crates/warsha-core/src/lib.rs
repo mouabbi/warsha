@@ -5,6 +5,7 @@ pub mod agents;
 pub mod commands;
 pub mod document;
 pub mod edits;
+pub mod history;
 pub mod hosts;
 pub mod layout;
 pub mod paths;
