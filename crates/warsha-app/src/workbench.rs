@@ -208,6 +208,7 @@ impl Workbench {
             Command::FocusRight => self.move_focus(Side::Right, window, cx),
             Command::FocusUp => self.move_focus(Side::Top, window, cx),
             Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
+            Command::NextWaiting => self.go_to_waiting(window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::Find => self.open_find(window, cx),
             Command::LargerText => self.step_text(1, cx),
@@ -223,6 +224,17 @@ impl Workbench {
                 self.is_focus_mode = !self.is_focus_mode;
                 cx.notify();
             }
+        }
+    }
+
+    /// Goes to the terminal that waits for the user the longest.
+    fn go_to_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.terminals.iter().filter_map(|(pane, terminal)| {
+            let since = terminal.read(cx).waits_since()?;
+            Some((since, *pane))
+        });
+        if let Some((_, pane)) = waiting.min() {
+            self.focus(pane, window, cx);
         }
     }
 
@@ -443,6 +455,7 @@ impl Workbench {
         };
         let title = SharedString::from(terminal.read(cx).title());
         let folder = terminal.read(cx).folder_name();
+        let state = terminal.read(cx).state();
         let dragged = DraggedPane {
             pane,
             title: title.clone(),
@@ -528,6 +541,7 @@ impl Workbench {
                             .child(title),
                     )
                     .children(folder.map(|folder| sidebar::folder_name(folder, colors)))
+                    .children(sidebar::mark(state, colors))
                     .child(div().flex_1())
                     .child(
                         // They do not begin a drag of the header.
@@ -573,6 +587,12 @@ impl Render for Workbench {
         let finds = finds.filter(|find| find.is_focused(window, cx));
         if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
+        }
+        let active = self.spaces.active();
+        for (pane, terminal) in &self.terminals {
+            let terminal = terminal.read(cx);
+            let is_here = active == Some(*pane) && window.is_window_active();
+            terminal.look(is_here && terminal.focus_handle(cx).is_focused(window));
         }
         let terminals = &self.terminals;
         let folders: HashMap<_, _> = terminals

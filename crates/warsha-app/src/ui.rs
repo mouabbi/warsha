@@ -26,6 +26,10 @@ pub struct Colors {
     /// The colour of a terminal in lists and headers.
     pub shell: Hsla,
     pub folder: Hsla,
+    /// A program waits for the user, finished its work, or failed.
+    pub waits: Hsla,
+    pub done: Hsla,
+    pub error: Hsla,
 }
 
 impl Global for Colors {}
@@ -76,6 +80,11 @@ pub fn apply(theme: &'static theme::Theme, cx: &mut App) {
         ChromeMode::default(),
         false,
     );
+    // Apple's orange, green and red.
+    let sign = |color| {
+        let color = theme::readable(Rgb::new(color), &[chrome.canvas, chrome.surface], 3.0);
+        hsla(color)
+    };
     let colors = Colors {
         canvas: hsla(chrome.canvas),
         surface: hsla(chrome.surface),
@@ -85,6 +94,9 @@ pub fn apply(theme: &'static theme::Theme, cx: &mut App) {
         accent: hsla(chrome.accent(theme)),
         shell: hsla(theme.palette[2]),
         folder: hsla(theme.palette[5]),
+        waits: sign(0xff9500),
+        done: sign(0x34c759),
+        error: sign(0xff3b30),
     };
     cx.set_global(colors);
     let mode = if chrome.dark {
@@ -113,6 +125,7 @@ gpui_kit::assets::icon_assets!(
         ChevronDown,
         ChevronUp,
         Columns2,
+        Hand,
         Maximize2,
         Minimize2,
         Minus,

@@ -1,7 +1,8 @@
 //! How to start shells so that they tell the terminal where they are, without a change to the
 //! files of the user (F02).
 
-/// Runs after the profile, whose prompt stays: this one calls it, and adds the folder as OSC 9;9.
+/// Runs after the profile, whose prompt stays: this one calls it, and adds the folder as OSC 9;9
+/// and the start of the prompt as OSC 133;A.
 /// It needs no quotes and only what PowerShell also allows on locked PCs.
 const PROMPT: &str = concat!(
     "$global:WarshaPrompt = $function:prompt; ",
@@ -13,7 +14,8 @@ const PROMPT: &str = concat!(
     "$place = $ExecutionContext.SessionState.Path.CurrentLocation; ",
     "if ($place.Provider.Name -eq 'FileSystem') { ",
     "$text = [string][char]27 + ']9;9;' + $place.ProviderPath + [char]27 + '\\' + $text } ",
-    "$text }",
+    // The start of a prompt says that the program before it ended.
+    "[string][char]27 + ']133;A' + [char]27 + '\\' + $text }",
 );
 
 /// Arguments for PowerShell 5 and 7.

@@ -3,6 +3,7 @@
 mod element;
 mod links;
 mod select;
+mod status;
 
 use std::fs::File;
 use std::io::Write as _;
@@ -19,6 +20,7 @@ use gpui_kit::{
     Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task, UTF16Selection, Window,
     div,
 };
+use warsha_core::activity::{Activity, State};
 use warsha_core::paths::local_folder;
 use warsha_core::settings::CursorShape;
 use warsha_core::theme::Theme;
@@ -66,6 +68,9 @@ pub struct Terminal {
     folder: Arc<Mutex<Option<String>>>,
     /// The one that the window knows.
     known_folder: Option<String>,
+    activity: Arc<Mutex<Activity>>,
+    known_state: State,
+    ticks: Option<Task<()>>,
     /// The title in the last picture of the window.
     shown_title: Option<String>,
     /// Whether it was drawn since the last news. A hidden one is not.
@@ -119,6 +124,9 @@ impl Terminal {
             title: Arc::default(),
             folder: Arc::default(),
             known_folder: None,
+            activity: Arc::default(),
+            known_state: State::default(),
+            ticks: None,
             shown_title: None,
             is_drawn: true,
             skips_held_key: false,
@@ -192,8 +200,7 @@ impl Terminal {
     }
 
     /// Asks for a new picture. GPUI draws once for all calls before the next frame. A hidden
-    /// terminal asks only when its title or folder changed: the window shows the one and saves the
-    /// other.
+    /// terminal asks only when its title, folder or state changed, which the window shows.
     fn show_news(&mut self, cx: &mut Context<Self>) {
         let has_title = {
             let title = lock(&self.title);
@@ -211,7 +218,10 @@ impl Terminal {
             }
             is_new
         };
-        if self.is_drawn || has_title || has_folder {
+        let state = self.state();
+        let has_state = std::mem::replace(&mut self.known_state, state) != state;
+        self.watch_work(cx);
+        if self.is_drawn || has_title || has_folder || has_state {
             self.is_drawn = false;
             cx.notify();
         }
@@ -273,6 +283,7 @@ impl Terminal {
         let (record, began) = (Arc::clone(&self.record), self.began);
         let (title, has_ended) = (Arc::clone(&self.title), Arc::clone(&self.has_ended));
         let folder = Arc::clone(&self.folder);
+        let activity = Arc::clone(&self.activity);
         // In place of the program. Its first output could cover the message otherwise, and the user
         // would believe that it is recorded.
         if let Some(problem) = lock(&record).open() {
@@ -284,6 +295,7 @@ impl Terminal {
                 Event::Output(_) => measure::output(),
                 Event::Ended(_) => {
                     has_ended.store(true, Ordering::Relaxed);
+                    status::end(&activity);
                     measure::ended();
                 }
             }
@@ -305,8 +317,11 @@ impl Terminal {
                 .flat_map(|piece| read(&engine, &wake, piece))
                 .collect();
             lock(&record).write(began, &happened);
-            // Both at once, as `||` would leave out the second.
-            if keep_title(&title, &happened) | keep_folder(&folder, &happened) {
+            // All of them, as `||` would leave out the later ones.
+            let is_new = keep_title(&title, &happened)
+                | keep_folder(&folder, &happened)
+                | status::keep_state(&activity, &happened);
+            if is_new {
                 let _ = wake.try_send(());
             }
             replies(happened)
@@ -350,6 +365,8 @@ impl Terminal {
                     lock(&this.record).write(this.began, &happened);
                     keep_title(&this.title, &happened);
                     keep_folder(&this.folder, &happened);
+                    status::keep_state(&this.activity, &happened);
+                    this.watch_work(cx);
                     this.send(replies(happened));
                 }
                 cx.notify();
@@ -722,7 +739,7 @@ fn keep_folder(folder: &Mutex<Option<String>>, happened: &[Happened]) -> bool {
     is_new
 }
 
-/// The answers of the terminal. Status and the bell get their place with the interface.
+/// The answers of the terminal.
 fn replies(happened: Vec<Happened>) -> Vec<u8> {
     let replies = happened.into_iter().filter_map(|happened| match happened {
         Happened::Reply(bytes) => Some(bytes),
