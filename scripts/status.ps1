@@ -14,12 +14,21 @@ $ids = Join-Path $here 'status.txt'
 $asked = Join-Path $here 'asked.txt'
 $works = Join-Path $here 'works.ps1'
 $asks = Join-Path $here 'asks.ps1'
-Set-Content $works '[Console]::Write([string][char]27 + "]9;4;3" + [char]7); Start-Sleep 60'
+Set-Content $works 'while ($true) { [Console]::Write([string][char]27 + "]9;4;3" + [char]7); Start-Sleep 5 }'
 Set-Content $asks 'Start-Sleep 4; [Console]::Write([string][char]27 + "]7501;state=blocked:kind=permission" + [char]27 + "\"); Set-Content $args[1] 1; $null = Read-Host "Allow"; Set-Content $args[0] $PID'
 Remove-Item $ids, $asked -ErrorAction Ignore
 function Send([string]$Keys, [int]$Seconds) {
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Seconds $Seconds
+}
+function Save-Screen([string]$Name) {
+    $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $graphics.Dispose()
+    $image.Save((Join-Path $here $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    $image
 }
 
 $process = Start-Process $program -PassThru
@@ -33,19 +42,20 @@ Send '^+t' 4
 Send "cls; & '$works'~" 3
 for ($i = 0; $i -lt 60 -and -not (Test-Path $asked); $i++) { Start-Sleep -Milliseconds 500 }
 Start-Sleep -Seconds 1
-$area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-$graphics = [System.Drawing.Graphics]::FromImage($image)
-$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-$image.Save((Join-Path $here 'screenshot-status.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-if (-not (Test-Path $asked)) { throw 'The program did not ask.' }
+$image = Save-Screen 'screenshot-status.png'
+if (-not (Test-Path $asked)) {
+    Send '^+p' 1
+    Send 'workspace 1~' 2
+    (Save-Screen 'screenshot-asks.png').Dispose()
+    throw 'The program did not ask.'
+}
 # The sidebar, where nothing else is orange.
 $orange = 0
 foreach ($x in 45..268) { foreach ($y in 70..680) {
     $color = $image.GetPixel($x, $y)
     if ($color.R -gt 200 -and $color.G -gt 110 -and $color.G -lt 175 -and $color.B -lt 60) { $orange++ }
 } }
-$graphics.Dispose(); $image.Dispose()
+$image.Dispose()
 if (Test-Path $ids) { throw 'The question was answered too early.' }
 # The answer reaches the program only from its own terminal.
 Send '^+j' 1
