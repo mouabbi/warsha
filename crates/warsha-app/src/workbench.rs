@@ -727,12 +727,14 @@ impl Render for Workbench {
                     && !cx.has_active_drag()
                     && !window.has_active_prompt()
                 {
-                    cx.stop_propagation();
                     let command = match direction {
                         NavigationDirection::Back => Command::Back,
                         NavigationDirection::Forward => Command::Forward,
                     };
-                    this.run(command, window, cx);
+                    // After the terminal below the mouse, which takes the focus.
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.run(command, window, cx)
+                    });
                 }
             }))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
@@ -840,21 +842,23 @@ impl Workbench {
                     .pl(px(12.0))
                     .pr(px(MARGIN))
                     .child(
-                        // Ends in line with the sidebar.
+                        // Ends in line with the sidebar, when that has room for it.
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
-                            .when(self.has_sidebar, |left| left.w(px(sidebar_width)))
+                            .when(self.has_sidebar, |left| left.min_w(px(sidebar_width)))
                             .child(window_buttons(window, colors, cx))
                             .child(
                                 div()
-                                    .flex_1()
+                                    .flex_none()
                                     .pl(px(8.0))
                                     .pr(px(14.0))
                                     .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(APP_NAME),
                             )
+                            .child(div().flex_1())
                             .child(
                                 button_group(colors)
                                     .child(button(Command::ToggleSidebar, "panel-left"))

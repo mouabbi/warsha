@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Two arrows at the top, Ctrl+Shift+O and Ctrl+Shift+I, or the side buttons of the mouse go back and
-  forward through the terminals where you were.
+- Two arrows at the top, Ctrl+Shift+O and Ctrl+Shift+I, or the side buttons of the mouse over a
+  terminal go back and forward through the terminals where you were.
 - The + menu opens the other shells of the PC: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash
   and the WSL distributions. They come back after a restart of Warsha, or PowerShell when they are gone.
 - Splitting a terminal opens the same shell again.
