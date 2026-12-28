@@ -18,10 +18,21 @@ Add-Type -Namespace Warsha -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string name, uint flags);
 [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint thread);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
 '@
+# Waits until the question is on the screen, or gone. Keys that come earlier are lost.
+function Wait-Question([IntPtr]$Window, [bool]$Open) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while (([Warsha.Native]::GetForegroundWindow() -ne $Window) -ne $Open) {
+        if ($clock.Elapsed.TotalSeconds -gt 15) { throw "The question did not $(if ($Open) { 'open' } else { 'close' })." }
+        Start-Sleep -Milliseconds 50
+    }
+    Write-Output "The question took $($clock.ElapsedMilliseconds) ms to $(if ($Open) { 'open' } else { 'close' })."
+    Start-Sleep -Seconds 1
+}
 function Send-Key([byte]$Key, [bool]$Up) {
     [Warsha.Native]::keybd_event($Key, [byte][Warsha.Native]::MapVirtualKey($Key, 0), $(if ($Up) { 2 } else { 0 }), [IntPtr]::Zero)
     Start-Sleep -Milliseconds 100
@@ -66,9 +77,9 @@ Remove-Item $back -ErrorAction Ignore
 [System.Windows.Forms.SendKeys]::SendWait('^+t')
 Start-Sleep -Seconds 5
 [System.Windows.Forms.SendKeys]::SendWait('^+w')
-Start-Sleep -Seconds 3
+Wait-Question $window $true
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-Start-Sleep -Seconds 3
+Wait-Question $window $false
 $place = (Join-Path (Get-Location) $back)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
 Start-Sleep -Seconds 3
