@@ -18,7 +18,7 @@ Remove-Item $started -ErrorAction Ignore
 # Where the installer of Claude Code puts it, which is not in `PATH` here.
 $folder = Join-Path $env:USERPROFILE '.local\bin'
 $agent = Join-Path $folder 'claude.cmd'
-if (Test-Path $agent) { throw 'There is a file already.' }
+if ((Test-Path $agent) -or (Get-Command claude -ErrorAction Ignore)) { throw 'There is an agent already.' }
 $null = New-Item -ItemType Directory -Force $folder
 Set-Content $agent "@echo This stands for Claude Code.`r`n@cd > `"$started`""
 function Send([string]$Keys, [int]$Seconds) {
@@ -49,7 +49,7 @@ Start-Sleep -Milliseconds 300
 [Agents.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
 Start-Sleep -Seconds 1
 Save-Screen 'screenshot-new.png'
-# Only the menu of the button takes this text. In a terminal it would be an unknown command.
+# Without the menu this would go to the terminal, which does not know `claude`.
 Send 'start claude~' 1
 for ($i = 0; $i -lt 40 -and -not (Test-Path $started); $i++) { Start-Sleep -Milliseconds 500 }
 Start-Sleep -Seconds 1

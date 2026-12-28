@@ -216,21 +216,24 @@ impl Workbench {
             return;
         }
         let entries = self.entries_of(shows, cx);
-        if let Some(palette) = &mut self.palette {
-            // The user may be on the way to a row already.
-            let chosen = palette.found.get(palette.chosen);
-            let chosen = chosen.map(|entry| palette.entries[*entry].label.clone());
-            palette.entries = entries;
-            let typed = palette.input.read(cx).value();
-            palette.type_text(&typed);
-            let place = palette
-                .found
-                .iter()
-                .position(|entry| Some(&palette.entries[*entry].label) == chosen.as_ref());
-            palette.chosen = place.unwrap_or(0);
-            palette.scroll.scroll_to_item(palette.chosen);
-            cx.notify();
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        let chosen = palette.found.get(palette.chosen);
+        let chosen = chosen.map(|entry| palette.entries[*entry].label.clone());
+        let is_there = |label: &SharedString| entries.iter().any(|entry| entry.label == *label);
+        if !chosen.as_ref().is_none_or(is_there) {
+            // Enter would do something else than what the user sees now. The next time it is new.
+            return;
         }
+        palette.entries = entries;
+        let typed = palette.input.read(cx).value();
+        palette.type_text(&typed);
+        let mut found = palette.found.iter();
+        let place = found.position(|entry| Some(&palette.entries[*entry].label) == chosen.as_ref());
+        palette.chosen = place.unwrap_or(0);
+        palette.scroll.scroll_to_item(palette.chosen);
+        cx.notify();
     }
 
     fn entries(&self, cx: &Context<Self>) -> Vec<Entry> {

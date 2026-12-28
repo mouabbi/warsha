@@ -40,10 +40,14 @@ impl Workbench {
         let Some(file) = file.to_str() else {
             return;
         };
-        let program = Program {
+        let mut program = Program {
             arguments: shells::powershell_with(file),
             ..self.program.clone()
         };
+        // The files that `npm` makes run `node` by its name, and Windows would look for it in the
+        // current folder first, which can be the repository of a stranger.
+        let name = "NoDefaultCurrentDirectoryInExePath";
+        program.environment.insert(name.into(), "1".into());
         let active = self.spaces.active();
         let folder = active.and_then(|pane| self.folder(pane, cx));
         let beside = active.and_then(|pane| self.spaces.split(pane, Side::Right, self.area));
