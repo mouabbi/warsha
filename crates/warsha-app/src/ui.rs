@@ -12,7 +12,6 @@ use warsha_core::theme::{self, ChromeMode, ChromePalette, Rgb};
 pub struct Colors {
     pub canvas: Hsla,
     pub text: Hsla,
-    pub muted: Hsla,
 }
 
 impl Global for Colors {}
@@ -35,7 +34,6 @@ pub fn init(cx: &mut App) {
     let colors = Colors {
         canvas: hsla(chrome.canvas),
         text: hsla(chrome.foreground),
-        muted: hsla(chrome.secondary),
     };
     cx.set_global(colors);
     let mode = if chrome.dark {
