@@ -98,6 +98,12 @@ Send '~' 3
 $left = (Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw)
 $process.Refresh()
 if ($process.HasExited) { throw 'The program ended with the workspace.' }
+# Another shell from the menu, which tells its folder.
+Click ($rect.Right - 87) ($rect.Top + 22)
+Send 'open git bash~' 12
+Send 'cd /c/Windows/System32~' 4
+Save-Screen 'screenshot-shell.png'
+$bash = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 Stop-Process -Id $process.Id -Force
 Remove-Item $agent, $started -ErrorAction Ignore
 if ($place -ne 'C:\Windows') { throw "The agent started in '$place'." }
@@ -108,5 +114,7 @@ Write-Output "The cursor blinked: $changes changes in three seconds."
 if ($asking -notmatch 'web site') { throw 'The workspace closed without a question.' }
 if ($left -match 'web site' -or $left -notmatch '"number":\s*2') { throw "Not only the first workspace closed: $left" }
 Write-Output 'A workspace closed with its terminals.'
+if ($bash -notmatch 'Windows\\\\System32') { throw "Git Bash did not tell its folder: $bash" }
+Write-Output 'Git Bash started from the menu, and told its folder.'
 Write-Output 'The menu gave a name, and the arrow hid the terminals.'
 Write-Output 'The agent started in the folder of the active terminal.'
