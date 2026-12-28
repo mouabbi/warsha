@@ -18,7 +18,12 @@ pub fn keep_state(activity: &Mutex<Activity>, happened: &[Happened]) -> bool {
     let mut activity = lock(activity);
     let before = activity.state();
     let now = Instant::now();
-    for signal in happened.iter().filter_map(signal) {
+    // The engine gives titles after the rest of the same output. A last title that comes together
+    // with the next prompt must not look like new work.
+    let is_title = |happened: &&Happened| matches!(happened, Happened::Title(_));
+    let titles = happened.iter().filter(is_title);
+    let others = happened.iter().filter(|happened| !is_title(happened));
+    for signal in titles.chain(others).filter_map(signal) {
         activity.signal(signal, now);
     }
     activity.state() != before
@@ -100,7 +105,11 @@ impl Terminal {
                     if !goes_on {
                         this.ticks = None;
                     }
-                    this.show_news(cx);
+                    // A picture without a change would only cost power.
+                    let state = this.state();
+                    if std::mem::replace(&mut this.known_state, state) != state {
+                        cx.notify();
+                    }
                     goes_on
                 });
                 if !matches!(goes_on, Ok(true)) {

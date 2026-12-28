@@ -125,6 +125,7 @@ gpui_kit::assets::icon_assets!(
         ChevronDown,
         ChevronUp,
         Columns2,
+        Hand,
         Maximize2,
         Minimize2,
         Minus,

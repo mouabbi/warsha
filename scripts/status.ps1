@@ -1,5 +1,5 @@
-# A program that works, and another that waits for the user, get their marks, and a shortcut goes to
-# the one that waits. Needs a desktop, and replaces what this user had open, so it is for GitHub's
+# A program that waits for the user gets an orange mark, and a shortcut goes to it. The picture shows
+# the mark of one that works too. Needs a desktop, and replaces what this user had open, so it is for GitHub's
 # machines.
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/warsha.exe')).Path
@@ -11,11 +11,12 @@ Add-Type -Namespace Status -Name Native -MemberDefinition @'
 $here = (Get-Location).Path
 $ids = Join-Path $here 'status.txt'
 # What programs such as agents write. The second one asks a question after some seconds.
+$asked = Join-Path $here 'asked.txt'
 $works = Join-Path $here 'works.ps1'
 $asks = Join-Path $here 'asks.ps1'
-Set-Content $works '[Console]::Write([string][char]27 + "]9;4;3" + [char]7); Start-Sleep 12'
-Set-Content $asks 'Start-Sleep 4; [Console]::Write([string][char]27 + "]7501;state=blocked:kind=permission" + [char]27 + "\"); $null = Read-Host "Allow"; Set-Content $args[0] $PID'
-Remove-Item $ids -ErrorAction Ignore
+Set-Content $works '[Console]::Write([string][char]27 + "]9;4;3" + [char]7); Start-Sleep 60'
+Set-Content $asks 'Start-Sleep 4; [Console]::Write([string][char]27 + "]7501;state=blocked:kind=permission" + [char]27 + "\"); Set-Content $args[1] 1; $null = Read-Host "Allow"; Set-Content $args[0] $PID'
+Remove-Item $ids, $asked -ErrorAction Ignore
 function Send([string]$Keys, [int]$Seconds) {
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Seconds $Seconds
@@ -27,14 +28,23 @@ Start-Sleep -Seconds 7
 $process.Refresh()
 if ([Status.Native]::GetForegroundWindow() -ne $process.MainWindowHandle) { throw 'The window is not in front.' }
 # The one that asks is in another workspace, so nobody sees its question.
-Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File '$asks'  '$ids'~" 1
+Send "cls; powershell -NoProfile -ExecutionPolicy Bypass -File '$asks' '$ids' '$asked'~" 1
 Send '^+t' 4
-Send "cls; & '$works'~" 4
+Send "cls; & '$works'~" 3
+for ($i = 0; $i -lt 60 -and -not (Test-Path $asked); $i++) { Start-Sleep -Milliseconds 500 }
+if (-not (Test-Path $asked)) { throw 'The program did not ask.' }
+Start-Sleep -Seconds 1
 $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
 $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path $here 'screenshot-status.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+# The sidebar, where nothing else is orange.
+$orange = 0
+foreach ($x in 45..268) { foreach ($y in 70..680) {
+    $color = $image.GetPixel($x, $y)
+    if ($color.R -gt 200 -and $color.G -gt 110 -and $color.G -lt 175 -and $color.B -lt 60) { $orange++ }
+} }
 $graphics.Dispose(); $image.Dispose()
 if (Test-Path $ids) { throw 'The question was answered too early.' }
 # The answer reaches the program only from its own terminal.
@@ -42,6 +52,7 @@ Send '^+j' 1
 Send 'yes~' 3
 $answered = Test-Path $ids
 Stop-Process -Id $process.Id -Force
-Remove-Item $works, $asks, $ids -ErrorAction Ignore
+Remove-Item $works, $asks, $asked, $ids -ErrorAction Ignore
+if ($orange -lt 5) { throw "The mark of the program that waits is missing: $orange orange points." }
 if (-not $answered) { throw 'The shortcut did not go to the terminal that waits.' }
-Write-Output 'The shortcut went to the terminal that waits.'
+Write-Output "The mark was there ($orange orange points), and the shortcut went to the terminal that waits."
