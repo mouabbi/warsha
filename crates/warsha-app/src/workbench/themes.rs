@@ -92,11 +92,12 @@ impl Workbench {
         self.back_to_terminal(window, cx);
     }
 
-    /// Enter takes the first theme that was found, unless one of them is chosen already.
+    /// After a search, Enter takes the first theme, unless one of them is chosen already.
     fn take_theme(&mut self, _: &TakeTheme, window: &mut Window, cx: &mut Context<Self>) {
         let now = Config::theme(cx);
         let gallery = self.gallery.as_ref();
         let first = gallery
+            .filter(|gallery| !gallery.input.read(cx).value().is_empty())
             .filter(|gallery| gallery.place(now).is_none())
             .and_then(|gallery| gallery.found.first().copied());
         if let Some(theme) = first {
@@ -196,6 +197,7 @@ impl Workbench {
         };
         let name = Config::theme(cx).name;
         let rows = gallery.found.len().div_ceil(COLUMNS);
+        let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
         let list = uniform_list(
             "themes",
             rows,
@@ -208,11 +210,10 @@ impl Workbench {
             .role(Role::ListBox)
             .aria_label("Themes")
             .flex_none()
-            .h(px(HEIGHT))
+            .h(px(HEIGHT).min(room * 0.5))
             // In a low window the panel scrolls too, but not together with the list.
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(list);
-        let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
         let panel = floating("theme panel", colors)
             .key_context(CONTEXT)
             .role(Role::Dialog)
