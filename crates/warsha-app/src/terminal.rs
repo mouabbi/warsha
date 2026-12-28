@@ -465,8 +465,13 @@ const MOST_NOTES: usize = 20_000;
 
 impl Record {
     /// Opens a new file, never one that has something in it. Returns what to tell the user.
+    /// Only the first terminal has a record.
     fn open(&mut self) -> Option<String> {
+        static HAS_RECORD: AtomicBool = AtomicBool::new(false);
         let path = std::env::var_os("WARSHA_RECORD")?;
+        if HAS_RECORD.swap(true, Ordering::Relaxed) {
+            return None;
+        }
         match File::create_new(&path) {
             Ok(file) => {
                 self.file = Some(file);

@@ -82,9 +82,14 @@ foreach ($x in 0..99) { foreach ($y in 0..69) {
  } }
 $graphics.Dispose(); $image.Dispose()
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+# Programs run, so it asks. Enter means yes.
+Start-Sleep -Seconds 3
+$process.Refresh()
+if ($process.HasExited) { throw 'The window closed without a question while programs ran.' }
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 if (-not $process.WaitForExit(10000)) {
     Stop-Process -Id $process.Id
-    throw 'Alt+F4 did not close the program.'
+    throw 'Alt+F4 and then Enter did not close the program.'
 }
 if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode) when it was closed." }
 Start-Sleep -Seconds 3

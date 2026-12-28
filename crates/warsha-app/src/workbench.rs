@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable, FontWeight, Hsla,
-    KeyBinding, MouseButton, PromptLevel, Render, Role, Window, WindowControlArea, black, div, px,
-    rgb,
+    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable,
+    FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, Window,
+    WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
 use warsha_core::layout::{Axis, Divider, DividerId, Layout, MIN_PANE, PaneId, Rect, Side};
@@ -58,6 +58,8 @@ pub struct Workbench {
     next: u64,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
+    /// The question before closing the window is on the screen.
+    is_asking: bool,
 }
 
 impl Workbench {
@@ -68,6 +70,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            // `true` when the window has no content any more.
+            let answer = this.update(cx, |this, cx| this.may_close_window(window, cx));
+            answer.unwrap_or(true)
+        });
         let active = PaneId(1);
         let terminal = cx.new(|cx| Terminal::new(first, window, cx));
         Self {
@@ -77,6 +85,7 @@ impl Workbench {
             active,
             next: 2,
             area: Rect::new(0.0, 0.0),
+            is_asking: false,
         }
     }
 
@@ -103,6 +112,42 @@ impl Workbench {
         self.terminals.insert(new, terminal);
         self.active = new;
         cx.notify();
+    }
+
+    /// Whether the window can close now. When programs would end, it asks, and closes later.
+    fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let terminals = self.terminals.values();
+        let running = terminals.filter(|t| t.read(cx).is_running()).count();
+        if running == 0 {
+            return true;
+        }
+        if self.is_asking {
+            return false;
+        }
+        self.is_asking = true;
+        let question = if running == 1 {
+            format!("Close {APP_NAME}? 1 terminal is running.")
+        } else {
+            format!("Close {APP_NAME}? {running} terminals are running.")
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &question,
+            Some("Everything that runs in them ends."),
+            &["Close", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let is_yes = matches!(answer.await, Ok(0));
+            let _ = this.update_in(cx, |this, window, _| {
+                this.is_asking = false;
+                if is_yes {
+                    window.remove_window();
+                }
+            });
+        })
+        .detach();
+        false
     }
 
     /// Asks first when a program would end.
@@ -389,7 +434,7 @@ impl Workbench {
                     .items_center()
                     .pl(px(12.0))
                     .pr(px(MARGIN))
-                    .child(window_buttons(window, colors))
+                    .child(window_buttons(window, colors, cx))
                     .child(
                         div()
                             .pl(px(8.0))
@@ -472,15 +517,29 @@ fn draw_divider(divider: &Divider, colors: Colors) -> impl IntoElement + use<> {
 }
 
 /// The three round buttons at the left. Windows itself does the work, as for its own buttons.
-fn window_buttons(window: &Window, colors: Colors) -> Div {
+fn window_buttons(window: &Window, colors: Colors, cx: &mut Context<Workbench>) -> Div {
+    let this = cx.entity().downgrade();
     let resting = (!window.is_window_active()).then(|| colors.text.opacity(0.2));
     let button = |id: &'static str, label, color: u32, sign, area| {
         let color: Hsla = rgb(color).into();
+        let this = this.clone();
         div()
             .id(id)
             .role(Role::Button)
             .aria_label(label)
             .window_control_area(area)
+            // A screen reader does not use the pointer, so Windows would not see it.
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| match area {
+                WindowControlArea::Min => window.minimize_window(),
+                WindowControlArea::Max => window.zoom_window(),
+                WindowControlArea::Close => {
+                    let answer = this.update(cx, |this, cx| this.may_close_window(window, cx));
+                    if answer.unwrap_or(true) {
+                        window.remove_window();
+                    }
+                }
+                WindowControlArea::Drag => {}
+            })
             .flex()
             .items_center()
             .justify_center()
