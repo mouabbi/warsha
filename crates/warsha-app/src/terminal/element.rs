@@ -139,8 +139,10 @@ impl Grid {
                 .iter()
                 .find(|font| font.eq_ignore_ascii_case(name))
         };
-        let mut wanted = std::iter::once(look.font.as_str()).chain(FONTS);
-        let family = wanted.find_map(named).map_or(LAST, String::as_str);
+        let [first, second, last] = FONTS;
+        let wanted = [look.font.as_str(), first, second, last];
+        let family = wanted.into_iter().find_map(named);
+        let family = family.map_or(LAST, String::as_str);
         let mut font = font(family.to_owned());
         if !look.ligatures {
             font.features = FontFeatures::disable_ligatures();
