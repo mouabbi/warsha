@@ -276,7 +276,9 @@ impl Workbench {
                     .pr(px(6.0))
                     .text_size(px(12.0))
                     .when(is_split && is_active, |header| {
-                        header.border_t_1().border_color(colors.accent)
+                        // Over the header, so that its text stays in line with the others.
+                        let line = div().absolute().top_0().left_0().w_full().h(px(1.0));
+                        header.relative().child(line.bg(colors.accent))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
