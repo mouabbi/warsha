@@ -9,6 +9,7 @@ pub enum Command {
     SplitRight,
     SplitBelow,
     CloseTerminal,
+    CloseWorkspace,
     ZoomTerminal,
     FocusLeft,
     FocusRight,
@@ -28,12 +29,13 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::NewWorkspace,
         Self::RenameWorkspace,
         Self::SplitRight,
         Self::SplitBelow,
         Self::CloseTerminal,
+        Self::CloseWorkspace,
         Self::ZoomTerminal,
         Self::FocusLeft,
         Self::FocusRight,
@@ -58,6 +60,7 @@ impl Command {
             Self::RenameWorkspace => "Rename this workspace",
             Self::SplitRight => "Split right",
             Self::SplitBelow => "Split below",
+            Self::CloseWorkspace => "Close workspace",
             Self::CloseTerminal => "Close terminal",
             Self::ZoomTerminal => "Fill the window with this terminal, or show all",
             Self::FocusLeft => "Go to the terminal at the left",
@@ -85,6 +88,7 @@ impl Command {
             Self::RenameWorkspace => "ctrl-shift-u",
             Self::SplitRight => "ctrl-shift-d",
             Self::SplitBelow => "ctrl-shift-s",
+            Self::CloseWorkspace => "ctrl-shift-q",
             Self::CloseTerminal => "ctrl-shift-w",
             Self::ZoomTerminal => "ctrl-shift-enter",
             Self::FocusLeft => "alt-left",

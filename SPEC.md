@@ -280,6 +280,7 @@ Menus 0.12 s, sidebar and focus mode 0.16 s, pane buttons 0.12 s. No motion when
 | Rename workspace | None | Ctrl+Shift+U |
 | New window | Cmd+N | Ctrl+Shift+N |
 | Close terminal | Cmd+W | Ctrl+Shift+W |
+| Close workspace | None | Ctrl+Shift+Q |
 | Split right | Cmd+D | Ctrl+Shift+D |
 | Split below | Cmd+Shift+D | Ctrl+Shift+S |
 | Zoom pane | Cmd+Shift+Enter | Ctrl+Shift+Enter |

@@ -23,7 +23,10 @@ fn item(
             // The window has no content any more when it closes.
             let _ = this.update(cx, |this, cx| {
                 this.focus(pane, window, cx);
-                let opens = matches!(command, Command::CloseTerminal | Command::RenameWorkspace);
+                let opens = matches!(
+                    command,
+                    Command::CloseTerminal | Command::CloseWorkspace | Command::RenameWorkspace
+                );
                 if opens && event.is_keyboard() {
                     // Enter is still down, and would answer what opens.
                     this.on_release = Some(command);
@@ -45,7 +48,7 @@ fn listen(this: &WeakEntity<Workbench>, cx: &mut Context<PopupMenu>) {
 }
 
 impl Workbench {
-    /// The menu of a terminal in the sidebar.
+    /// The menu of a terminal, in its row and its header.
     pub(super) fn pane_menu(pane: PaneId, is_split: bool, cx: &Context<Self>) -> Build {
         let this = cx.entity().downgrade();
         Box::new(move |menu, _, cx| {
@@ -82,6 +85,8 @@ impl Workbench {
                 .item(PopupMenuItem::new(collapse).on_click(move |_, _, cx| {
                     let _ = handle.update(cx, |this, cx| this.collapse(number, cx));
                 }))
+                .separator()
+                .item(item(&this, active, "Close workspace", Command::CloseWorkspace).danger())
         })
     }
 
