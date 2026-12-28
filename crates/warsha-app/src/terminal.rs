@@ -221,6 +221,13 @@ impl Terminal {
         titles::title(lock(&self.title).as_deref(), &self.name)
     }
 
+    /// The name of the folder, when the program reported one.
+    pub fn folder_name(&self) -> Option<String> {
+        let home = std::env::var("USERPROFILE").ok();
+        let folder = lock(&self.folder);
+        Some(titles::folder(folder.as_deref()?, home.as_deref()))
+    }
+
     pub fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.engine().set_palette(palette(theme));
         cx.notify();

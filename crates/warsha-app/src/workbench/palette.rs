@@ -11,6 +11,7 @@ use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
 
+use super::sidebar::with_folder;
 use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, Workbench};
 use crate::ui::{Colors, floating, icon};
 
@@ -166,7 +167,8 @@ impl Workbench {
             panes.into_iter().zip(notes)
         });
         let terminals = panes.filter_map(|(pane, note)| {
-            let title = self.terminals.get(&pane)?.read(cx).title();
+            let terminal = self.terminals.get(&pane)?.read(cx);
+            let title = with_folder(&terminal.title(), terminal.folder_name().as_deref());
             Some(Entry::new(
                 format!("Go to {title}"),
                 note,

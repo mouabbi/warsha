@@ -442,6 +442,7 @@ impl Workbench {
             return Empty.into_any_element();
         };
         let title = SharedString::from(terminal.read(cx).title());
+        let folder = terminal.read(cx).folder_name();
         let dragged = DraggedPane {
             pane,
             title: title.clone(),
@@ -520,13 +521,14 @@ impl Workbench {
                     .child(icon("square-terminal", 14.0, colors.shell))
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if is_active { colors.text } else { colors.muted })
                             .child(title),
                     )
+                    .children(folder.map(|folder| sidebar::folder_name(folder, colors)))
+                    .child(div().flex_1())
                     .child(
                         // They do not begin a drag of the header.
                         buttons.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
