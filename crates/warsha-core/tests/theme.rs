@@ -1,7 +1,9 @@
 //! Interface colours against the results of Govi's own code, and against the contrast rule.
 
 use proptest::prelude::*;
-use warsha_core::theme::{ChromeMode, ChromePalette, PRESETS, Rgb, contrast, readable};
+use warsha_core::theme::{
+    ChromeMode, ChromePalette, DEFAULT_THEME, PRESETS, Rgb, contrast, preset, readable,
+};
 
 const MODES: [ChromeMode; 3] = [ChromeMode::Follow, ChromeMode::Light, ChromeMode::Dark];
 
@@ -75,6 +77,14 @@ fn presets_are_the_nine_of_govi_and_readable() {
         assert_eq!(p.dark, theme.dark, "{}", theme.id);
         check_contrast(theme.background, theme.foreground);
     }
+}
+
+#[test]
+fn a_new_user_gets_a_dark_theme() {
+    assert!(preset(DEFAULT_THEME).dark);
+    assert_eq!(preset(DEFAULT_THEME).id, "graphite");
+    assert_eq!(preset("paper").id, "paper");
+    assert_eq!(preset("not a theme").id, DEFAULT_THEME);
 }
 
 #[test]

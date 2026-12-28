@@ -24,8 +24,11 @@ conpty:
 [unix]
 conpty:
 
+# One system at a time. Together, cargo-deny also counts what GPUI needs on a Linux desktop, which
+# is in neither build.
 deny:
-    cargo deny --locked check
+    cargo deny --locked --target x86_64-pc-windows-msvc check
+    cargo deny --locked --target x86_64-unknown-linux-gnu check
 
 # Build the release program and check its size against limit P1
 [windows]

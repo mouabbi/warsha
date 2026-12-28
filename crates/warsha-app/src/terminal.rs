@@ -14,7 +14,7 @@ use gpui_kit::{
     ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
     UTF16Selection, Window, div,
 };
-use warsha_core::theme::PRESETS;
+use warsha_core::theme::{DEFAULT_THEME, preset};
 use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::Palette;
@@ -508,7 +508,7 @@ fn to_mods(modifiers: Modifiers) -> Mods {
 }
 
 fn palette() -> Palette {
-    let theme = &PRESETS[0];
+    let theme = preset(DEFAULT_THEME);
     Palette {
         foreground: theme.foreground.value(),
         background: theme.background.value(),

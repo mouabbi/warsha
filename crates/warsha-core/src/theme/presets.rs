@@ -1,5 +1,4 @@
-//! Govi's nine presets, with its exact values. The first is the default, and Graphite is the
-//! default dark theme.
+//! Govi's nine presets, with its exact values and in its order.
 
 use super::{Rgb, Theme};
 
