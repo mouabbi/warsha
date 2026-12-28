@@ -42,27 +42,33 @@ pub fn init(is_main: bool, cx: &mut App) {
     let folder = config::folder().filter(|_| !measure::is_on());
     if let Some(folder) = folder {
         let path = folder.join("workspaces").join("open.json");
+        // First, as the file is only complete when a copy that was just closed has ended.
+        let lock = if is_main { lock(&path) } else { Lock::Taken };
+        let is_taken = matches!(lock, Lock::Taken);
+        if is_main && is_taken {
+            let news = "Another Warsha is open. The workspaces of this one are not saved.";
+            Config::report(news, cx);
+        }
         let loaded = load::<OpenWindows>(&path);
         if let Some(problem) = loaded.problem {
             Config::report(&format!("{}: {problem}", path.display()), cx);
         }
         open.content = loaded.content;
-        let lock = if is_main { lock(&path) } else { Lock::Taken };
-        if matches!(lock, Lock::Taken) {
+        if is_taken {
             for window in &mut open.content.windows {
                 window.workspaces.clear();
             }
         }
         // The message above says when nothing is saved.
-        if !loaded.file.is_read_only() && !matches!(lock, Lock::Taken) {
+        if !loaded.file.is_read_only() && !is_taken {
             let tell = Config::reporter(cx);
             let saver = Saver::new(loaded.file, move |error| {
-                tell(format!("The place of the window is not saved: {error}."));
+                tell(format!("What is open is not saved: {error}."));
             });
             match saver {
                 Ok(saver) => open.saver = Some(saver),
                 Err(error) => {
-                    let trouble = format!("The place of the window is not saved: {error}.");
+                    let trouble = format!("What is open is not saved: {error}.");
                     Config::report(&trouble, cx);
                 }
             }

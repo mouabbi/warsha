@@ -55,11 +55,15 @@ pub struct Terminal {
     program: Option<Program>,
     /// Waits until its folder was found.
     waiting: Option<Program>,
+    /// For a folder that is there, but where Windows starts nothing.
+    usual: Option<Program>,
     /// The name of the program, and the title that it gave itself.
     name: String,
     title: Arc<Mutex<Option<String>>>,
     /// The last folder that the program reported, if a terminal can start in it.
     folder: Arc<Mutex<Option<String>>>,
+    /// The one that the window knows.
+    known_folder: Option<String>,
     /// The title in the last picture of the window.
     shown_title: Option<String>,
     /// Whether it was drawn since the last news. A hidden one is not.
@@ -111,12 +115,14 @@ impl Terminal {
             name: program.program.clone(),
             title: Arc::default(),
             folder: Arc::default(),
+            known_folder: None,
             shown_title: None,
             is_drawn: true,
             skips_held_key: false,
             has_ended: Arc::default(),
             program: Some(program),
             waiting: None,
+            usual: None,
             local: None,
             wake,
             focus,
@@ -168,7 +174,10 @@ impl Terminal {
     /// Only the first call counts.
     fn start_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
         if let Some(mut program) = self.waiting.take() {
-            program.folder = folder.or(program.folder);
+            if folder.is_some() {
+                self.usual = Some(program.clone());
+                program.folder = folder;
+            }
             self.program = Some(program);
             cx.notify();
         }
@@ -179,7 +188,8 @@ impl Terminal {
     }
 
     /// Asks for a new picture. GPUI draws once for all calls before the next frame. A hidden
-    /// terminal asks only when its title changed, which the sidebar shows.
+    /// terminal asks only when its title or folder changed: the window shows the one and saves the
+    /// other.
     fn show_news(&mut self, cx: &mut Context<Self>) {
         let has_title = {
             let title = lock(&self.title);
@@ -189,7 +199,15 @@ impl Terminal {
             }
             is_new
         };
-        if self.is_drawn || has_title {
+        let has_folder = {
+            let folder = lock(&self.folder);
+            let is_new = *folder != self.known_folder;
+            if is_new {
+                self.known_folder.clone_from(&folder);
+            }
+            is_new
+        };
+        if self.is_drawn || has_title || has_folder {
             self.is_drawn = false;
             cx.notify();
         }
@@ -282,8 +300,14 @@ impl Terminal {
             replies(happened)
         });
         match started {
-            Ok(local) => self.local = Some(local),
+            Ok(local) => {
+                self.local = Some(local);
+                self.usual = None;
+            }
             Err(error) => {
+                if let Some(usual) = self.usual.take() {
+                    return self.start(&usual, size);
+                }
                 let text = ended(&format!("did not start: {error}"));
                 self.engine().feed(text.as_bytes());
             }
