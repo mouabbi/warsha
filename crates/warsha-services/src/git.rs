@@ -1,5 +1,6 @@
 //! The user's own Git, run as a program. Reading needs Git 2.36 or newer (April 2022).
 
+mod commit;
 mod diff;
 mod refs;
 mod status;
@@ -42,6 +43,11 @@ pub enum GitError {
     },
     /// The name of the file is not Unicode, so Git cannot be asked about it.
     UnreadableName,
+    NoFiles,
+    /// Nobody decided yet what the file is after a merge.
+    Conflict,
+    /// A folder with a repository of its own, which this one does not know.
+    OtherRepository,
     /// The output is not what Git documents.
     Unreadable {
         command: String,
@@ -77,6 +83,9 @@ impl fmt::Display for GitError {
             Self::UnreadableName => {
                 f.write_str("The name of this file has bytes that are not text.")
             }
+            Self::NoFiles => f.write_str("No file is chosen."),
+            Self::Conflict => f.write_str("This file still has a conflict."),
+            Self::OtherRepository => f.write_str("This folder is a repository of its own."),
             Self::Unreadable { command } => {
                 write!(f, "The answer of “git {command}” could not be read.")
             }
@@ -165,7 +174,7 @@ fn execute(
     })
 }
 
-/// A repository with files. Its functions read only. They run no program that the repository names
+/// A repository with files. Its functions read only, except [`Repository::commit`]. They run no program that the repository names
 /// in its own settings, as it can come from anywhere, and no filter at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
