@@ -18,10 +18,21 @@ Add-Type -Namespace Warsha -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string name, uint flags);
 [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint thread);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
 '@
+# Waits until the question is on the screen, or gone. Keys that come earlier are lost.
+function Wait-Question([IntPtr]$Window, [bool]$Open) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while (([Warsha.Native]::GetForegroundWindow() -ne $Window) -ne $Open) {
+        if ($clock.Elapsed.TotalSeconds -gt 15) { throw "The question did not $(if ($Open) { 'open' } else { 'close' })." }
+        Start-Sleep -Milliseconds 50
+    }
+    Write-Output "The question took $($clock.ElapsedMilliseconds) ms to $(if ($Open) { 'open' } else { 'close' })."
+    Start-Sleep -Seconds 1
+}
 function Send-Key([byte]$Key, [bool]$Up) {
     [Warsha.Native]::keybd_event($Key, [byte][Warsha.Native]::MapVirtualKey($Key, 0), $(if ($Up) { 2 } else { 0 }), [IntPtr]::Zero)
     Start-Sleep -Milliseconds 100
@@ -66,9 +77,9 @@ Remove-Item $back -ErrorAction Ignore
 [System.Windows.Forms.SendKeys]::SendWait('^+t')
 Start-Sleep -Seconds 5
 [System.Windows.Forms.SendKeys]::SendWait('^+w')
-Start-Sleep -Seconds 3
+Wait-Question $window $true
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-Start-Sleep -Seconds 3
+Wait-Question $window $false
 $place = (Join-Path (Get-Location) $back)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
 Start-Sleep -Seconds 3
@@ -93,6 +104,38 @@ foreach ($x in 0..99) { foreach ($y in 0..69) {
     $colors[$image.GetPixel($left, $top).ToArgb()] = $true
  } }
 $graphics.Dispose(); $image.Dispose()
+# The theme panel: the next theme is seen at once, and is in the settings. Then the first one again.
+$settings = Join-Path $env:APPDATA 'Warsha/settings.json'
+[System.Windows.Forms.SendKeys]::SendWait('^,')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('{RIGHT}')
+Start-Sleep -Seconds 2
+$chosen = (Get-Content $settings -Raw -ErrorAction Ignore | ConvertFrom-Json).appearance.theme
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+# A mistake that a person makes in the file is kept as a copy, and a message tells it.
+$mistake = '{"version":1,}'
+Set-Content $settings $mistake
+[System.Windows.Forms.SendKeys]::SendWait('{LEFT}')
+Start-Sleep -Seconds 2
+$repaired = (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme
+$kept = Get-Content "$settings.damaged-1" -ErrorAction Ignore
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-notice.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+# A shortcut that moves the focus closes the panel, so the keys below reach a terminal.
+[System.Windows.Forms.SendKeys]::SendWait('%{LEFT}')
+Start-Sleep -Seconds 1
+$after = 'after.txt'
+Remove-Item $after -ErrorAction Ignore
+$place = (Join-Path (Get-Location) $after)
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' typed~")
+Start-Sleep -Seconds 3
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
 # Programs run, so it asks. Enter means yes.
 Start-Sleep -Seconds 3
@@ -115,6 +158,10 @@ if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
 if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
+if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
+if ($repaired -cne 'graphite') { throw "After a mistake in the file, the settings have the theme '$repaired'." }
+if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }
+if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

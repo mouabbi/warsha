@@ -15,7 +15,7 @@ use gpui_kit::{
     ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
     UTF16Selection, Window, div,
 };
-use warsha_core::theme::{DEFAULT_THEME, preset};
+use warsha_core::theme::Theme;
 use warsha_core::titles;
 use warsha_session::local::{self, Event, Local, Program};
 use warsha_term::engine::{Engine, Happened, Size};
@@ -23,6 +23,7 @@ use warsha_term::frame::Palette;
 use warsha_term::keys::{self, Key, Mods, Wheel};
 use warsha_term::record;
 
+use crate::config::Config;
 use crate::measure;
 use element::{Grid, TerminalElement};
 
@@ -75,7 +76,7 @@ impl Terminal {
             cell_width: 8,
             cell_height: 16,
         };
-        let engine = Engine::new(size, HISTORY, palette());
+        let engine = Engine::new(size, HISTORY, palette(Config::theme(cx)));
         let (wake, woken) = async_channel::bounded(1);
         cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
@@ -127,6 +128,11 @@ impl Terminal {
 
     pub fn title(&self) -> String {
         titles::title(lock(&self.title).as_deref(), &self.name)
+    }
+
+    pub fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.engine().set_palette(palette(theme));
+        cx.notify();
     }
 
     /// Whether closing it would end a program.
@@ -572,8 +578,7 @@ fn to_mods(modifiers: Modifiers) -> Mods {
     }
 }
 
-fn palette() -> Palette {
-    let theme = preset(DEFAULT_THEME);
+fn palette(theme: &Theme) -> Palette {
     Palette {
         foreground: theme.foreground.value(),
         background: theme.background.value(),

@@ -6,8 +6,8 @@ use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOpt
 use warsha_core::APP_NAME;
 use warsha_session::local::Program;
 
-use crate::ui;
 use crate::workbench::Workbench;
+use crate::{config, ui};
 
 pub fn run() {
     let first = program(std::env::args().skip(1).collect());
@@ -15,6 +15,7 @@ pub fn run() {
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            config::init(cx);
             ui::init(cx);
             crate::terminal::init(cx);
             crate::workbench::init(cx);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A panel with the nine themes (Ctrl+,). A choice is seen at once and kept in the settings.
 - The fonts Geist and JetBrains Mono come with the program.
 - Workspaces, and a sidebar that lists them with their terminals.
 - Several terminals side by side: split, close, zoom, drag the line between them, and move with

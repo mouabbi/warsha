@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod document;
+pub mod edits;
 pub mod hosts;
 pub mod layout;
 pub mod paths;
