@@ -452,3 +452,23 @@ fn a_link_to_a_folder_is_a_file() {
     repo.commit(&["link"], "x").expect("a commit");
     assert_eq!(repo.committed(), "A\tlink\n");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_junction_does_not_bring_its_folder_in() {
+    let repo = Repo::with(&["link", "a"]);
+    repo.write("target/secret", "x");
+    repo.write(".git/info/exclude", "secret\n");
+    fs::remove_file(repo.path().join("link")).expect("no file");
+    let mut make = Command::new("cmd");
+    make.args(["/C", "mklink", "/J", "link", "target"]);
+    let made = make.current_dir(repo.path()).output().expect("cmd runs");
+    assert!(made.status.success(), "{made:?}");
+    let files = repo.files();
+    let link: Vec<_> = files.iter().filter(|file| file.path == "link").collect();
+    // Whether Git takes it for a folder or for a link, the file in it stays out.
+    let result = repo.open().commit(&link, "x");
+    let all = repo.git(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(!all.contains("secret"), "{result:?}: {all}");
+    assert!(!repo.git(&["ls-files"]).contains("secret"));
+}

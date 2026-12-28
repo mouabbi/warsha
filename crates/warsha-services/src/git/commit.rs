@@ -104,6 +104,16 @@ impl Repository {
         if changes.is_empty() {
             return Err(GitError::NoChanges);
         }
+        // Whatever the reason is, such as a file that became a link to a folder: nothing else gets
+        // in. Git can write a name with other capitals when the disk does not tell them apart.
+        let small: BTreeSet<_> = chosen
+            .iter()
+            .map(|path| path.to_ascii_lowercase())
+            .collect();
+        let is_chosen = |entry: &Entry| small.contains(&entry.path.to_ascii_lowercase());
+        if (changes.iter()).any(|entry| !entry.new.starts_with(b"000000 ") && !is_chosen(entry)) {
+            return Err(GitError::Moved);
+        }
 
         // The copy has all files of that commit, so it would undo a newer one.
         self.must_be_finished()?;
