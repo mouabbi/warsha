@@ -6,7 +6,7 @@ use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, Focusable, KeyUpEvent, MouseButton, Role, ScrollHandle,
-    SharedString, Subscription, Window, div, px,
+    SharedString, Subscription, Window, div, px, relative,
 };
 use warsha_core::activity::State;
 use warsha_core::commands::{Command, search};
@@ -205,8 +205,14 @@ impl Workbench {
     }
 
     fn mark_all_as_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for terminal in self.terminals.values() {
-            terminal.read(cx).mark_as_seen();
+        // Only those in the list. Another one can have a question since it opened.
+        let entries = self.palette.iter().flat_map(|palette| &palette.entries);
+        for entry in entries {
+            if let Does::Terminal(pane) = entry.does
+                && let Some(terminal) = self.terminals.get(&pane)
+            {
+                terminal.update(cx, |terminal, _| terminal.mark_as_seen());
+            }
         }
         self.close_palette(window, cx);
     }
@@ -336,7 +342,7 @@ impl Workbench {
         let most = size.width - px(2.0 * MARGIN);
         // The menu is below its button.
         let (top, left, width) = if palette.shows == Shows::Waiting {
-            let width = most.min(px(420.0));
+            let width = most.min(px(380.0));
             (self.top(), size.width - px(MARGIN) - width, width)
         } else {
             let width = most.min(px(600.0));
@@ -481,7 +487,9 @@ fn draw_row(
         )
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .max_w(relative(0.5))
+                .truncate()
                 .text_size(px(11.0))
                 .text_color(colors.muted)
                 .child(entry.note.clone()),

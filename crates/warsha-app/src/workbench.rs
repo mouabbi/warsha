@@ -591,9 +591,9 @@ impl Render for Workbench {
         }
         let active = self.spaces.active();
         for (pane, terminal) in &self.terminals {
-            let terminal = terminal.read(cx);
             let is_here = active == Some(*pane) && window.is_window_active();
-            terminal.look(is_here && terminal.focus_handle(cx).is_focused(window));
+            let looking = is_here && terminal.read(cx).focus_handle(cx).is_focused(window);
+            terminal.update(cx, |terminal, _| terminal.look(looking));
         }
         let terminals = &self.terminals;
         let folders: HashMap<_, _> = terminals
