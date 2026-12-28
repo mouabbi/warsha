@@ -195,6 +195,41 @@ Start-Sleep -Seconds 3
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path (Get-Location) 'screenshot-dropped.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose(); $image.Dispose()
+# The mouse selects text. A long line that takes several rows is copied as one. The mouse is right of
+# the first row, which is short, and then in the second one, where the long line begins.
+function Move-Mouse([int]$X, [int]$Y) {
+    $null = [Warsha.Native]::SetCursorPos($X, $Y)
+    Start-Sleep -Milliseconds 50
+}
+[System.Windows.Forms.SendKeys]::SendWait("cls; 'short'; '0123456789' * 30~")
+Start-Sleep -Seconds 3
+$null = [Warsha.Native]::GetWindowRect($window, [ref]$rect)
+$x = $rect.Right - 200; $first = $rect.Top + 101; $second = $first + 19
+[System.Windows.Forms.Clipboard]::SetText('nothing')
+Move-Mouse $x $second
+foreach ($click in 1..3) {
+    [Warsha.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    [Warsha.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('^c')
+Start-Sleep -Seconds 1
+$line = [System.Windows.Forms.Clipboard]::GetText()
+# Longer than a double click takes, so that the next one is not the fourth click.
+Start-Sleep -Seconds 1
+Move-Mouse $x $first
+[Warsha.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+foreach ($step in 1..5) { Move-Mouse ($x - 10 * $step) ($first + [int](19 * $step / 5)) }
+[Warsha.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+Start-Sleep -Seconds 1
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-selected.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+[System.Windows.Forms.SendKeys]::SendWait('^+c')
+Start-Sleep -Seconds 1
+$part = [System.Windows.Forms.Clipboard]::GetText()
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
 # Programs run, so it asks. Enter means yes.
 Start-Sleep -Seconds 3
@@ -224,6 +259,8 @@ if ("$found" -cne 'nord graphite') { throw "The command palette chose the themes
 if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel and the palette.' }
 $ids = @(Get-Content $shells -ErrorAction Ignore)
 if ($ids.Count -ne 3 -or $ids[0] -ne $ids[1] -or $ids[1] -eq $ids[2]) { throw "After the drag, the shells were '$ids'." }
+if ($line -cne '0123456789' * 30) { throw "Three clicks copied '$line'." }
+if ($part -cnotmatch '^\r\n[0-9]{10,200}$') { throw "The mouse selected '$part'." }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

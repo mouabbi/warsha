@@ -1,6 +1,7 @@
 //! One terminal on the screen: it connects a program, the engine and the window.
 
 mod element;
+mod select;
 
 use std::fs::File;
 use std::io::Write as _;
@@ -26,6 +27,7 @@ use warsha_term::record;
 use crate::config::Config;
 use crate::measure;
 use element::{Grid, TerminalElement};
+use select::Selecting;
 
 /// Lines kept above the screen.
 const HISTORY: usize = 10_000;
@@ -61,6 +63,7 @@ pub struct Terminal {
     grid: Grid,
     /// Parts of lines that the wheel or a touchpad moved.
     wheel: f32,
+    selecting: Selecting,
     /// What an input method shows before it is final.
     composing: String,
     /// An accent that was sent before Windows delivers it.
@@ -104,6 +107,7 @@ impl Terminal {
             focus,
             grid: Grid::default(),
             wheel: 0.0,
+            selecting: Selecting::default(),
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
@@ -254,7 +258,11 @@ impl Terminal {
 
     /// Input of the user. It brings back the end of the output.
     fn type_in(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        self.engine().scroll_to_end();
+        {
+            let mut engine = self.engine();
+            engine.scroll_to_end();
+            engine.unselect();
+        }
         self.send(bytes);
         cx.notify();
     }
@@ -300,7 +308,11 @@ impl Terminal {
             self.paste(window, cx);
             return true;
         }
-        // This will copy (T14). Until then it must not end the program, as Ctrl+C does.
+        let is_copy = mods.control && !mods.alt && (key == "c" || (key == "insert" && !mods.shift));
+        if is_copy && self.copy(cx) {
+            return true;
+        }
+        // Without a selection too, it must not end the program, as Ctrl+C does.
         if key == "c" && mods.control && mods.shift {
             return true;
         }
@@ -403,8 +415,12 @@ impl Render for Terminal {
             .on_scroll(cx.listener(Self::scroll))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+                cx.listener(|this, event, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.begin_selecting(event, cx);
+                }),
             )
+            .cursor_text()
             .child(TerminalElement::new(cx.entity()))
     }
 }

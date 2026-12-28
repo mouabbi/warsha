@@ -11,6 +11,8 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb as EngineRgb};
 
+use crate::select::Selected;
+
 /// A colour as `0xRRGGBB`.
 pub type Rgb = u32;
 
@@ -207,6 +209,8 @@ pub struct Frame {
     pub rows: Vec<Arc<Row>>,
     /// `None` when it is scrolled away.
     pub cursor: Option<Cursor>,
+    /// What the user selected.
+    pub selected: Vec<Selected>,
 }
 
 /// Keeps the rows of the last picture, so that only changed ones are made again.
@@ -250,6 +254,7 @@ impl Painter {
             background: palette.color(term.colors(), Color::Named(NamedColor::Background)),
             rows: self.rows.clone(),
             cursor: cursor(term, palette),
+            selected: Vec::new(),
         }
     }
 }
