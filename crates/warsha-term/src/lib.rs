@@ -1,5 +1,6 @@
 //! Terminal engine, status reader, text drawing and input encoding.
 
+pub mod boxes;
 pub mod engine;
 pub mod frame;
 mod guard;

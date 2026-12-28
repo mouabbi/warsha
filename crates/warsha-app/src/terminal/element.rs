@@ -9,6 +9,7 @@ use gpui_kit::{
     Point, ShapedLine, SharedString, StrikethroughStyle, Style as LayoutStyle, TextAlign, TextRun,
     UnderlineStyle, Window, fill, font, outline, point, px, relative, rgb, size,
 };
+use warsha_term::boxes::{self, Area, Corner, Shape};
 use warsha_term::engine::Size;
 use warsha_term::frame::{Cursor, CursorKind, Frame, Row, Run, Style, Underline};
 
@@ -28,6 +29,8 @@ struct Look {
     size: Pixels,
     /// Around the cells.
     padding: Pixels,
+    /// Of a row, compared with the font.
+    height: f32,
     /// Whether signs such as `!=` are drawn as one.
     ligatures: bool,
 }
@@ -38,6 +41,7 @@ impl Look {
         Self {
             size: px(settings.font_size.into()),
             padding: px(settings.padding.into()),
+            height: 1.0 + f32::from(settings.line_height) / 100.0,
             ligatures: settings.ligatures,
         }
     }
@@ -55,10 +59,15 @@ pub struct Grid {
     rows: Vec<(Arc<Row>, Vec<Text>)>,
 }
 
-#[derive(Clone)]
 struct Text {
     col: u16,
-    line: ShapedLine,
+    drawn: Drawn,
+}
+
+enum Drawn {
+    Line(ShapedLine),
+    /// From the upper left corner of the cell.
+    Shapes(Vec<PaintQuad>),
 }
 
 impl Grid {
@@ -123,6 +132,7 @@ impl Grid {
         // Whole pixels of the screen keep box lines without gaps.
         let whole = |length: Pixels| px((f32::from(length) * scale).round().max(1.0) / scale);
         let height = text.ascent(id, look.size) + text.descent(id, look.size).abs();
+        let height = height * look.height;
         self.cell = size(whole(text.layout_width(id, look.size, 'M')), whole(height));
         self.font = Some(font);
         self.scale = scale;
@@ -181,6 +191,59 @@ impl Grid {
             .shape_line(text, self.look.size, &[run], width)
     }
 
+    /// Lines and blocks that the font would draw with gaps.
+    fn shapes(&self, run: &Run) -> Option<Vec<PaintQuad>> {
+        let mut letters = run.text.chars();
+        let (Some(letter), None) = (letters.next(), letters.next()) else {
+            return None;
+        };
+        if run.style.underline != Underline::None || run.style.strikeout {
+            return None;
+        }
+        let pixels = |length: Pixels| (f32::from(length) * self.scale).round() as u16;
+        let (width, height) = (pixels(self.cell.width), pixels(self.cell.height));
+        let thin = pixels(self.look.size / 14.0).max(1);
+        let shapes = boxes::shapes(letter, width, height, thin)?;
+        let length = |pixels: u16| px(f32::from(pixels) / self.scale.max(0.1));
+        let bounds = |area: Area| {
+            Bounds::new(
+                point(length(area.x), length(area.y)),
+                size(length(area.width), length(area.height)),
+            )
+        };
+        let tint = color(run.style.color);
+        let draw = |shape| match shape {
+            Shape::Fill(area) => fill(bounds(area), tint),
+            Shape::Shade(part) => fill(
+                Bounds::new(Point::default(), self.cell),
+                tint.opacity(f32::from(part) / 255.0),
+            ),
+            Shape::Round { area, corner } => {
+                let mut quad = fill(bounds(area), gpui_kit::transparent_black());
+                quad.border_color = tint;
+                let round = length(area.width.min(area.height)) * 0.9;
+                let line = length(thin.min(width.min(height) / 3).max(1));
+                let (radii, borders) = (&mut quad.corner_radii, &mut quad.border_widths);
+                match corner {
+                    Corner::TopLeft => radii.top_left = round,
+                    Corner::TopRight => radii.top_right = round,
+                    Corner::BottomRight => radii.bottom_right = round,
+                    Corner::BottomLeft => radii.bottom_left = round,
+                }
+                match corner {
+                    Corner::TopLeft | Corner::TopRight => borders.top = line,
+                    Corner::BottomLeft | Corner::BottomRight => borders.bottom = line,
+                }
+                match corner {
+                    Corner::TopLeft | Corner::BottomLeft => borders.left = line,
+                    Corner::TopRight | Corner::BottomRight => borders.right = line,
+                }
+                quad
+            }
+        };
+        Some(shapes.into_iter().map(draw).collect())
+    }
+
     /// Only rows that changed are shaped again.
     fn shape_rows(&mut self, frame: &Frame, window: &mut Window) {
         self.rows.truncate(frame.rows.len());
@@ -194,7 +257,10 @@ impl Grid {
             }
             let shape = |run: &Run| Text {
                 col: run.col,
-                line: self.shape(&run.text, &run.style, window),
+                drawn: match self.shapes(run) {
+                    Some(shapes) => Drawn::Shapes(shapes),
+                    None => Drawn::Line(self.shape(&run.text, &run.style, window)),
+                },
             };
             let texts = row.runs.iter().map(shape).collect();
             let row = (Arc::clone(row), texts);
@@ -211,6 +277,8 @@ impl Grid {
 pub struct Picture {
     began: Option<Instant>,
     blocks: Vec<PaintQuad>,
+    /// Lines and blocks that programs draw with letters.
+    shapes: Vec<PaintQuad>,
     texts: Vec<(Point<Pixels>, ShapedLine)>,
     cursor: Vec<PaintQuad>,
     /// The letter on a full cursor, and what an input method shows.
@@ -300,7 +368,7 @@ impl Element for TerminalElement {
                 let _ = line.paint(*place, height, TextAlign::Left, None, window, cx);
             }
         };
-        for block in picture.blocks.drain(..) {
+        for block in picture.blocks.drain(..).chain(picture.shapes.drain(..)) {
             window.paint_quad(block);
         }
         write(&picture.texts, window);
@@ -346,10 +414,17 @@ fn picture(
                 rgb(block.color),
             ));
         }
-        let texts = texts
-            .iter()
-            .map(|text| (terminal.grid.place(text.col, at), text.line.clone()));
-        picture.texts.extend(texts);
+        for text in texts {
+            let place = terminal.grid.place(text.col, at);
+            match &text.drawn {
+                Drawn::Line(line) => picture.texts.push((place, line.clone())),
+                Drawn::Shapes(shapes) => picture.shapes.extend(shapes.iter().map(|shape| {
+                    let mut shape = shape.clone();
+                    shape.bounds.origin += place;
+                    shape
+                })),
+            }
+        }
     }
     for selected in &frame.selected {
         let area = terminal

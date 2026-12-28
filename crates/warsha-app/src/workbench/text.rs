@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
 use warsha_core::commands::Command;
-use warsha_core::settings::{CursorShape, FONT_SIZES, PADDINGS, Terminal};
+use warsha_core::settings::{CursorShape, FONT_SIZES, LINE_HEIGHTS, PADDINGS, Terminal};
 
 use super::Workbench;
 use crate::config::Config;
@@ -41,9 +41,15 @@ impl Workbench {
         self.change_terminals(move |terminal| terminal.padding = padding, cx);
     }
 
+    fn step_lines(&mut self, by: i16, cx: &mut Context<Self>) {
+        let height = stepped(Config::terminal(cx).line_height, by, &LINE_HEIGHTS);
+        self.change_terminals(move |terminal| terminal.line_height = height, cx);
+    }
+
     pub(super) fn text_settings(colors: Colors, cx: &mut Context<Self>) -> Div {
         let settings = Config::terminal(cx);
         let (size, padding) = (settings.font_size, settings.padding);
+        let line_height = settings.line_height;
         let (shape, ligatures) = (settings.cursor, settings.ligatures);
         let step = |id, name, label: String| icon_button(id, name, 24.0, label, colors);
         let keys = |command: Command| format!("{} ({})", command.title(), command.shown_keys());
@@ -53,6 +59,13 @@ impl Workbench {
             size,
             step("larger text", "plus", keys(Command::LargerText))
                 .on_click(cx.listener(|this, _, _, cx| this.step_text(1, cx))),
+        );
+        let line_height = stepper(
+            step("lower lines", "minus", "Lower lines".into())
+                .on_click(cx.listener(|this, _, _, cx| this.step_lines(-2, cx))),
+            line_height,
+            step("higher lines", "plus", "Higher lines".into())
+                .on_click(cx.listener(|this, _, _, cx| this.step_lines(2, cx))),
         );
         let padding = stepper(
             step("less space", "minus", "Less space".into())
@@ -84,6 +97,7 @@ impl Workbench {
             .border_t_1()
             .border_color(colors.line)
             .child(row("Text size", size))
+            .child(row("Extra line height, in percent", line_height))
             .child(row("Space around the text", padding))
             .child(row("Cursor", choices(colors).children(cursors)))
             .child(row(
