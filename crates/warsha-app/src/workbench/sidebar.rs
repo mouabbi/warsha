@@ -189,7 +189,7 @@ impl Workbench {
             .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
             .on_drop(Self::drop_on(Some(workspace), cx))
             .child(icon("square-terminal", 16.0, colors.shell))
-            .child(name(title))
+            .child(name(title).min_w(px(40.0)))
             .children(folder.map(|folder| folder_name(folder, colors)))
             .child(
                 div()
@@ -267,7 +267,8 @@ fn row(id: (&'static str, u64), label: impl Into<SharedString>) -> Stateful<Div>
 /// Beside the title, so that several shells can be told apart.
 pub fn folder_name(folder: String, colors: Colors) -> Div {
     div()
-        .flex_none()
+        // In a narrow pane it makes room for the buttons.
+        .min_w_0()
         .max_w(px(90.0))
         .truncate()
         .text_size(px(11.0))

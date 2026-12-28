@@ -59,7 +59,7 @@ impl Entry {
 
 fn placeholder(only_terminals: bool) -> &'static str {
     if only_terminals {
-        "Search terminals by title or workspace"
+        "Search terminals by title, folder or workspace"
     } else {
         "Search commands, terminals and themes"
     }
