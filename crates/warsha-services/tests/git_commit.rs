@@ -414,3 +414,41 @@ fn a_submodule_can_be_taken_out() {
     assert_eq!(repo.committed(), "D\tsub\n");
     assert_eq!(repo.state(), "M  .gitmodules\n");
 }
+
+#[test]
+fn a_commit_of_another_program_meanwhile_is_not_undone() {
+    let repo = Repo::with(&["a", "b"]);
+    repo.write("a", "new\n");
+    // The hook does what an agent could do at that moment. Then the commit goes on, or not.
+    for end in ["exit 0", "exit 1"] {
+        repo.write("a", end);
+        let other = "env -u GIT_INDEX_FILE git commit -q --no-verify -m other";
+        repo.hook("pre-commit", &format!("{other}\n{end}"));
+        repo.commit(&["a"], "mine").expect_err("a refusal");
+        assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "other\n");
+        assert_eq!(repo.git(&["show", "HEAD:a"]), end);
+        assert_eq!(repo.state(), "", "the index is not older than the commit");
+    }
+}
+
+#[test]
+fn a_refusal_brings_a_staged_folder_back() {
+    let repo = Repo::with(&["x"]);
+    repo.write("a/b", "staged\n");
+    repo.git(&["add", "a/b"]);
+    fs::remove_dir_all(repo.path().join("a")).expect("no folder");
+    repo.write("a", "file\n");
+    repo.hook("pre-commit", "exit 1");
+    let before = repo.git(&["ls-files", "--stage"]);
+    repo.commit(&["a"], "x").expect_err("a refusal");
+    assert_eq!(repo.git(&["ls-files", "--stage"]), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_is_a_file() {
+    let repo = Repo::with(&["folder/x"]);
+    std::os::unix::fs::symlink("folder", repo.path().join("link")).expect("a link");
+    repo.commit(&["link"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "A\tlink\n");
+}

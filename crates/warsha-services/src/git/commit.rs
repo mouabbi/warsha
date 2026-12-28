@@ -62,7 +62,7 @@ impl Repository {
             let on_disk = self.root.join(&file.path);
             if is_gone(file, &on_disk) {
                 gone.push(file.path.as_str());
-            } else if on_disk.is_dir() && !on_disk.join(".git").exists() {
+            } else if is_folder(&on_disk) && !on_disk.join(".git").exists() {
                 // It became a folder, and Git would take everything in it.
                 return Err(GitError::Moved);
             } else {
@@ -111,27 +111,19 @@ impl Repository {
             return Err(GitError::Moved);
         }
         // First the real index, as Warsha can be closed while a hook runs. If the commit is refused
-        // then, its files are staged, and nothing is lost.
+        // then, its files are staged, and nothing is lost. Another program that commits meanwhile
+        // can take them along, as they can be with files that the user staged.
         let entries: Vec<_> = changes
             .iter()
             .map(|entry| (&entry.path[..], &entry.new[..]))
             .collect();
         self.set_entries_soon(&entries)?;
         if let Err(error) = self.commit_index(&index, message, before.as_deref()) {
-            let was = |entry: &Entry| {
-                let staged = staged.iter().find(|staged| staged.path == entry.path);
-                staged.map_or_else(|| entry.old.clone(), |staged| staged.new.clone())
-            };
-            let was: Vec<_> = changes
-                .iter()
-                .map(|entry| (&entry.path[..], was(entry)))
-                .collect();
-            let entries: Vec<_> = was
-                .iter()
-                .map(|(path, entry)| (*path, &entry[..]))
-                .collect();
-            // The first error says more than one of this.
-            let _ = self.set_entries_soon(&entries);
+            // After a commit of another program, which took the staged files along, the old
+            // entries would undo them.
+            if self.head().is_ok_and(|now| now == before) {
+                self.take_back(&changes, &staged);
+            }
             return Err(error);
         }
 
@@ -156,6 +148,45 @@ impl Repository {
         by_hook.map_err(|error| GitError::IndexIsOld {
             message: error.to_string(),
         })
+    }
+
+    /// Puts the entries of the real index back that `changes` replaced. `staged` is what it had
+    /// otherwise than the last commit.
+    fn take_back(&self, changes: &[Entry], staged: &[Entry]) {
+        let was = |entry: &Entry| {
+            staged
+                .iter()
+                .find(|staged| staged.path == entry.path)
+                .cloned()
+        };
+        let mut entries: Vec<_> = changes
+            .iter()
+            .map(|entry| {
+                (
+                    &entry.path[..],
+                    was(entry).map_or(entry.old.clone(), |was| was.new),
+                )
+            })
+            .collect();
+        // A file takes the place of a folder with the same name, and the other way round.
+        let is_in = |path: &[u8], folder: &[u8]| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.first() == Some(&b'/'))
+        };
+        let replaced = staged.iter().filter(|staged| {
+            changes
+                .iter()
+                .any(|entry| is_in(&staged.path, &entry.path) || is_in(&entry.path, &staged.path))
+        });
+        entries.extend(replaced.map(|entry| (&entry.path[..], entry.new.clone())));
+        // What goes makes room first.
+        entries.sort_by_key(|(_, entry)| !entry.starts_with(b"000000 "));
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(path, entry)| (*path, &entry[..]))
+            .collect();
+        // The first error says more than one of this.
+        let _ = self.set_entries_soon(&entries);
     }
 
     fn commit_index(
@@ -308,7 +339,7 @@ const RAW: [&str; 6] = [
 ];
 
 /// A file in two versions, each as mode and name of the content. Mode 0 stands for no file.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     path: Vec<u8>,
     old: Vec<u8>,
@@ -330,6 +361,11 @@ fn parse_entries(output: &[u8]) -> Option<Vec<Entry>> {
         });
     }
     Some(entries)
+}
+
+/// Not a link to one.
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|data| data.is_dir())
 }
 
 /// Whether the commit takes the file away. The user can have taken it out of the repository and
