@@ -187,9 +187,13 @@ impl Workbench {
         workspace: Option<u64>,
         cx: &Context<Self>,
     ) -> impl Fn(&DraggedPane, &mut Window, &mut App) + use<> {
-        cx.listener(move |this, dragged, window, cx| {
-            this.drop_in_sidebar(dragged, workspace, window, cx);
-        })
+        let this = cx.entity().downgrade();
+        move |dragged, window, cx| {
+            // It only fails when the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.drop_in_sidebar(dragged, workspace, window, cx);
+            });
+        }
     }
 
     /// The room beside the sidebar.
