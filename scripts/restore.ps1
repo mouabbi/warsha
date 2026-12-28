@@ -112,7 +112,7 @@ Send '%{LEFT}' 1
 Send '^+u' 1
 Send 'api~' 1
 Send '^+p' 1
-Send 'api 2' 1
+Send 'api windows 2' 1
 Save-Picture 'screenshot-terminals.png'
 Send '~' 1
 Remove-Item $named -ErrorAction Ignore

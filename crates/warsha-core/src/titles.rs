@@ -65,3 +65,21 @@ fn name(program: &str) -> String {
         None => stem.to_owned(),
     }
 }
+
+/// A short name for the folder of a terminal, to tell several shells apart: the last part of its
+/// path, `~` for the folder of the user, or the drive.
+pub fn folder(path: &str, home: Option<&str>) -> String {
+    let path = path.trim_end_matches('\\');
+    let is_home =
+        home.is_some_and(|home| home.trim_end_matches('\\').to_lowercase() == path.to_lowercase());
+    if is_home {
+        return "~".to_owned();
+    }
+    let last = path.rsplit('\\').next().unwrap_or(path);
+    let is_drive = last.len() == path.len();
+    clean(&if is_drive {
+        format!("{last}\\")
+    } else {
+        last.to_owned()
+    })
+}

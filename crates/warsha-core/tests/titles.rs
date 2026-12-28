@@ -41,3 +41,16 @@ fn a_title_cannot_break_the_text_around_it() {
     );
     assert_eq!(title(Some(&"é".repeat(5000)), "x").chars().count(), 120);
 }
+
+#[test]
+fn folders_have_short_names() {
+    use warsha_core::titles::folder;
+    let home = Some(r"C:\Users\Me");
+    assert_eq!(folder(r"C:\work\api", home), "api");
+    assert_eq!(folder(r"C:\work\api\", home), "api");
+    assert_eq!(folder(r"c:\users\me", home), "~");
+    assert_eq!(folder(r"C:\Users\Me\api", home), "api");
+    assert_eq!(folder(r"C:\Users\Me", None), "Me");
+    assert_eq!(folder("D:\\", home), "D:\\");
+    assert_eq!(folder("D:\\a\u{202e}b", home), "ab");
+}

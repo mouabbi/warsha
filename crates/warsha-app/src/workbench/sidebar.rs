@@ -152,6 +152,8 @@ impl Workbench {
             return Empty.into_any_element();
         };
         let title = SharedString::from(terminal.read(cx).title());
+        let folder = terminal.read(cx).folder_name();
+        let label_text = with_folder(&title, folder.as_deref());
         let is_active = self.spaces.active() == Some(pane);
         let group = format!("row {}", pane.0);
         let close = icon_button(
@@ -166,7 +168,7 @@ impl Workbench {
             cx.stop_propagation();
             this.ask_to_close(pane, window, cx);
         }));
-        row(("terminal", pane.0), title.clone())
+        row(("terminal", pane.0), label_text)
             .group(group.clone())
             .ml(px(INDENT))
             .when(is_active, |row| {
@@ -187,7 +189,8 @@ impl Workbench {
             .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
             .on_drop(Self::drop_on(Some(workspace), cx))
             .child(icon("square-terminal", 16.0, colors.shell))
-            .child(name(title))
+            .child(name(title).min_w(px(40.0)))
+            .children(folder.map(|folder| folder_name(folder, colors)))
             .child(
                 div()
                     .flex_none()
@@ -259,6 +262,24 @@ fn row(id: (&'static str, u64), label: impl Into<SharedString>) -> Stateful<Div>
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .text_size(px(12.5))
+}
+
+/// Beside the title, so that several shells can be told apart.
+pub fn folder_name(folder: String, colors: Colors) -> Div {
+    div()
+        // In a narrow pane it makes room for the buttons.
+        .min_w_0()
+        .max_w(px(90.0))
+        .truncate()
+        .text_size(px(11.0))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(colors.muted)
+        .child(folder)
+}
+
+/// Both in one text, for the search and for a screen reader.
+pub fn with_folder(title: &str, folder: Option<&str>) -> String {
+    folder.map_or_else(|| title.to_owned(), |folder| format!("{title}, {folder}"))
 }
 
 fn name(text: impl Into<SharedString>) -> Div {

@@ -221,6 +221,14 @@ impl Terminal {
         titles::title(lock(&self.title).as_deref(), &self.name)
     }
 
+    /// The name of the last folder that is known.
+    pub fn folder_name(&self) -> Option<String> {
+        let home = std::env::var("USERPROFILE").ok();
+        let folder = lock(&self.folder);
+        let name = titles::folder(folder.as_deref()?, home.as_deref());
+        Some(name).filter(|name| !name.is_empty())
+    }
+
     pub fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.engine().set_palette(palette(theme));
         cx.notify();

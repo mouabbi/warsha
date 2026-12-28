@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The sidebar, the header and the search show the folder of each terminal.
 - F11 shows only the terminals, and everything again. Ctrl+Shift+P searches the terminals of all
   workspaces.
 - Workspaces can have names: click one twice in the sidebar, or press Ctrl+Shift+U.
