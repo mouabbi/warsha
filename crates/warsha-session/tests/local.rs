@@ -348,6 +348,13 @@ fn sizes_after_the_end_do_no_harm() {
     terminal.local.as_ref().expect("still there").resize(SIZE);
 }
 
+fn prompt_after(terminal: &mut Terminal, text: &str) {
+    terminal.read_until(|terminal| {
+        let parts = terminal.seen.rsplit_once(text);
+        parts.is_some_and(|(_, after)| after.contains("mine True> "))
+    });
+}
+
 #[test]
 fn powershell_reports_its_folder_and_keeps_the_prompt() {
     let mut arguments = shells::powershell();
@@ -365,15 +372,12 @@ fn powershell_reports_its_folder_and_keeps_the_prompt() {
     terminal.send("Get-Item C:\\not-there\r");
     terminal.read_until(|terminal| terminal.seen.contains("mine False> "));
     terminal.send("'it was ' + $?\r");
-    terminal.wait_for("it was False");
+    // The next prompt is there too, with its folder.
+    prompt_after(&mut terminal, "it was False");
     // Not a folder, so nothing new is reported.
     let before = terminal.seen.matches("]9;9;").count();
     terminal.send("cd HKCU:\\; echo ('do' + 'ne')\r");
-    terminal.read_until(|terminal| terminal.seen.contains("done"));
-    terminal.read_until(|terminal| {
-        let (_, after) = terminal.seen.rsplit_once("done").expect("it was there");
-        after.contains("mine True> ")
-    });
+    prompt_after(&mut terminal, "done");
     assert_eq!(terminal.seen.matches("]9;9;").count(), before);
     terminal.send("exit 3\r");
     terminal.read_until(|terminal| terminal.ended.is_some());
