@@ -6,6 +6,8 @@ fn the_path_of_a_shell_becomes_its_name() {
     assert_eq!(title(Some(path), "powershell.exe"), "PowerShell");
     let elevated = format!("Administrator: {path}");
     assert_eq!(title(Some(&elevated), "powershell.exe"), "PowerShell");
+    let french = format!("Administrateur : {path}");
+    assert_eq!(title(Some(&french), "powershell.exe"), "PowerShell");
     assert_eq!(
         title(Some(r"C:\WINDOWS\system32\CMD.EXE"), "x"),
         "Command Prompt"
@@ -31,6 +33,9 @@ fn without_a_title_the_program_gives_the_name() {
 
 #[test]
 fn a_title_cannot_break_the_text_around_it() {
-    assert_eq!(title(Some("a\nb\u{202e}c\u{7}"), "x"), "abc");
+    assert_eq!(
+        title(Some("a\nb\u{202e}\u{2028}\u{2029}\u{61c}c\u{7}"), "x"),
+        "abc"
+    );
     assert_eq!(title(Some(&"é".repeat(5000)), "x").chars().count(), 120);
 }

@@ -73,3 +73,4 @@ the maintainer.
 | 2026-12-28 | Default theme | Graphite (dark) in place of Govi's Paper (white) | Asked by the maintainer. Paper stays one of the nine themes |
 | 2026-12-28 | Closing a terminal | Always asks while its program runs, also for a shell that only waits | The app cannot see yet whether something runs in the shell (T13.4). Losing the work of an agent is worse than one more click |
 | 2026-12-28 | Fonts | Geist 1.10.0 and JetBrains Mono 2.304, seven unchanged files in the program, about 1.5 MB | SPEC 5.1 and 5.7. Ligatures are off, so that each sign keeps its place |
+| 2026-12-28 | Closing a terminal or the window | Always asks while a program runs, also for a shell that only waits | The app cannot see yet whether something runs in the shell (T13.4). Losing the work of an agent is worse than one more click |
