@@ -113,9 +113,10 @@ pub struct Workbench {
 }
 
 impl Workbench {
-    /// `first` runs in the first terminal, and `program` in all that come later.
+    /// With `first`, one terminal runs it. Without, the terminals of the last time come back.
+    /// `program` runs in all others.
     pub fn new(
-        first: Program,
+        first: Option<Program>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -131,15 +132,23 @@ impl Workbench {
         // GPUI tells the new screen only after the move.
         cx.observe_window_display(window, |_, window, cx| open::keep_place(window, cx))
             .detach();
-        let spaces = Spaces::new();
-        let terminal = cx.new(|cx| Terminal::new(first, window, cx));
+        let spaces = open::spaces(cx);
+        let panes = spaces.list().iter().flat_map(|space| space.layout.panes());
+        // A program starts when its terminal is first shown, so the other workspaces cost nothing.
+        let mut terminals = HashMap::new();
+        for pane in panes {
+            let folder = open::folder(pane, cx);
+            let program = first.clone().unwrap_or_else(|| program.clone());
+            let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
+            terminals.insert(pane, terminal);
+        }
+        if let Some(terminal) = spaces.active().and_then(|pane| terminals.get(&pane)) {
+            let focus = terminal.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         Self {
             program,
-            terminals: spaces
-                .active()
-                .map(|pane| (pane, terminal))
-                .into_iter()
-                .collect(),
+            terminals,
             spaces,
             has_sidebar: true,
             sidebar_width: sidebar::WIDTH,
@@ -290,7 +299,11 @@ impl Workbench {
         self.find = self.find.take().filter(|find| find.pane != pane);
         match closed {
             Closed::Focus(next) => self.focus(next, window, cx),
-            Closed::Last => window.remove_window(),
+            Closed::Last => {
+                // The next start begins anew.
+                open::keep_spaces(&self.spaces, |_| None, cx);
+                window.remove_window();
+            }
             Closed::Beside | Closed::Unknown => {}
         }
         cx.notify();
@@ -517,6 +530,16 @@ impl Render for Workbench {
         if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
         }
+        let terminals = &self.terminals;
+        let folders: HashMap<_, _> = terminals
+            .iter()
+            .map(|(p, t)| (*p, t.read(cx).folder()))
+            .collect();
+        open::keep_spaces(
+            &self.spaces,
+            |pane| folders.get(&pane).cloned().flatten(),
+            cx,
+        );
         // Another shortcut or a button gave the focus to a terminal. Keys go there now.
         let gallery = self.gallery.as_ref();
         if gallery.is_some_and(|gallery| !gallery.is_focused(window, cx)) {

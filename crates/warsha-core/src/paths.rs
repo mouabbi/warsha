@@ -69,6 +69,19 @@ pub fn quote(path: &str, shell: Shell) -> Option<String> {
     }
 }
 
+/// A folder that a program reported, if a terminal of this PC can start in it: only with a drive,
+/// as asking for a folder in the network can take long and tells the other side who asks.
+pub fn local_folder(reported: &str) -> Option<String> {
+    // As in `file:///C:/Users`.
+    let path = reported.strip_prefix('/').unwrap_or(reported);
+    let mut start = path.chars();
+    let has_drive = start.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && start.next() == Some(':')
+        && start.next().is_some_and(|c| c == '\\' || c == '/');
+    let is_clean = !path.contains(char::is_control);
+    (has_drive && is_clean).then(|| path.replace('/', "\\"))
+}
+
 /// Where a WSL distribution finds a file of Windows. `None` if it cannot: a network folder, or
 /// the files of another distribution.
 pub fn wsl_path(path: &str, distribution: &str) -> Option<String> {

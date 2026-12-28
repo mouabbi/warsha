@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
@@ -139,6 +140,55 @@ fn there_is_always_a_number_for_the_next_pane() {
         PaneId(1),
         "the next file must be readable too"
     );
+}
+
+/// Not a test: the program that the next one stops. It saves layouts as fast as it can.
+#[test]
+#[ignore = "runs until it is killed"]
+fn keeps_saving() {
+    let Some(path) = std::env::var_os("KEEPS_SAVING") else {
+        return;
+    };
+    let Loaded {
+        content, mut file, ..
+    } = open(Path::new(&path));
+    let last = content.windows.first().map_or(0, |_| count_of(&content));
+    for count in last + 1..=u32::MAX {
+        let result = file.save_and_keep_older(&named(&count.to_string()));
+        result.expect("it can be saved");
+    }
+}
+
+fn count_of(open: &OpenWindows) -> u32 {
+    name(open).parse().expect("a number")
+}
+
+#[test]
+fn a_forced_stop_leaves_a_layout_that_was_saved() {
+    let (_folder, path) = folder();
+    let mut last = 0;
+    for round in 0..100 {
+        let mut program = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "keeps_saving", "--ignored"])
+            .env("KEEPS_SAVING", &path)
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("it starts");
+        while !path.exists() {
+            sleep(Duration::from_millis(1));
+        }
+        // At another moment each time.
+        sleep(Duration::from_millis(30 + round * 7 % 60));
+        program.kill().expect("it can be stopped");
+        program.wait().expect("it ends");
+        let loaded = open(&path);
+        assert!(loaded.problem.is_none(), "{round}: {:?}", loaded.problem);
+        let count = count_of(&loaded.content);
+        assert_eq!(loaded.content, named(&count.to_string()));
+        assert!(count >= last, "{count} after {last}");
+        last = count;
+    }
+    assert!(last > 20, "it saved {last} times only");
 }
 
 #[test]

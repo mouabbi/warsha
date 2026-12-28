@@ -13,8 +13,8 @@ Add-Type -Namespace Place -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
 '@
 function Start-Warsha {
-    # A program that ends, so closing asks nothing.
-    $process = Start-Process $program -ArgumentList 'cmd.exe', '/c', 'exit' -PassThru
+    # Without a program: only such a window keeps its place.
+    $process = Start-Process $program -PassThru
     $null = $process.Handle
     foreach ($wait in 1..100) {
         Start-Sleep -Milliseconds 200
@@ -28,6 +28,9 @@ function Start-Warsha {
 }
 function Stop-Warsha($process) {
     $null = $process.CloseMainWindow()
+    # A shell runs, so it asks.
+    Start-Sleep -Seconds 2
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     if (-not $process.WaitForExit(10000)) { Stop-Process -Id $process.Id; throw 'The window did not close.' }
     if ($process.ExitCode -ne 0) { throw "The program ended with code $($process.ExitCode)." }
 }
@@ -43,7 +46,6 @@ function Test-Same([string]$What, $Before, $After) {
 
 $process = Start-Warsha
 $null = [Place.Native]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 90, 70, 700, 500, 0x14)
-# Closed at once: the end of the program waits for the file.
 $moved = Get-Place $process
 if ($moved[0] -ne 90 -or $moved[2] -ne 700) { throw "The window is at $moved." }
 Stop-Warsha $process
@@ -54,7 +56,9 @@ $null = [Place.Native]::ShowWindow($process.MainWindowHandle, 3)
 Start-Sleep -Seconds 2
 $null = [Place.Native]::ShowWindow($process.MainWindowHandle, 6)
 Start-Sleep -Seconds 2
-Stop-Warsha $process
+# Keys do not reach the question of a minimized window.
+Stop-Process -Id $process.Id -Force
+$process.WaitForExit()
 
 $process = Start-Warsha
 if (-not [Place.Native]::IsZoomed($process.MainWindowHandle)) { throw 'The window is not maximized any more.' }

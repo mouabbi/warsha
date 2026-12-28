@@ -1,6 +1,7 @@
 use proptest::prelude::*;
-use warsha_core::layout::{DropZone, PaneId, Rect, Side};
+use warsha_core::layout::{DropZone, Layout, PaneId, Rect, Side};
 use warsha_core::spaces::{Closed, Spaces, sidebar_width};
+use warsha_core::workspace::{Window, Workspace};
 
 fn area() -> Rect {
     Rect::new(1000.0, 800.0)
@@ -131,6 +132,73 @@ fn the_sidebar_keeps_a_width_that_can_be_read() {
     assert_eq!(sidebar_width(228.0, 480.0), 170.0);
 }
 
+#[test]
+fn what_was_open_comes_back() {
+    let mut spaces = two_workspaces();
+    assert_eq!(spaces.close(PaneId(3)), Closed::Focus(PaneId(2)));
+    let third = spaces.add();
+    spaces.focus(PaneId(1));
+    let mut window = Window::default();
+    let folder = |pane: PaneId| (pane == PaneId(2)).then(|| r"D:\work".to_owned());
+    assert!(spaces.keep_in(&mut window, folder));
+    assert!(!spaces.keep_in(&mut window, folder), "nothing changed");
+    assert!(
+        !spaces.keep_in(&mut window, |_| None),
+        "the last folder stays"
+    );
+    assert_eq!(
+        window.workspaces[0].panes[&PaneId(2)].folder.as_deref(),
+        Some(r"D:\work")
+    );
+    let mut again = Spaces::open(&window, PaneId(5));
+    assert_eq!(panes(&again), [(1, vec![1, 2]), (3, vec![4])]);
+    assert_eq!((again.active(), third), (Some(PaneId(1)), PaneId(4)));
+    // New ones get numbers that nobody had.
+    assert_eq!(again.add(), PaneId(5));
+    assert_eq!(panes(&again)[2], (4, vec![5]));
+}
+
+#[test]
+fn values_of_a_later_version_stay_with_their_pane() {
+    let mut spaces = two_workspaces();
+    let mut window = Window::default();
+    spaces.keep_in(&mut window, |_| None);
+    window.workspaces[0].name = Some("api".into());
+    let pane = window.workspaces[1].panes.get_mut(&PaneId(3)).unwrap();
+    pane.other.insert("session".into(), "x".into());
+    assert!(spaces.dock(PaneId(3), PaneId(1), DropZone::Edge(Side::Top), area()));
+    assert!(spaces.keep_in(&mut window, |_| None));
+    assert_eq!(window.workspaces.len(), 1);
+    assert_eq!(window.workspaces[0].name.as_deref(), Some("api"));
+    assert_eq!(window.workspaces[0].panes[&PaneId(3)].other["session"], "x");
+}
+
+#[test]
+fn strange_files_give_a_window_that_works() {
+    let space = |number, pane| Workspace {
+        number,
+        layout: Layout::new(PaneId(pane)),
+        ..Workspace::default()
+    };
+    let window = Window {
+        workspaces: vec![
+            space(Some(2), 1),
+            space(Some(2), 2),
+            space(None, 3),
+            space(Some(u64::MAX), 4),
+            Workspace::default(),
+        ],
+        active: 9,
+        ..Window::default()
+    };
+    let spaces = Spaces::open(&window, PaneId(7));
+    let expected = [(2, vec![1]), (3, vec![2]), (4, vec![3]), (5, vec![4])];
+    assert_eq!(panes(&spaces), expected);
+    assert_eq!(spaces.active(), Some(PaneId(4)));
+    let empty = Spaces::open(&Window::default(), PaneId(7));
+    assert_eq!(panes(&empty), [(1, vec![7])]);
+}
+
 proptest! {
     #[test]
     fn the_pane_with_the_focus_can_always_be_seen(
@@ -175,6 +243,14 @@ proptest! {
             listed.sort();
             open.sort();
             prop_assert_eq!(&listed, &open);
+            let mut window = Window::default();
+            spaces.keep_in(&mut window, |_| None);
+            let next = PaneId(open.last().map_or(1, |pane| pane.0 + 1));
+            if !open.is_empty() {
+                let again = Spaces::open(&window, next);
+                prop_assert_eq!(again.list(), spaces.list());
+                prop_assert_eq!(again.active(), spaces.active());
+            }
             for space in spaces.list() {
                 let visible = space.layout.visible(area());
                 prop_assert!(visible.iter().any(|(pane, _)| *pane == space.active));

@@ -258,3 +258,24 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_reported_folder_needs_a_drive() {
+    use warsha_core::paths::local_folder;
+    let folder = |text| local_folder(text);
+    assert_eq!(folder(r"C:\Users\me").as_deref(), Some(r"C:\Users\me"));
+    assert_eq!(folder("/d:/a b").as_deref(), Some(r"d:\a b"));
+    for text in [
+        "",
+        "/",
+        "/home/me",
+        r"\\server\share",
+        r"\\?\C:\x",
+        "//C:/x",
+        "C:",
+        "C:x",
+        "C:\\a\nb",
+    ] {
+        assert_eq!(folder(text), None, "{text}");
+    }
+}

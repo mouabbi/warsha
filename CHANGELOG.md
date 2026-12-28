@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The workspaces and their terminals come back at the next start, also after a forced stop. Shells
+  start again when their workspace is shown, in the last folder that they reported. PowerShell and cmd
+  do not report it by themselves yet. Nothing else runs again.
 - More than 1300 themes of the iTerm2 collection, beside the nine of Govi. The settings (Ctrl+,) find
   them by name and show only light or dark ones. The command palette finds them too.
 - The window opens where it was closed, with the same size. A window at the
