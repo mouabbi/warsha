@@ -221,7 +221,8 @@ impl Grid {
             Shape::Round { area, corner } => {
                 let mut quad = fill(bounds(area), gpui_kit::transparent_black());
                 quad.border_color = tint;
-                let round = length(area.width.min(area.height)) * 0.9;
+                // GPUI cuts a corner in the middle of the quad. With more than this, it is seen.
+                let round = length(area.width.min(area.height)) * 0.7;
                 let line = length(thin.min(width.min(height) / 3).max(1));
                 let (radii, borders) = (&mut quad.corner_radii, &mut quad.border_widths);
                 match corner {
@@ -418,11 +419,7 @@ fn picture(
             let place = terminal.grid.place(text.col, at);
             match &text.drawn {
                 Drawn::Line(line) => picture.texts.push((place, line.clone())),
-                Drawn::Shapes(shapes) => picture.shapes.extend(shapes.iter().map(|shape| {
-                    let mut shape = shape.clone();
-                    shape.bounds.origin += place;
-                    shape
-                })),
+                Drawn::Shapes(shapes) => picture.shapes.extend(placed(shapes, place)),
             }
         }
     }
@@ -453,6 +450,7 @@ fn picture(
         return picture;
     }
     let thin = px(2.0);
+    let mut letter_shapes = Vec::new();
     let shape = match cursor.kind {
         CursorKind::Hidden => return picture,
         _ if !is_focused => outline(area, rgb(cursor.color), BorderStyle::Solid),
@@ -463,8 +461,18 @@ fn picture(
                     color: frame.background,
                     ..style
                 };
-                let line = terminal.grid.shape(&letter, &style, window);
-                picture.on_top.push((area.origin, line));
+                let run = Run {
+                    col: cursor.col,
+                    cells: cursor.cells,
+                    text: letter,
+                    style,
+                };
+                if let Some(shapes) = terminal.grid.shapes(&run) {
+                    letter_shapes = placed(&shapes, area.origin).collect();
+                } else {
+                    let line = terminal.grid.shape(&run.text, &run.style, window);
+                    picture.on_top.push((area.origin, line));
+                }
             }
             fill(area, rgb(cursor.color))
         }
@@ -481,7 +489,16 @@ fn picture(
         }
     };
     picture.cursor.push(shape);
+    picture.cursor.append(&mut letter_shapes);
     picture
+}
+
+fn placed(shapes: &[PaintQuad], place: Point<Pixels>) -> impl Iterator<Item = PaintQuad> {
+    shapes.iter().map(move |shape| {
+        let mut shape = shape.clone();
+        shape.bounds.origin += place;
+        shape
+    })
 }
 
 fn letter_at(frame: &Frame, cursor: &Cursor) -> Option<(String, Style)> {

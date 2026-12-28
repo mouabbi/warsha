@@ -113,8 +113,7 @@ fn lines_of_neighbours_meet() {
     }
 }
 
-/// Characters that mirror each other in the table do so on the screen. A wrong row in the table
-/// shows here, or as two characters with the same picture.
+/// Most mistakes in the table make two characters equal.
 #[test]
 fn no_two_lines_look_the_same() {
     let mut seen = HashMap::new();
