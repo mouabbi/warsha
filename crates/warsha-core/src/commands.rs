@@ -15,6 +15,7 @@ pub enum Command {
     FocusUp,
     FocusDown,
     FindTerminal,
+    NextWaiting,
     Find,
     ToggleSidebar,
     FocusMode,
@@ -26,7 +27,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::NewWorkspace,
         Self::RenameWorkspace,
         Self::SplitRight,
@@ -38,6 +39,7 @@ impl Command {
         Self::FocusUp,
         Self::FocusDown,
         Self::FindTerminal,
+        Self::NextWaiting,
         Self::Find,
         Self::ToggleSidebar,
         Self::FocusMode,
@@ -61,6 +63,7 @@ impl Command {
             Self::FocusUp => "Go to the terminal above",
             Self::FocusDown => "Go to the terminal below",
             Self::FindTerminal => "Go to a terminal of any workspace",
+            Self::NextWaiting => "Go to the terminal that waits for you the longest",
             Self::Find => "Find in the output of this terminal",
             Self::ToggleSidebar => "Show or hide the sidebar",
             Self::FocusMode => "Focus mode: show only the terminals, or everything",
@@ -86,6 +89,7 @@ impl Command {
             Self::FocusUp => "alt-up",
             Self::FocusDown => "alt-down",
             Self::FindTerminal => "ctrl-shift-p",
+            Self::NextWaiting => "ctrl-shift-j",
             Self::Find => "ctrl-shift-f",
             Self::ToggleSidebar => "ctrl-shift-l",
             Self::FocusMode => "f11",

@@ -5,6 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
     SharedString, Stateful, Window, div, linear_color_stop, linear_gradient, px,
 };
+use warsha_core::activity::State;
 use warsha_core::commands::Command;
 use warsha_core::layout::PaneId;
 use warsha_core::spaces::{Space, sidebar_width};
@@ -153,7 +154,11 @@ impl Workbench {
         };
         let title = SharedString::from(terminal.read(cx).title());
         let folder = terminal.read(cx).folder_name();
-        let label_text = with_folder(&title, folder.as_deref());
+        let state = terminal.read(cx).state();
+        let mut label_text = with_folder(&title, folder.as_deref());
+        if let Some(name) = state_name(state) {
+            label_text = format!("{label_text}, {name}");
+        }
         let is_active = self.spaces.active() == Some(pane);
         let group = format!("row {}", pane.0);
         let close = icon_button(
@@ -191,6 +196,7 @@ impl Workbench {
             .child(icon("square-terminal", 16.0, colors.shell))
             .child(name(title).min_w(px(40.0)))
             .children(folder.map(|folder| folder_name(folder, colors)))
+            .children(mark(state, colors))
             .child(
                 div()
                     .flex_none()
@@ -262,6 +268,31 @@ fn row(id: (&'static str, u64), label: impl Into<SharedString>) -> Stateful<Div>
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .text_size(px(12.5))
+}
+
+fn state_name(state: State) -> Option<&'static str> {
+    match state {
+        State::Idle => None,
+        State::Working => Some("working"),
+        State::NeedsInput => Some("needs you"),
+        State::Done => Some("done"),
+        State::Error => Some("failed"),
+    }
+}
+
+/// What the program is doing. Nothing when there is nothing to say.
+pub fn mark(state: State, colors: Colors) -> Option<AnyElement> {
+    let sign = |name, color| Some(icon(name, 14.0, color).into_any_element());
+    match state {
+        State::Idle => None,
+        State::Working => {
+            let dot = div().flex_none().size(px(6.0)).mx(px(4.0)).rounded_full();
+            Some(dot.bg(colors.accent).into_any_element())
+        }
+        State::NeedsInput => sign("hand", colors.waits),
+        State::Done => sign("circle-check", colors.done),
+        State::Error => sign("triangle-alert", colors.error),
+    }
 }
 
 /// Beside the title, so that several shells can be told apart.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The sidebar and the header show what the program in a terminal is doing: working, waiting for you,
+  done or failed. Ctrl+Shift+J goes to the terminal that waits the longest. A mark goes away when you
+  look at its terminal.
 - The sidebar, the header and the search show the folder of each terminal.
 - F11 shows only the terminals, and everything again. Ctrl+Shift+P searches the terminals of all
   workspaces.
