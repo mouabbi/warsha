@@ -1,0 +1,663 @@
+//! What changed since the last commit, in the repository of the active terminal (F50). It only
+//! reads.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, ListHorizontalSizingBehavior,
+    MouseButton, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window,
+    div, px, uniform_list,
+};
+use warsha_core::changes::{name_and_folder, shown_line};
+use warsha_services::git::{Change, File, GitError, LineKind, Lines, Repository, Status};
+use warsha_services::process::Cancel;
+
+use super::{
+    CloseChanges, LinesDown, LinesUp, MARGIN, NextFile, PreviousFile, ReadAgain, Workbench,
+};
+use crate::ui::{Colors, TERMINAL_FONT, floating, icon_button};
+
+pub const CONTEXT: &str = "Changes";
+/// SPEC.md, section 5.2.
+const WIDTH: f32 = 820.0;
+const HEIGHT: f32 = 560.0;
+const FILES: f32 = 280.0;
+/// Below this width of the panel, the list of files is smaller.
+const NARROW: f32 = 640.0;
+const FILE: f32 = 28.0;
+const LINE: f32 = 19.0;
+
+/// The open panel.
+pub struct Changes {
+    focus: FocusHandle,
+    folder: PathBuf,
+    found: Found,
+    /// The place of the file whose lines are shown.
+    chosen: usize,
+    lines: Shown,
+    files_scroll: UniformListScrollHandle,
+    lines_scroll: UniformListScrollHandle,
+    /// Stop the Git commands that nobody waits for any more.
+    looks: Cancel,
+    reads: Cancel,
+}
+
+enum Found {
+    /// There are no files to show, and this is why.
+    Nothing(SharedString),
+    Files(Arc<Files>),
+}
+
+struct Files {
+    repository: Repository,
+    status: Status,
+}
+
+impl Files {
+    fn find(folder: &Path, cancel: &Cancel) -> Result<Option<Self>, GitError> {
+        let Some(repository) = Repository::find(folder, cancel)? else {
+            return Ok(None);
+        };
+        let status = repository.status(cancel)?;
+        Ok(Some(Self { repository, status }))
+    }
+}
+
+enum Shown {
+    Nothing(SharedString),
+    Lines { lines: Vec<Line>, widest: usize },
+}
+
+struct Line {
+    kind: LineKind,
+    old: SharedString,
+    new: SharedString,
+    text: SharedString,
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        self.looks.cancel();
+        self.reads.cancel();
+    }
+}
+
+impl Changes {
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    fn files(&self) -> &[File] {
+        match &self.found {
+            Found::Files(files) => &files.status.files,
+            Found::Nothing(_) => &[],
+        }
+    }
+}
+
+impl Workbench {
+    pub(super) fn toggle_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.is_some() {
+            return self.close_changes(window, cx);
+        }
+        let folder = self.active_folder(cx);
+        let focus = cx.focus_handle();
+        // Keys choose a file now, and do not go to the program.
+        window.focus(&focus, cx);
+        let nothing = "This terminal does not tell its folder.";
+        self.changes = Some(Changes {
+            focus,
+            found: Found::Nothing(
+                if folder.is_some() {
+                    "Looking…"
+                } else {
+                    nothing
+                }
+                .into(),
+            ),
+            folder: folder.clone().unwrap_or_default().into(),
+            chosen: 0,
+            lines: Shown::Nothing("".into()),
+            files_scroll: UniformListScrollHandle::new(),
+            lines_scroll: UniformListScrollHandle::new(),
+            looks: Cancel::default(),
+            reads: Cancel::default(),
+        });
+        if folder.is_some() {
+            self.look_for_changes(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.changes = None;
+        self.back_to_terminal(window, cx);
+    }
+
+    fn look_for_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        if changes.folder.as_os_str().is_empty() {
+            return;
+        }
+        changes.looks.cancel();
+        let cancel = Cancel::default();
+        changes.looks = cancel.clone();
+        let folder = changes.folder.clone();
+        let looks = cx.background_executor().spawn({
+            let cancel = cancel.clone();
+            async move { Files::find(&folder, &cancel) }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = looks.await;
+            let _ = this.update(cx, |this, cx| {
+                if !cancel.is_cancelled() {
+                    this.take_changes(found, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn take_changes(&mut self, found: Result<Option<Files>, GitError>, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        let before = changes.files().get(changes.chosen);
+        let before = before.map(|file| file.path.clone());
+        changes.found = match found {
+            Ok(Some(files)) => Found::Files(Arc::new(files)),
+            Ok(None) => Found::Nothing("This folder is in no Git repository.".into()),
+            Err(error) => Found::Nothing(error.to_string().into()),
+        };
+        let same = changes
+            .files()
+            .iter()
+            .position(|file| Some(&file.path) == before.as_ref());
+        self.choose_file(same.unwrap_or(0), cx);
+    }
+
+    fn choose_file(&mut self, place: usize, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        cx.notify();
+        changes.reads.cancel();
+        let cancel = Cancel::default();
+        changes.reads = cancel.clone();
+        let is_same = changes.chosen == place && matches!(changes.lines, Shown::Lines { .. });
+        changes.chosen = place;
+        let Found::Files(files) = &changes.found else {
+            changes.lines = Shown::Nothing("".into());
+            return;
+        };
+        if place >= files.status.files.len() {
+            changes.lines = Shown::Nothing("Nothing changed since the last commit.".into());
+            return;
+        }
+        if !is_same {
+            changes.lines = Shown::Nothing("Reading…".into());
+            changes.lines_scroll = UniformListScrollHandle::new();
+        }
+        changes
+            .files_scroll
+            .scroll_to_item(place, ScrollStrategy::Nearest);
+        let files = Arc::clone(files);
+        let reads = cx.background_executor().spawn({
+            let cancel = cancel.clone();
+            async move {
+                let file = &files.status.files[place];
+                match files.repository.diff(&files.status, file, &cancel) {
+                    Ok(lines) if lines.is_empty() => Shown::Nothing(empty(file).into()),
+                    Ok(lines) => {
+                        let lines: Vec<_> = lines.iter().map(Line::new).collect();
+                        let longest = lines.iter().enumerate();
+                        let widest = longest.max_by_key(|(_, line)| line.text.chars().count());
+                        let widest = widest.map_or(0, |(place, _)| place);
+                        Shown::Lines { lines, widest }
+                    }
+                    Err(error) => Shown::Nothing(error.to_string().into()),
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let lines = reads.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(changes) = &mut this.changes
+                    && !cancel.is_cancelled()
+                {
+                    changes.lines = lines;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn step_file(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let place = changes.chosen.saturating_add_signed(by);
+        if place != changes.chosen && place < changes.files().len() {
+            self.choose_file(place, cx);
+        }
+    }
+
+    /// Moves the lines by nearly a page.
+    fn page_lines(&self, by: f32, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let Shown::Lines { lines, .. } = &changes.lines else {
+            return;
+        };
+        let scroll = changes.lines_scroll.0.borrow().base_handle.clone();
+        let height = scroll.bounds().size.height;
+        let most = (px(LINE) * lines.len() as f32 - height).max(px(0.0));
+        let mut offset = scroll.offset();
+        offset.y = (offset.y - height * 0.9 * by).clamp(-most, px(0.0));
+        scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    /// Only the rows that can be seen.
+    fn file_rows(&self, rows: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let Some(changes) = &self.changes else {
+            return Vec::new();
+        };
+        let colors = Colors::get(cx);
+        let files = changes.files().iter().enumerate();
+        let files = files.skip(rows.start).take(rows.len());
+        let drawn = files.map(|(place, file)| {
+            draw_file(file, place, place == changes.chosen, colors)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_file(place, cx)))
+        });
+        drawn.collect()
+    }
+
+    fn line_rows(&self, rows: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(Changes {
+            lines: Shown::Lines { lines, .. },
+            ..
+        }) = &self.changes
+        else {
+            return Vec::new();
+        };
+        let colors = Colors::get(cx);
+        let lines = lines.iter().skip(rows.start).take(rows.len());
+        lines.map(|line| draw_line(line, colors)).collect()
+    }
+
+    /// Lies over everything below the top bar, so that a click beside the panel closes it.
+    pub(super) fn draw_changes(
+        &self,
+        changes: &Changes,
+        window: &Window,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let room = window.viewport_size();
+        let width = px(WIDTH).min(room.width - px(2.0 * MARGIN));
+        let height = px(HEIGHT).min(room.height - px(self.top() + MARGIN));
+        let files_width = if width < px(NARROW) {
+            width * 0.36
+        } else {
+            px(FILES)
+        };
+        let count = changes.files().len();
+        let files = uniform_list(
+            "changed files",
+            count,
+            cx.processor(|this, rows: Range<usize>, _, cx| this.file_rows(rows, cx)),
+        )
+        .track_scroll(&changes.files_scroll)
+        .size_full();
+        let lines = match &changes.lines {
+            Shown::Nothing(text) => nothing(text, colors),
+            Shown::Lines { lines, widest } => uniform_list(
+                "changed lines",
+                lines.len(),
+                cx.processor(|this, rows: Range<usize>, _, cx| this.line_rows(rows, cx)),
+            )
+            .with_width_from_item(Some(*widest))
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .track_scroll(&changes.lines_scroll)
+            .size_full()
+            .into_any_element(),
+        };
+        let content = match &changes.found {
+            Found::Nothing(text) => nothing(text, colors),
+            Found::Files(_) => div()
+                .flex()
+                .size_full()
+                .child(
+                    div()
+                        .id("file list")
+                        .role(Role::ListBox)
+                        .aria_label("Changed files")
+                        .flex_none()
+                        .w(files_width)
+                        .h_full()
+                        .pr(px(8.0))
+                        .border_r_1()
+                        .border_color(colors.line)
+                        .child(files),
+                )
+                .child(div().flex_1().min_w_0().h_full().pl(px(8.0)).child(lines))
+                .into_any_element(),
+        };
+        let chosen = changes.files().get(changes.chosen).map(describe);
+        let panel = floating("changes panel", colors)
+            .key_context(CONTEXT)
+            .track_focus(&changes.focus)
+            .role(Role::Dialog)
+            .aria_label("Changes")
+            .on_action(cx.listener(|this, _: &CloseChanges, window, cx| {
+                this.close_changes(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFile, _, cx| this.step_file(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousFile, _, cx| this.step_file(-1, cx)))
+            .on_action(cx.listener(|this, _: &LinesDown, _, cx| this.page_lines(1.0, cx)))
+            .on_action(cx.listener(|this, _: &LinesUp, _, cx| this.page_lines(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &ReadAgain, _, cx| this.look_for_changes(cx)))
+            .top_0()
+            .left((room.width - width) / 2.0)
+            .w(width)
+            .h(height)
+            .child(header(changes, colors, cx))
+            .child(div().flex_1().min_h_0().child(content))
+            // The focus stays in the panel, so a screen reader would not tell the file.
+            .child(
+                LiveRegion::new("changed file", chosen.unwrap_or_default())
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden(),
+            );
+        // The top bar stays free, to move and close the window.
+        div()
+            .absolute()
+            .top(px(self.top()))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_changes(window, cx)),
+            )
+            .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+    }
+}
+
+impl Line {
+    fn new(line: &warsha_services::git::DiffLine) -> Self {
+        let number = |number: Option<u32>| number.map(|n| n.to_string()).unwrap_or_default();
+        Self {
+            kind: line.kind,
+            old: number(line.old).into(),
+            new: number(line.new).into(),
+            text: shown_line(&line.text).into(),
+        }
+    }
+}
+
+/// Why a file has no lines to show.
+fn empty(file: &File) -> &'static str {
+    match file.lines {
+        Lines::Binary => "This is no text.",
+        _ if file.old_path.is_some() => "Only the name changed.",
+        _ => "There are no changed lines.",
+    }
+}
+
+fn nothing(text: &SharedString, colors: Colors) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(20.0))
+        .text_color(colors.muted)
+        .child(text.clone())
+        .into_any_element()
+}
+
+fn header(changes: &Changes, colors: Colors, cx: &Context<Workbench>) -> Div {
+    let (mut place, mut warning) = (String::new(), None);
+    let (mut added, mut removed) = (0, 0);
+    if let Found::Files(files) = &changes.found {
+        let status = &files.status;
+        let name = files.repository.root.file_name();
+        let name = name.map(|name| name.to_string_lossy().into_owned());
+        let branch = status.branch.as_deref().unwrap_or("no branch");
+        place = shown_line(&format!("{}, {branch}", name.unwrap_or_default()));
+        for file in &status.files {
+            if let Lines::Text {
+                added: a,
+                removed: r,
+            } = file.lines
+            {
+                added += a;
+                removed += r;
+            }
+        }
+        warning.clone_from(&status.warning);
+    }
+    let count = match changes.files().len() {
+        0 => String::new(),
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(4.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Changes"),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.muted)
+                        .child(place),
+                )
+                .child(div().flex_1())
+                .child(div().flex_none().text_color(colors.muted).child(count))
+                .when(added + removed > 0, |row| {
+                    row.child(counts(added, removed, colors))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(
+                            icon_button(
+                                "read again",
+                                "refresh-cw",
+                                24.0,
+                                "Read again (F5)",
+                                colors,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.look_for_changes(cx))),
+                        )
+                        .child(
+                            icon_button("close changes", "x", 24.0, "Close (Escape)", colors)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_changes(window, cx);
+                                })),
+                        ),
+                ),
+        )
+        // A short list would look complete.
+        .children(warning.map(|warning| {
+            div()
+                .max_h(px(48.0))
+                .overflow_hidden()
+                .text_size(px(12.0))
+                .text_color(colors.waits)
+                .child(warning)
+        }))
+}
+
+fn counts(added: u32, removed: u32, colors: Colors) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(6.0))
+        .text_size(px(11.0))
+        .child(div().text_color(colors.done).child(format!("+{added}")))
+        .child(div().text_color(colors.error).child(format!("−{removed}")))
+}
+
+/// The letter that Git and editors use, and its name.
+fn kind(file: &File) -> (&'static str, &'static str) {
+    if file.conflict {
+        return ("!", "conflict");
+    }
+    if file.untracked {
+        return ("U", "new");
+    }
+    match file.unstaged.or(file.staged) {
+        Some(Change::Deleted) => ("D", "deleted"),
+        // It can be changed again after it was added to the next commit.
+        _ if file.staged == Some(Change::Added) => ("A", "added"),
+        Some(Change::Added) => ("A", "added"),
+        _ if file.old_path.is_some() => ("R", "renamed"),
+        _ => ("M", "modified"),
+    }
+}
+
+/// For a screen reader.
+fn describe(file: &File) -> String {
+    let lines = match file.lines {
+        Lines::Text { added, removed } => format!(", {added} lines added, {removed} removed"),
+        Lines::Binary => ", no text".to_owned(),
+        Lines::Unknown => String::new(),
+    };
+    format!("{}, {}{lines}", shown_line(&file.path), kind(file).1)
+}
+
+fn draw_file(file: &File, place: usize, is_chosen: bool, colors: Colors) -> Stateful<Div> {
+    let (letter, _) = kind(file);
+    let color = match letter {
+        "U" | "A" => colors.done,
+        "D" | "!" => colors.error,
+        "R" => colors.accent,
+        _ => colors.waits,
+    };
+    let (name, folder) = name_and_folder(&file.path);
+    div()
+        .id(("changed file", place))
+        .role(Role::ListBoxOption)
+        .aria_label(SharedString::from(describe(file)))
+        .aria_selected(is_chosen)
+        .flex()
+        .w_full()
+        .h(px(FILE))
+        .items_center()
+        .gap(px(7.0))
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .when(is_chosen, |row| row.bg(colors.accent.opacity(0.20)))
+        .when(!is_chosen, |row| {
+            row.hover(|style| style.bg(colors.text.opacity(0.07)))
+        })
+        .child(
+            div()
+                .flex_none()
+                .w(px(12.0))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(letter),
+        )
+        .child(div().min_w(px(40.0)).truncate().child(name))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(colors.muted)
+                .child(folder),
+        )
+        .when_some(
+            match file.lines {
+                Lines::Text { added, removed } => Some((added, removed)),
+                _ => None,
+            },
+            |row, (added, removed)| row.child(counts(added, removed, colors)),
+        )
+}
+
+fn draw_line(line: &Line, colors: Colors) -> Div {
+    let (sign, tint) = match line.kind {
+        LineKind::Added => ("+", Some(colors.done)),
+        LineKind::Removed => ("−", Some(colors.error)),
+        _ => ("", None),
+    };
+    let is_text = !matches!(line.kind, LineKind::Hunk | LineKind::Note);
+    let number = |number: &SharedString| {
+        div()
+            .flex_none()
+            .w(px(40.0))
+            .pr(px(6.0))
+            .text_right()
+            .text_color(colors.muted.opacity(0.7))
+            .child(number.clone())
+    };
+    div()
+        .flex()
+        .flex_none()
+        .min_w_full()
+        .h(px(LINE))
+        .items_center()
+        .whitespace_nowrap()
+        .font_family(TERMINAL_FONT)
+        .text_size(px(12.0))
+        .when_some(tint, |row, tint| row.bg(tint.opacity(0.13)))
+        .when(!is_text, |row| row.text_color(colors.accent))
+        .child(number(&line.old))
+        .child(number(&line.new))
+        .child(
+            div()
+                .flex_none()
+                .w(px(16.0))
+                .when_some(tint, |sign, tint| sign.text_color(tint))
+                .child(sign),
+        )
+        .child(div().flex_none().pr(px(12.0)).child(line.text.clone()))
+}
+
+/// The keys of the panel.
+pub fn bind(cx: &mut App) {
+    use gpui_kit::KeyBinding;
+    let on = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseChanges, on),
+        KeyBinding::new("up", PreviousFile, on),
+        KeyBinding::new("down", NextFile, on),
+        KeyBinding::new("pageup", LinesUp, on),
+        KeyBinding::new("pagedown", LinesDown, on),
+        KeyBinding::new("space", LinesDown, on),
+        KeyBinding::new("shift-space", LinesUp, on),
+        KeyBinding::new("f5", ReadAgain, on),
+    ]);
+}

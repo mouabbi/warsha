@@ -22,5 +22,6 @@ warsha-core.workspace = true
 [target.'cfg(windows)'.dependencies]
 async-channel.workspace = true
 gpui-kit.workspace = true
+warsha-services.workspace = true
 warsha-session.workspace = true
 warsha-term.workspace = true

@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 warsha-core = { path = "crates/warsha-core" }
+warsha-services = { path = "crates/warsha-services" }
 warsha-session = { path = "crates/warsha-session" }
 warsha-term = { path = "crates/warsha-term" }
 

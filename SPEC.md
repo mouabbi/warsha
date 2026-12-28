@@ -287,6 +287,7 @@ Menus 0.12 s, sidebar and focus mode 0.16 s, pane buttons 0.12 s. No motion when
 | Move focus | Cmd+Option+arrows | Alt+arrows |
 | Command palette | Cmd+K | Ctrl+Shift+K |
 | Find in output | Cmd+F | Ctrl+Shift+F |
+| Changes | None | Ctrl+Shift+G |
 | Search terminals | Cmd+P | Ctrl+Shift+P |
 | Back and forward | None | Ctrl+Shift+O and Ctrl+Shift+I |
 | Settings | Cmd+, | Ctrl+, |

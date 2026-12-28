@@ -69,7 +69,7 @@ impl Workbench {
         );
     }
 
-    fn active_folder(&self, cx: &Context<Self>) -> Option<String> {
+    pub(super) fn active_folder(&self, cx: &Context<Self>) -> Option<String> {
         self.spaces.active().and_then(|pane| self.folder(pane, cx))
     }
 

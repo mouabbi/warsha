@@ -1,6 +1,7 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
 mod agents;
+mod changes;
 mod drag;
 mod find;
 mod menus;
@@ -32,6 +33,7 @@ use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::program::Program;
 use warsha_session::shells::Shell;
 
+use self::changes::Changes;
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::names::Naming;
@@ -72,10 +74,17 @@ gpui_kit::actions!(
         FindNewer,
         TakeName,
         CancelName,
+        CloseChanges,
+        PreviousFile,
+        NextFile,
+        LinesUp,
+        LinesDown,
+        ReadAgain,
     ]
 );
 
 pub fn init(cx: &mut App) {
+    changes::bind(cx);
     let on = Some(CONTEXT);
     cx.bind_keys(Command::ALL.into_iter().flat_map(|command| {
         let keys = command.more_keys().iter().copied().chain([command.keys()]);
@@ -126,6 +135,7 @@ pub struct Workbench {
     is_focus_mode: bool,
     sidebar_width: f32,
     gallery: Option<Gallery>,
+    changes: Option<Changes>,
     palette: Option<Palette>,
     /// The agents on this PC, with their files.
     agents: Vec<(&'static Agent, PathBuf)>,
@@ -198,6 +208,7 @@ impl Workbench {
             is_focus_mode: false,
             sidebar_width: sidebar::WIDTH,
             gallery: None,
+            changes: None,
             palette: None,
             agents: Vec::new(),
             shells: Vec::new(),
@@ -247,6 +258,7 @@ impl Workbench {
             Command::NextWaiting => self.go_to_waiting(window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::Find => self.open_find(window, cx),
+            Command::Changes => self.toggle_changes(window, cx),
             Command::LargerText => self.step_text(1, cx),
             Command::SmallerText => self.step_text(-1, cx),
             Command::UsualText => {
@@ -701,6 +713,9 @@ impl Render for Workbench {
         if gallery.is_some_and(|gallery| !gallery.is_focused(window, cx)) {
             self.gallery = None;
         }
+        if (self.changes.as_ref()).is_some_and(|changes| !changes.is_focused(window)) {
+            self.changes = None;
+        }
         if self
             .palette
             .as_ref()
@@ -768,6 +783,10 @@ impl Render for Workbench {
             )
             .children(
                 (self.gallery.as_ref()).map(|gallery| self.themes(gallery, window, colors, cx)),
+            )
+            .children(
+                (self.changes.as_ref())
+                    .map(|changes| self.draw_changes(changes, window, colors, cx)),
             )
             // It must not lie over the place where a terminal is dropped.
             .when(!cx.has_active_drag(), |all| {
@@ -876,6 +895,7 @@ impl Workbench {
                         button_group(colors)
                             .child(button(Command::SplitRight, "columns-2"))
                             .child(button(Command::SplitBelow, "rows-2"))
+                            .child(button(Command::Changes, "file-diff"))
                             .child(plus)
                             .child(bell)
                             .child(button(Command::Settings, "palette")),
