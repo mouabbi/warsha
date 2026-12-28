@@ -46,7 +46,7 @@ pub fn run() {
 
 /// In the middle of the main screen, with room for 140 columns and 38 rows if they fit.
 fn first_bounds(cx: &App) -> WindowBounds {
-    let mut room = size(px(1240.0), px(800.0));
+    let mut room = size(px(1410.0), px(804.0));
     if let Some(display) = cx.primary_display() {
         let screen = display.visible_bounds().size;
         room.width = room.width.min(screen.width * 0.94);

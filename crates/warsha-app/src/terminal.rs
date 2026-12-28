@@ -46,6 +46,10 @@ pub struct Terminal {
     /// The name of the program, and the title that it gave itself.
     name: String,
     title: Arc<Mutex<Option<String>>>,
+    /// The title in the last picture of the window.
+    shown_title: Option<String>,
+    /// Whether it was drawn since the last news. A hidden one is not.
+    is_drawn: bool,
     has_ended: Arc<AtomicBool>,
     local: Option<Local>,
     /// Tells the window that there is something new. One message is enough for any amount.
@@ -75,8 +79,7 @@ impl Terminal {
         let (wake, woken) = async_channel::bounded(1);
         cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
-                // GPUI draws once for all calls before the next frame.
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this.update(cx, |this, cx| this.show_news(cx)).is_err() {
                     break;
                 }
             }
@@ -88,6 +91,8 @@ impl Terminal {
             engine: Arc::new(Mutex::new(engine)),
             name: program.program.clone(),
             title: Arc::default(),
+            shown_title: None,
+            is_drawn: true,
             has_ended: Arc::default(),
             program: Some(program),
             local: None,
@@ -100,6 +105,23 @@ impl Terminal {
             held: None,
             record: Arc::default(),
             began: Instant::now(),
+        }
+    }
+
+    /// Asks for a new picture. GPUI draws once for all calls before the next frame. A hidden
+    /// terminal asks only when its title changed, which the sidebar shows.
+    fn show_news(&mut self, cx: &mut Context<Self>) {
+        let has_title = {
+            let title = lock(&self.title);
+            let is_new = *title != self.shown_title;
+            if is_new {
+                self.shown_title.clone_from(&title);
+            }
+            is_new
+        };
+        if self.is_drawn || has_title {
+            self.is_drawn = false;
+            cx.notify();
         }
     }
 

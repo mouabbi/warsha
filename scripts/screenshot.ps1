@@ -60,6 +60,18 @@ Start-Sleep -Seconds 6
 $place = (Join-Path (Get-Location) $split)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' beside~")
 Start-Sleep -Seconds 3
+# A new workspace, which closes again after the question. The focus comes back.
+$back = 'back.txt'
+Remove-Item $back -ErrorAction Ignore
+[System.Windows.Forms.SendKeys]::SendWait('^+t')
+Start-Sleep -Seconds 5
+[System.Windows.Forms.SendKeys]::SendWait('^+w')
+Start-Sleep -Seconds 3
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+Start-Sleep -Seconds 3
+$place = (Join-Path (Get-Location) $back)
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
+Start-Sleep -Seconds 3
 $process.Refresh()
 if ($process.HasExited) {
     Get-Content 'warsha-errors.txt' | Write-Output
@@ -102,6 +114,7 @@ $accent = Get-Content $typed -ErrorAction Ignore
 if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
 if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
+if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

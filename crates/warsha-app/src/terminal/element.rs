@@ -214,6 +214,7 @@ impl Element for TerminalElement {
     ) -> Picture {
         let began = Instant::now();
         let mut picture = self.terminal.update(cx, |terminal, cx| {
+            terminal.is_drawn = true;
             terminal.grid.measure(window);
             terminal.grid.origin = terminal
                 .grid
