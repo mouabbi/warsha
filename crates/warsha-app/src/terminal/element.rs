@@ -411,7 +411,9 @@ impl Element for TerminalElement {
             for (place, line) in texts {
                 // A letter that cannot be drawn is not worth more than its own absence.
                 let _ = line.paint(*place, height, TextAlign::Left, None, window, cx);
-                if is_thicker {
+                let mut glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
+                // A picture would be seen twice.
+                if is_thicker && !glyphs.any(|glyph| glyph.is_emoji) {
                     // Works for each font, also for one without a thicker kind.
                     let beside = point(place.x + THICKER, place.y);
                     let _ = line.paint(beside, height, TextAlign::Left, None, window, cx);

@@ -1,6 +1,6 @@
 //! The cursor that blinks, when the settings say so.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Task};
 
@@ -18,6 +18,7 @@ pub struct Blinking {
     /// How many have passed since the cursor moved. It is away in every second one.
     phases: u8,
     next: Option<Task<()>>,
+    changed: Option<Instant>,
 }
 
 impl Terminal {
@@ -30,12 +31,18 @@ impl Terminal {
                 ..Blinking::default()
             };
         }
+        // It was hidden while the cursor was away.
+        let is_late = blinking.changed.is_some_and(|at| at.elapsed() >= PHASE);
+        if blinking.next.is_none() && is_late && !blinking.phases.is_multiple_of(2) {
+            blinking.phases += 1;
+        }
         if blinking.next.is_none() && blinking.phases < PHASES {
             blinking.next = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PHASE).await;
                 let _ = this.update(cx, |this, cx| {
                     this.blinking.next = None;
                     this.blinking.phases += 1;
+                    this.blinking.changed = Some(Instant::now());
                     cx.notify();
                 });
             }));

@@ -57,7 +57,8 @@ Send 'cls; cd C:\Windows~' 2
 $rect = New-Object Agents.Native+Rect
 $null = [Agents.Native]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
 # The place of the cursor, for three seconds. Nothing else changes there.
-$looks = foreach ($n in 1..30) {
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+$looks = while ($clock.ElapsedMilliseconds -lt 3000) {
     $image = New-Object System.Drawing.Bitmap 24, 20
     $graphics = [System.Drawing.Graphics]::FromImage($image)
     $graphics.CopyFromScreen($rect.Left + 380, $rect.Top + 90, 0, 0, $image.Size)
@@ -67,7 +68,7 @@ $looks = foreach ($n in 1..30) {
     $sum
     Start-Sleep -Milliseconds 100
 }
-$changes = (1..29 | Where-Object { $looks[$_] -ne $looks[$_ - 1] }).Count
+$changes = (1..($looks.Count - 1) | Where-Object { $looks[$_] -ne $looks[$_ - 1] }).Count
 Click ($rect.Right - 87) ($rect.Top + 22)
 Save-Screen 'screenshot-new.png'
 # Without the menu this would go to the terminal, which does not know `claude`.
