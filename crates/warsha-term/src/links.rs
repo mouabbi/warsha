@@ -56,8 +56,12 @@ impl Engine {
         // What goes on where nothing was read would come out cut.
         let begins_before = first > self.term.topmost_line() && self.goes_on(first - 1);
         let ends_after = self.goes_on(last);
+        // Also when signs that can end a sentence were taken away there.
+        let can_go_on =
+            |letter: &Letter| letter.c.is_ascii_digit() || ".,;:!?'*_~)]".contains(letter.c);
         let is_whole = |range: &Range<usize>| {
-            !(begins_before && range.start == 0 || ends_after && range.end == letters.len())
+            !(begins_before && range.start == 0
+                || ends_after && letters[range.end..].iter().all(can_go_on))
         };
         let is_here = |letter: &Letter| (letter.start..=letter.end).contains(&point);
         let Some(at) = letters.iter().position(is_here) else {

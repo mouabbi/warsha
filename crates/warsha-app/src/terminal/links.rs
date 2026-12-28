@@ -65,8 +65,9 @@ impl Pointing {
                 .bg(colors.surface)
                 .text_color(colors.text)
                 .text_size(px(12.0))
-                // The host is at the start, and never longer than this.
-                .line_clamp(4)
+                // All of it, as the end of the host says who it is.
+                .max_h_full()
+                .overflow_hidden()
                 .child(SharedString::from(text)),
         )
     }
@@ -128,7 +129,7 @@ impl Terminal {
                 Target::File(name) => {
                     let path = written_file(name, folder.as_deref())?;
                     // Without `..`, and without the names of devices.
-                    let path = std::path::absolute(path).ok()?;
+                    let path = std::path::absolute(path.trim_end_matches('\\')).ok()?;
                     let is_on_drive = local_folder(path.to_str()?).is_some();
                     // Explorer shows it in the folder above.
                     let is_right = is_on_drive && path.parent().is_some();

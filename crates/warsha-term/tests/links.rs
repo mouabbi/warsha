@@ -93,6 +93,12 @@ fn an_address_is_never_cut() {
     // Here it goes on further than it is read.
     assert_eq!(engine(10, 200, &long).links_at(0, 0), []);
     assert_eq!(engine(10, 200, &long).links_at(0, 190), []);
+    let long = format!("https://a.b/{}.{}", "x".repeat(997), "x".repeat(900));
+    assert_eq!(
+        engine(10, 200, &long).links_at(0, 0),
+        [],
+        "a dot at the end of what is read"
+    );
 }
 
 #[test]
