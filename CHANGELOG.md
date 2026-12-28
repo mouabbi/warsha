@@ -5,7 +5,8 @@
 - The workspaces and their terminals come back at the next start, also after a forced stop. Shells
   start again when their workspace is shown, in the last folder that they reported. Nothing else
   runs again.
-- PowerShell reports its folder, without a change to your profile. A split starts in the same folder.
+- PowerShell reports its folder, without a change to your profile. A split starts in the
+  same folder, if that is on a drive.
 - More than 1300 themes of the iTerm2 collection, beside the nine of Govi. The settings (Ctrl+,) find
   them by name and show only light or dark ones. The command palette finds them too.
 - The window opens where it was closed, with the same size. A window at the

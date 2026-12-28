@@ -7,9 +7,9 @@ const PROMPT: &str = concat!(
     "$global:WarshaPrompt = $function:prompt; ",
     "function global:prompt { ",
     // First, so that it still sees in `$?` whether the last command worked.
-    "$text = @(& $global:WarshaPrompt)[0]; ",
+    "$text = @(& $global:WarshaPrompt); ",
     // What PowerShell shows for a prompt that says nothing.
-    "if (-not $text) { $text = 'PS>' } ",
+    "if ($text.Count -and $text[0]) { $text = $text[0] } else { $text = 'PS>' } ",
     "$place = $ExecutionContext.SessionState.Path.CurrentLocation; ",
     "if ($place.Provider.Name -eq 'FileSystem') { ",
     "$text = [string][char]27 + ']9;9;' + $place.ProviderPath + [char]27 + '\\' + $text } ",

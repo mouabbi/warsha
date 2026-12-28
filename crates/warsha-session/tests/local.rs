@@ -354,7 +354,9 @@ fn powershell_reports_its_folder_and_keeps_the_prompt() {
     arguments.insert(0, "-NoProfile".into());
     // Stands for a profile: it runs before what we add.
     let script = arguments.last_mut().expect("a script");
-    *script = format!("function prompt {{ 'mine ' + $? + '> ' }}; {script}");
+    *script = format!(
+        "Set-StrictMode -Version Latest; function prompt {{ 'mine ' + $? + '> ' }}; {script}"
+    );
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     let mut terminal = Terminal::start(&program("powershell.exe", &arguments));
     terminal.read_until(|terminal| terminal.seen.contains("mine True> "));
@@ -362,6 +364,8 @@ fn powershell_reports_its_folder_and_keeps_the_prompt() {
     terminal.read_until(|terminal| terminal.seen.contains("]9;9;C:\\Windows\x1b\\"));
     terminal.send("Get-Item C:\\not-there\r");
     terminal.read_until(|terminal| terminal.seen.contains("mine False> "));
+    terminal.send("'it was ' + $?\r");
+    terminal.wait_for("it was False");
     // Not a folder, so nothing new is reported.
     let before = terminal.seen.matches("]9;9;").count();
     terminal.send("cd HKCU:\\; echo ('do' + 'ne')\r");
