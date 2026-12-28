@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The + button at the top opens a menu that starts Claude Code, Codex and other agents that are on this
+  PC, beside the active terminal and in its folder. For the others it opens the page of their makers.
 - When Warsha is not in front, Windows tells you that a terminal waits, is done or has failed, and the
   taskbar button flashes. A click on the message goes to the terminal.
 - The bell at the top, or Ctrl+Shift+A, shows the terminals that wait for you, are done or have

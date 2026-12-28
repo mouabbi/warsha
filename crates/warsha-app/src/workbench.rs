@@ -1,5 +1,6 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
+mod agents;
 mod drag;
 mod find;
 pub mod messages;
@@ -10,6 +11,7 @@ mod text;
 mod themes;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
@@ -19,6 +21,7 @@ use gpui_kit::{
     WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
+use warsha_core::agents::Agent;
 use warsha_core::commands::Command;
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::settings;
@@ -120,6 +123,8 @@ pub struct Workbench {
     sidebar_width: f32,
     gallery: Option<Gallery>,
     palette: Option<Palette>,
+    /// The agents on this PC, with their files.
+    agents: Vec<(&'static Agent, PathBuf)>,
     find: Option<Find>,
     naming: Option<Naming>,
     /// Chosen with Enter, which is still down and would answer what comes next.
@@ -159,6 +164,7 @@ impl Workbench {
         })
         .detach();
         Self::listen_to_messages(window, cx);
+        Self::look_for_agents(cx);
         let spaces = open::spaces(cx);
         let panes = spaces.list().iter().flat_map(|space| space.layout.panes());
         // A program starts when its terminal is first shown, so the other workspaces cost nothing.
@@ -186,6 +192,7 @@ impl Workbench {
             sidebar_width: sidebar::WIDTH,
             gallery: None,
             palette: None,
+            agents: Vec::new(),
             find: None,
             naming: None,
             on_release: None,
@@ -262,10 +269,10 @@ impl Workbench {
         &mut self,
         pane: PaneId,
         folder: Option<String>,
+        program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let program = self.program.clone();
         let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
         Self::listen_to(pane, &terminal, window, cx);
         self.terminals.insert(pane, terminal);
@@ -274,7 +281,7 @@ impl Workbench {
 
     fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.spaces.add();
-        self.start(pane, None, window, cx);
+        self.start(pane, None, self.program.clone(), window, cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -287,10 +294,13 @@ impl Workbench {
     fn split(&mut self, pane: PaneId, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(new) = self.spaces.split(pane, side, self.area) {
             // Beside a terminal, one works on the same thing.
-            let folder = self.terminals.get(&pane);
-            let folder = folder.and_then(|terminal| terminal.read(cx).folder());
-            self.start(new, folder, window, cx);
+            let folder = self.folder(pane, cx);
+            self.start(new, folder, self.program.clone(), window, cx);
         }
+    }
+
+    fn folder(&self, pane: PaneId, cx: &Context<Self>) -> Option<String> {
+        self.terminals.get(&pane)?.read(cx).folder()
     }
 
     fn split_active(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
@@ -719,6 +729,9 @@ impl Workbench {
                         .bg(colors.waits),
                 )
             });
+        let plus = icon_button("new", "plus", 28.0, "Start something new", colors).on_click(
+            cx.listener(|this, _, window, cx| this.toggle_palette(Shows::New, window, cx)),
+        );
         div()
             .relative()
             .flex_none()
@@ -766,7 +779,7 @@ impl Workbench {
                         button_group(colors)
                             .child(button(Command::SplitRight, "columns-2"))
                             .child(button(Command::SplitBelow, "rows-2"))
-                            .child(button(Command::NewWorkspace, "plus"))
+                            .child(plus)
                             .child(bell)
                             .child(button(Command::Settings, "palette")),
                     ),
