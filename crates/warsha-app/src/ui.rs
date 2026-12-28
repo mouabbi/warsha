@@ -11,10 +11,14 @@ use gpui_kit::{
 };
 use warsha_core::theme::{self, ChromeMode, ChromePalette, Rgb};
 
+use crate::config::Config;
+
 /// The interface colours of the theme (SPEC.md, section 5.3).
 #[derive(Clone, Copy)]
 pub struct Colors {
     pub canvas: Hsla,
+    /// Of panels that lie over the window.
+    pub surface: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
     pub line: Hsla,
@@ -58,10 +62,14 @@ fn load_fonts(cx: &mut App) {
     }
 }
 
-/// Gives the interface, and the parts of the component library, the colours of a theme.
+/// Gives the interface its fonts, and the colours of the chosen theme.
 pub fn init(cx: &mut App) {
     load_fonts(cx);
-    let theme = theme::preset(theme::DEFAULT_THEME);
+    apply(Config::theme(cx), cx);
+}
+
+/// Changes the colours of the interface.
+pub fn apply(theme: &'static theme::Theme, cx: &mut App) {
     let chrome = ChromePalette::new(
         theme.background,
         theme.foreground,
@@ -70,6 +78,7 @@ pub fn init(cx: &mut App) {
     );
     let colors = Colors {
         canvas: hsla(chrome.canvas),
+        surface: hsla(chrome.surface),
         text: hsla(chrome.foreground),
         muted: hsla(chrome.secondary),
         line: hsla(chrome.separator),
@@ -88,7 +97,7 @@ pub fn init(cx: &mut App) {
         theme.font_family = FONT.into();
         theme.colors.background = colors.canvas;
         theme.colors.foreground = colors.text;
-        theme.colors.popover = hsla(chrome.surface);
+        theme.colors.popover = colors.surface;
         theme.colors.popover_foreground = colors.text;
         theme.colors.border = hsla(chrome.separator);
     });

@@ -69,7 +69,7 @@ jobs:
         if: always()
         with:
           name: screenshot
-          path: screenshot.png
+          path: screenshot*.png
           if-no-files-found: ignore
           retention-days: 14
       # Only proves that the tool works. The speed of this machine says nothing about a laptop.

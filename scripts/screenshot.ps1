@@ -93,6 +93,25 @@ foreach ($x in 0..99) { foreach ($y in 0..69) {
     $colors[$image.GetPixel($left, $top).ToArgb()] = $true
  } }
 $graphics.Dispose(); $image.Dispose()
+# The theme panel: the next theme is seen at once, and is in the settings. Then the first one again.
+$settings = Join-Path $env:APPDATA 'Warsha/settings.json'
+[System.Windows.Forms.SendKeys]::SendWait('^,')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('{RIGHT}')
+Start-Sleep -Seconds 2
+$chosen = (Get-Content $settings -Raw -ErrorAction Ignore | ConvertFrom-Json).appearance.theme
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+[System.Windows.Forms.SendKeys]::SendWait('{LEFT}{ESC}')
+Start-Sleep -Seconds 1
+$after = 'after.txt'
+Remove-Item $after -ErrorAction Ignore
+$place = (Join-Path (Get-Location) $after)
+[System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' typed~")
+Start-Sleep -Seconds 3
 [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
 # Programs run, so it asks. Enter means yes.
 Start-Sleep -Seconds 3
@@ -115,6 +134,8 @@ if ($accent -cne '~') { throw "``~`` and then Enter gave '$accent'." }
 if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent came twice.' }
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
+if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
+if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
 if ($colors.Count -lt 20) { throw 'The window is empty.' }

@@ -53,6 +53,40 @@ pub enum Problem {
     Unreadable(io::Error),
 }
 
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Damaged {
+                reason,
+                copy,
+                recovered,
+            } => {
+                let used = if *recovered {
+                    "An older version is used"
+                } else {
+                    "The defaults are used"
+                };
+                let copy = copy.display();
+                write!(
+                    f,
+                    "The file makes no sense ({reason}). {used}, and {copy} keeps it."
+                )
+            }
+            Self::Missing => write!(f, "The file is gone. An older version is used."),
+            Self::Newer { version } => write!(
+                f,
+                "A newer app wrote the file (version {version}). Nothing is saved over it."
+            ),
+            Self::Unreadable(error) => {
+                write!(
+                    f,
+                    "The file cannot be read ({error}). Nothing is saved over it."
+                )
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum SaveError {
     /// The file holds something that this app cannot read, such as the settings of a newer

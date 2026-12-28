@@ -1,13 +1,14 @@
 //! The inside of the window: the top bar, the sidebar, and the terminals side by side.
 
 mod sidebar;
+mod themes;
 
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable,
-    FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, Window,
+    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle,
+    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, Window,
     WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
@@ -29,6 +30,10 @@ gpui_kit::actions!(
     [
         NewWorkspace,
         ToggleSidebar,
+        OpenThemes,
+        CloseThemes,
+        PreviousTheme,
+        NextTheme,
         SplitRight,
         SplitBelow,
         CloseTerminal,
@@ -42,7 +47,14 @@ gpui_kit::actions!(
 
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
+    let themes = Some(themes::CONTEXT);
     cx.bind_keys([
+        KeyBinding::new("escape", CloseThemes, themes),
+        KeyBinding::new("enter", CloseThemes, themes),
+        KeyBinding::new("left", PreviousTheme, themes),
+        KeyBinding::new("right", NextTheme, themes),
+        // This will open all settings (T26.2).
+        KeyBinding::new("ctrl-,", OpenThemes, on),
         KeyBinding::new("ctrl-shift-t", NewWorkspace, on),
         KeyBinding::new("ctrl-shift-l", ToggleSidebar, on),
         KeyBinding::new("ctrl-shift-d", SplitRight, on),
@@ -64,6 +76,8 @@ pub struct Workbench {
     terminals: HashMap<PaneId, Entity<Terminal>>,
     has_sidebar: bool,
     sidebar_width: f32,
+    has_themes: bool,
+    themes_focus: FocusHandle,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
     /// The question before closing the window is on the screen.
@@ -96,6 +110,8 @@ impl Workbench {
             spaces,
             has_sidebar: true,
             sidebar_width: sidebar::WIDTH,
+            has_themes: false,
+            themes_focus: cx.focus_handle(),
             area: Rect::new(0.0, 0.0),
             is_asking: false,
         }
@@ -384,6 +400,7 @@ impl Render for Workbench {
         }
         div()
             .key_context(CONTEXT)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -392,6 +409,7 @@ impl Render for Workbench {
             .text_size(px(13.0))
             .on_action(cx.listener(Self::new_workspace))
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::toggle_themes))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split_active(Side::Right, window, cx);
             }))
@@ -439,6 +457,7 @@ impl Render for Workbench {
                             .map(|space| self.panes(space, colors, cx).flex_1().min_w_0()),
                     ),
             )
+            .when(self.has_themes, |all| all.child(self.themes(colors, cx)))
     }
 }
 
@@ -546,6 +565,12 @@ impl Workbench {
                                         this.new_workspace(&NewWorkspace, window, cx);
                                     },
                                 )),
+                            )
+                            .child(
+                                icon_button("themes", "palette", 28.0, "Theme (Ctrl+,)", colors)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_themes(&OpenThemes, window, cx);
+                                    })),
                             ),
                     ),
             )
