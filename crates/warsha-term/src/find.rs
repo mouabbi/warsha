@@ -76,7 +76,8 @@ impl Engine {
         let mut places: Vec<Match> = Vec::new();
         let mut before = None;
         // After the first cell the engine goes on at the end again, and never stops.
-        for place in all {
+        // Places that lie over each other cost time too.
+        for place in all.take(4 * MOST) {
             if before.is_some_and(|before| *place.start() >= before) || places.len() == MOST {
                 break;
             }
