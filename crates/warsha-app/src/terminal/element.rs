@@ -37,6 +37,8 @@ struct Look {
     height: f32,
     /// Whether signs such as `!=` are drawn as one.
     ligatures: bool,
+    is_thicker: bool,
+    cursor_blinks: bool,
 }
 
 impl Look {
@@ -48,6 +50,8 @@ impl Look {
             padding: px(settings.padding.into()),
             height: 1.0 + f32::from(settings.line_height) / 100.0,
             ligatures: settings.ligatures,
+            is_thicker: settings.thicker_text,
+            cursor_blinks: settings.cursor_blinks,
         }
     }
 }
@@ -292,6 +296,9 @@ impl Grid {
     }
 }
 
+/// How far beside itself thicker text is drawn once more.
+const THICKER: Pixels = px(0.4);
+
 /// Everything to paint, in this order.
 #[derive(Default)]
 pub struct Picture {
@@ -362,7 +369,23 @@ impl Element for TerminalElement {
             terminal.grid.shape_rows(&frame, window);
             let is_focused = terminal.focus.is_focused(window) && window.is_window_active();
             let accent = ui::Colors::get(cx).accent;
-            picture(terminal, &frame, bounds, is_focused, accent, window)
+            let mut picture = picture(terminal, &frame, bounds, is_focused, accent, window);
+            let blinks = is_focused && terminal.grid.look.cursor_blinks;
+            let blinks = blinks && !picture.cursor.is_empty();
+            // What an input method shows stays.
+            match frame
+                .cursor
+                .filter(|_| blinks && terminal.composing.is_empty())
+            {
+                Some(cursor) => {
+                    if !terminal.blink((cursor.col, cursor.row), cx) {
+                        picture.cursor.clear();
+                        picture.on_top.clear();
+                    }
+                }
+                None => terminal.stop_blinking(),
+            }
+            picture
         });
         picture.began = Some(began);
         picture
@@ -382,11 +405,17 @@ impl Element for TerminalElement {
         let handler = ElementInputHandler::new(bounds, self.terminal.clone());
         window.handle_input(&focus, handler, cx);
         Terminal::follow_mouse(&self.terminal, window);
-        let height = self.terminal.read(cx).grid.cell.height;
+        let grid = &self.terminal.read(cx).grid;
+        let (height, is_thicker) = (grid.cell.height, grid.look.is_thicker);
         let mut write = |texts: &[(Point<Pixels>, ShapedLine)], window: &mut Window| {
             for (place, line) in texts {
                 // A letter that cannot be drawn is not worth more than its own absence.
                 let _ = line.paint(*place, height, TextAlign::Left, None, window, cx);
+                if is_thicker {
+                    // Works for each font, also for one without a thicker kind.
+                    let beside = point(place.x + THICKER, place.y);
+                    let _ = line.paint(beside, height, TextAlign::Left, None, window, cx);
+                }
             }
         };
         for block in picture.blocks.drain(..).chain(picture.shapes.drain(..)) {

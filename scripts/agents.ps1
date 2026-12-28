@@ -47,7 +47,7 @@ function Save-Screen([string]$Name) {
 
 # Another font than the usual one, for the pictures.
 $settings = Join-Path $env:APPDATA 'Warsha/settings.json'
-Set-Content $settings '{ "version": 1, "terminal": { "font": "Consolas" } }'
+Set-Content $settings '{ "version": 1, "terminal": { "font": "Consolas", "cursor_blinks": true, "thicker_text": true } }'
 $process = Start-Process $program -PassThru
 $null = $process.Handle
 Start-Sleep -Seconds 7
@@ -56,6 +56,18 @@ if ([Agents.Native]::GetForegroundWindow() -ne $process.MainWindowHandle) { thro
 Send 'cls; cd C:\Windows~' 2
 $rect = New-Object Agents.Native+Rect
 $null = [Agents.Native]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
+# The place of the cursor, for three seconds. Nothing else changes there.
+$looks = foreach ($n in 1..30) {
+    $image = New-Object System.Drawing.Bitmap 24, 20
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($rect.Left + 380, $rect.Top + 90, 0, 0, $image.Size)
+    $sum = 0
+    foreach ($x in 0..23) { $color = $image.GetPixel($x, 10); $sum += $color.R + $color.G + $color.B }
+    $graphics.Dispose(); $image.Dispose()
+    $sum
+    Start-Sleep -Milliseconds 100
+}
+$changes = (1..29 | Where-Object { $looks[$_] -ne $looks[$_ - 1] }).Count
 Click ($rect.Right - 87) ($rect.Top + 22)
 Save-Screen 'screenshot-new.png'
 # Without the menu this would go to the terminal, which does not know `claude`.
@@ -90,6 +102,8 @@ Remove-Item $agent, $started -ErrorAction Ignore
 if ($place -ne 'C:\Windows') { throw "The agent started in '$place'." }
 if ($saved -notmatch '"name":\s*"web site"') { throw "The menu gave no name: $saved" }
 if ($saved -notmatch '"collapsed":\s*true') { throw "The arrow hid nothing: $saved" }
+if ($changes -lt 3 -or $changes -gt 8) { throw "The cursor changed $changes times in three seconds: $looks" }
+Write-Output "The cursor blinked: $changes changes in three seconds."
 if ($asking -notmatch 'web site') { throw 'The workspace closed without a question.' }
 if ($left -match 'web site' -or $left -notmatch '"number":\s*2') { throw "Not only the first workspace closed: $left" }
 Write-Output 'A workspace closed with its terminals.'

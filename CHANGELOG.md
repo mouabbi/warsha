@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The settings have a blinking cursor, which rests after ten seconds without a move, and thicker text for
+  each font.
 - Questions, such as before closing, look like the rest of Warsha and no longer like a white dialog of
   Windows. Enter answers, Escape cancels, Tab goes to the other answer.
 - Ctrl+Shift+Q, or the menu of a workspace, closes a workspace with all its terminals. It asks first when
