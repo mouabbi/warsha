@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::process::{self, Cancel, Limits, RunError};
@@ -50,9 +50,10 @@ pub enum GitError {
     Conflict,
     /// A merge, a cherry-pick or a revert must be finished first, with all files.
     Unfinished,
-    /// Another program made a commit at the same time.
+    /// Another program made a commit or changed a file at the same time.
     Moved,
-    /// The commit is there, but Git could not write down that its files are no longer changed.
+    /// The commit is there, but Git could not write down that files, which a hook added to it, are
+    /// no longer changed.
     IndexIsOld {
         message: String,
     },
@@ -99,10 +100,10 @@ impl fmt::Display for GitError {
             Self::Unfinished => f.write_str(
                 "A merge, cherry-pick or revert is not finished. Finish it in a terminal.",
             ),
-            Self::Moved => f.write_str("Another commit was made just now. Look again."),
+            Self::Moved => f.write_str("Something changed just now. Look again."),
             Self::IndexIsOld { message } => write!(
                 f,
-                "The commit was made, but its files still look changed. Run “git reset” in a terminal. {message}"
+                "The commit was made, but files that a hook added still look changed. {message}"
             ),
             Self::OtherRepository => f.write_str("This folder is a repository of its own."),
             Self::Unreadable { command } => {
@@ -166,8 +167,19 @@ fn execute(
     limits: Limits,
     cancel: &Cancel,
 ) -> Result<Answer, GitError> {
+    execute_with(git, Stdio::null(), codes, arguments, limits, cancel)
+}
+
+fn execute_with(
+    git: &mut Command,
+    input: Stdio,
+    codes: &[i32],
+    arguments: &[&str],
+    limits: Limits,
+    cancel: &Cancel,
+) -> Result<Answer, GitError> {
     let command = || arguments.first().copied().unwrap_or_default().to_owned();
-    let finished = process::run(git, limits, cancel).map_err(|error| match error {
+    let finished = process::run_with(git, input, limits, cancel).map_err(|error| match error {
         RunError::Start(error) if error.kind() == io::ErrorKind::NotFound => GitError::NotInstalled,
         RunError::Start(error) => GitError::Start(error),
         RunError::Cancelled => GitError::Cancelled,

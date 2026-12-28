@@ -323,3 +323,94 @@ fn a_failure_leaves_what_was_staged() {
     let same = repo.open().commit(&[b], "x");
     assert!(matches!(same, Err(GitError::NoChanges)), "{same:?}");
 }
+
+#[test]
+fn the_right_to_run_a_file_stays_as_on_windows() {
+    let repo = Repo::with(&["run.sh", "a", "other.sh"]);
+    repo.git(&["update-index", "--chmod=+x", "run.sh"]);
+    repo.git(&["commit", "-q", "-m", "x"]);
+    // Windows has no such right on the disk, so Git keeps it in the index.
+    repo.git(&["config", "core.fileMode", "false"]);
+    repo.git(&["mv", "run.sh", "moved.sh"]);
+    repo.git(&["update-index", "--chmod=+x", "a"]);
+    repo.git(&["update-index", "--chmod=+x", "other.sh"]);
+    repo.write("a", "new\n");
+    repo.commit(&["moved.sh", "a"], "x").expect("a commit");
+    let modes = repo.git(&["ls-tree", "--format=%(objectmode) %(path)", "HEAD"]);
+    assert_eq!(modes, "100755 a\n100755 moved.sh\n100644 other.sh\n");
+    assert_eq!(repo.state(), "M  other.sh\n");
+}
+
+#[test]
+fn other_files_are_not_read() {
+    let repo = Repo::with(&["a.txt", "b.dat"]);
+    repo.write(".git/info/attributes", "*.dat filter=broken\n");
+    repo.git(&["config", "filter.broken.clean", "false"]);
+    repo.git(&["config", "filter.broken.required", "true"]);
+    // Older than the index, or Git could not know that they are the same.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for name in ["a.txt", "b.dat"] {
+        let file = fs::File::options().write(true).open(repo.path().join(name));
+        file.expect("a file").set_modified(old).expect("a time");
+    }
+    repo.git(&["config", "filter.broken.clean", "cat"]);
+    repo.git(&["update-index", "--refresh"]);
+    repo.git(&["config", "filter.broken.clean", "false"]);
+    repo.write("a.txt", "new\n");
+    repo.commit(&["a.txt"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "M\ta.txt\n");
+}
+
+#[test]
+fn files_that_a_hook_adds_are_not_changed_afterwards() {
+    let repo = Repo::with(&["a", "made", "mine"]);
+    repo.write("a", "new\n");
+    repo.write("mine", "staged\n");
+    repo.git(&["add", "mine"]);
+    repo.hook("pre-commit", "echo hook >made\ngit add made");
+    repo.commit(&["a"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "M\ta\nM\tmade\n");
+    assert_eq!(repo.state(), "M  mine\n");
+}
+
+#[test]
+fn a_hook_sees_the_files_staged_already() {
+    // So nothing looks undone when Warsha is closed while the hook runs.
+    let repo = Repo::with(&["a"]);
+    repo.write("a", "new\n");
+    let hook = "env -u GIT_INDEX_FILE git status --porcelain >.git/seen";
+    repo.hook("pre-commit", hook);
+    repo.commit(&["a"], "x").expect("a commit");
+    let seen = fs::read_to_string(repo.path().join(".git/seen"));
+    assert_eq!(seen.expect("the state"), "M  a\n");
+}
+
+#[test]
+fn a_file_that_became_a_folder_is_not_taken_for_all_in_it() {
+    let repo = Repo::with(&["a", "b"]);
+    fs::remove_file(repo.path().join("a")).expect("no file");
+    repo.write("a/new", "new\n");
+    repo.git(&["add", "a/new"]);
+    repo.commit(&["a"], "x").expect("a commit");
+    assert_eq!(repo.state(), "A  a/new\n");
+    repo.write("b", "new\n");
+    let files = repo.files();
+    let b = files.iter().find(|file| file.path == "b").expect("b");
+    fs::remove_file(repo.path().join("b")).expect("no file");
+    repo.write("b/secret", "x");
+    let moved = repo.open().commit(&[b], "x");
+    assert!(matches!(moved, Err(GitError::Moved)), "{moved:?}");
+}
+
+#[test]
+fn a_submodule_can_be_taken_out() {
+    let (inner, repo) = (Repo::with(&["x"]), Repo::with(&["a"]));
+    let from = inner.path().to_str().expect("a path");
+    let allow = "protocol.file.allow=always";
+    repo.git(&["-c", allow, "submodule", "--quiet", "add", from, "sub"]);
+    repo.git(&["commit", "-q", "-m", "x"]);
+    repo.git(&["rm", "-q", "sub"]);
+    repo.commit(&["sub"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "D\tsub\n");
+    assert_eq!(repo.state(), "M  .gitmodules\n");
+}

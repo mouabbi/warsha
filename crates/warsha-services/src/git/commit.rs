@@ -1,13 +1,19 @@
 //! Commits chosen files. Unlike reading, this runs the hooks, filters and signing program that the
 //! repository and the user have set, as `git commit` does.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{Answer, Change, File, GitError, LOCAL, Repository, execute, git, plain_git, text};
+use super::{
+    Change, File, GitError, LOCAL, Repository, execute, execute_with, git, plain_git, text,
+    unreadable,
+};
 use crate::process::{Cancel, Limits};
 
 /// A hook can run all tests, and a signing program can wait for a password.
@@ -40,7 +46,7 @@ impl Repository {
     /// the next commit in other files stays chosen. After an error, all is as before, except with
     /// [`GitError::IndexIsOld`].
     ///
-    /// The commit is prepared in an index of its own. `git commit --only` would take the file on
+    /// The commit is prepared in a copy of the index. `git commit --only` would take the file on
     /// the disk also for one that the user took out of the repository, and for the old name of a
     /// renamed one.
     pub fn commit(&self, files: &[&File], message: &str) -> Result<(), GitError> {
@@ -50,36 +56,114 @@ impl Repository {
         if files.is_empty() {
             return Err(GitError::NoFiles);
         }
-        let unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
-        if (unfinished.iter()).any(|name| self.git_folder.join(name).exists()) {
-            return Err(GitError::Unfinished);
-        }
-        if !self.change(&["ls-files", "--unmerged"], None)?.is_empty() {
-            return Err(GitError::Conflict);
-        }
+        self.must_be_finished()?;
         let (mut gone, mut there) = (Vec::new(), Vec::new());
         for file in files {
-            let list = if is_gone(file) { &mut gone } else { &mut there };
-            list.push(file.path.as_str());
+            let on_disk = self.root.join(&file.path);
+            if is_gone(file, &on_disk) {
+                gone.push(file.path.as_str());
+            } else if on_disk.is_dir() && !on_disk.join(".git").exists() {
+                // It became a folder, and Git would take everything in it.
+                return Err(GitError::Moved);
+            } else {
+                there.push(file.path.as_str());
+            }
             gone.extend(moved_from(file));
         }
+        let chosen: BTreeSet<_> = gone
+            .iter()
+            .chain(&there)
+            .map(|path| path.as_bytes())
+            .collect();
 
-        let index = self.temporary("index");
         let before = self.head()?;
-        if let Some(commit) = &before {
-            self.change(&["read-tree", commit], Some(&index))?;
+        let base = before.as_deref().unwrap_or(self.empty_tree);
+        let index = self.copy_index().map_err(GitError::Start)?;
+        if !self
+            .change(&["ls-files", "--unmerged"], Some(&index))?
+            .is_empty()
+        {
+            return Err(GitError::Conflict);
         }
-        let remove = ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch"];
-        self.change_files(&remove, &gone, Some(&index))?;
-        // A file that is ignored was added with that option before.
-        self.change_files(&["add", "--force"], &there, Some(&index))?;
-        if before.is_some() && !self.has_changes(&index)? {
+        // The other files are in the copy as they are in the last commit.
+        let staged = self.differences(base, &index)?;
+        let others = staged
+            .iter()
+            .filter(|entry| !chosen.contains(&entry.path[..]));
+        let mut entries: Vec<_> = others
+            .map(|entry| (&entry.path[..], &entry.old[..]))
+            .collect();
+        let nothing = format!("0 {}", "0".repeat(self.empty_tree.len()));
+        entries.extend(
+            gone.iter()
+                .map(|path| (path.as_bytes(), nothing.as_bytes())),
+        );
+        self.set_entries(&entries, Some(&index))?;
+        self.add(&there, &index)?;
+        let changes = self.differences(base, &index)?;
+        if changes.is_empty() {
             return Err(GitError::NoChanges);
         }
-        // The index has all files of that commit, so it would undo a newer one.
+
+        // The copy has all files of that commit, so it would undo a newer one.
+        self.must_be_finished()?;
         if self.head()? != before {
             return Err(GitError::Moved);
         }
+        // First the real index, as Warsha can be closed while a hook runs. If the commit is refused
+        // then, its files are staged, and nothing is lost.
+        let entries: Vec<_> = changes
+            .iter()
+            .map(|entry| (&entry.path[..], &entry.new[..]))
+            .collect();
+        self.set_entries_soon(&entries)?;
+        if let Err(error) = self.commit_index(&index, message, before.as_deref()) {
+            let was = |entry: &Entry| {
+                let staged = staged.iter().find(|staged| staged.path == entry.path);
+                staged.map_or_else(|| entry.old.clone(), |staged| staged.new.clone())
+            };
+            let was: Vec<_> = changes
+                .iter()
+                .map(|entry| (&entry.path[..], was(entry)))
+                .collect();
+            let entries: Vec<_> = was
+                .iter()
+                .map(|(path, entry)| (*path, &entry[..]))
+                .collect();
+            // The first error says more than one of this.
+            let _ = self.set_entries_soon(&entries);
+            return Err(error);
+        }
+
+        // A hook can add files, or change them.
+        let arguments = ["diff-tree", "-r", base, "HEAD"];
+        let by_hook = self
+            .change(&[&arguments[..], &RAW].concat(), None)
+            .and_then(|output| {
+                let committed = parse_entries(&output).ok_or_else(|| unreadable("diff-tree"))?;
+                let is_other = |entry: &&Entry| {
+                    !changes.contains(entry)
+                        && !staged.iter().any(|staged| {
+                            staged.path == entry.path && !chosen.contains(&entry.path[..])
+                        })
+                };
+                let entries = committed.iter().filter(is_other);
+                let entries: Vec<_> = entries
+                    .map(|entry| (&entry.path[..], &entry.new[..]))
+                    .collect();
+                self.set_entries_soon(&entries)
+            });
+        by_hook.map_err(|error| GitError::IndexIsOld {
+            message: error.to_string(),
+        })
+    }
+
+    fn commit_index(
+        &self,
+        index: &Temporary,
+        message: &str,
+        before: Option<&str>,
+    ) -> Result<(), GitError> {
         let message = format!("--message={message}");
         let arguments = ["commit", "--quiet", "--cleanup=whitespace", &message];
         let mut commit = plain_git(&self.root);
@@ -88,38 +172,44 @@ impl Repository {
         commit.args(["-c", "maintenance.auto=false"]);
         commit.env("GIT_INDEX_FILE", &index.path).args(arguments);
         match execute(&mut commit, &[0], &arguments, COMMIT, &Cancel::default()) {
-            // A hook left a program running. Whether Git did its part can be seen.
-            Err(GitError::Incomplete { .. }) if self.head()? != before => {}
-            result => {
-                result?;
+            // A hook left a program running, or needs too long after the commit. Whether Git did
+            // its part can be seen.
+            Err(GitError::Incomplete { .. } | GitError::TimedOut { .. })
+                if self.head()?.as_deref() != before =>
+            {
+                Ok(())
             }
-        }
-        // Another Git command, such as one of an agent, can hold the index for a moment.
-        let committed = [gone, there].concat();
-        let mut tries = 0;
-        loop {
-            match self.change_files(&["reset", "--quiet"], &committed, None) {
-                Ok(()) => return Ok(()),
-                Err(_) if tries < 20 => {
-                    tries += 1;
-                    thread::sleep(Duration::from_millis(150));
-                }
-                Err(error) => {
-                    return Err(GitError::IndexIsOld {
-                        message: error.to_string(),
-                    });
-                }
-            }
+            result => result.map(|_| ()),
         }
     }
 
-    /// Runs Git for these files, whose names are no patterns.
-    fn change_files(
-        &self,
-        arguments: &[&str],
-        paths: &[&str],
-        index: Option<&Temporary>,
-    ) -> Result<(), GitError> {
+    fn must_be_finished(&self) -> Result<(), GitError> {
+        let unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+        if (unfinished.iter()).any(|name| self.git_folder.join(name).exists()) {
+            return Err(GitError::Unfinished);
+        }
+        Ok(())
+    }
+
+    /// Git knows from the index which files it need not read again, and for that also looks at the
+    /// time of the index itself.
+    fn copy_index(&self) -> io::Result<Temporary> {
+        let copy = self.temporary("index");
+        let index = self.git_folder.join("index");
+        let time = match fs::metadata(&index) {
+            Ok(data) => data.modified()?,
+            // Before the first `git add`.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(copy),
+            Err(error) => return Err(error),
+        };
+        fs::copy(&index, &copy.path)?;
+        let file = fs::File::options().write(true).open(&copy.path)?;
+        file.set_modified(time)?;
+        Ok(copy)
+    }
+
+    /// Takes these files from the disk. Their names are no patterns.
+    fn add(&self, paths: &[&str], index: &Temporary) -> Result<(), GitError> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -128,48 +218,74 @@ impl Repository {
         let content: String = paths.iter().flat_map(|path| [path, "\0"]).collect();
         fs::write(&file.path, content).map_err(GitError::Start)?;
         let from = format!("--pathspec-from-file={}", file.path.display());
-        let arguments = [arguments, &[&from, "--pathspec-file-nul"]].concat();
-        self.change(&arguments, index).map(|_| ())
+        // A file that is ignored was added with `--force` before.
+        let arguments = ["add", "--force", &from, "--pathspec-file-nul"];
+        self.change(&arguments, Some(index)).map(|_| ())
     }
 
-    /// Runs Git, with an index of our own if one is given.
-    fn change(&self, arguments: &[&str], index: Option<&Temporary>) -> Result<Vec<u8>, GitError> {
-        self.change_allowing(&[0], arguments, index)
-            .map(|answer| answer.output)
+    /// What an index has otherwise than a commit.
+    fn differences(&self, base: &str, index: &Temporary) -> Result<Vec<Entry>, GitError> {
+        let arguments = [&["diff-index", "--cached", base][..], &RAW].concat();
+        let output = self.change(&arguments, Some(index))?;
+        parse_entries(&output).ok_or_else(|| unreadable("diff-index"))
     }
 
-    fn change_allowing(
+    /// Writes entries, as mode and name of the content, into an index, or takes them out.
+    fn set_entries(
         &self,
-        codes: &[i32],
-        arguments: &[&str],
+        entries: &[(&[u8], &[u8])],
         index: Option<&Temporary>,
-    ) -> Result<Answer, GitError> {
+    ) -> Result<(), GitError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let list = self.temporary("entries");
+        let lines = entries
+            .iter()
+            .flat_map(|(path, entry)| [entry, &b"\t"[..], path, &b"\0"[..]]);
+        let lines: Vec<u8> = lines.flatten().copied().collect();
+        fs::write(&list.path, lines).map_err(GitError::Start)?;
+        let input = fs::File::open(&list.path).map_err(GitError::Start)?;
+        let arguments = ["update-index", "-z", "--index-info"];
+        let mut git = self.command(&arguments, index);
+        let cancel = Cancel::default();
+        execute_with(&mut git, input.into(), &[0], &arguments, COMMIT, &cancel).map(|_| ())
+    }
+
+    /// Another Git command, such as one of an agent, can hold the real index for a moment.
+    fn set_entries_soon(&self, entries: &[(&[u8], &[u8])]) -> Result<(), GitError> {
+        let mut tries = 0;
+        loop {
+            match self.set_entries(entries, None) {
+                Err(GitError::Failed { .. }) if tries < 20 => {
+                    tries += 1;
+                    thread::sleep(Duration::from_millis(150));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn command(&self, arguments: &[&str], index: Option<&Temporary>) -> Command {
         let mut git = git(&self.root);
         if let Some(index) = index {
             git.env("GIT_INDEX_FILE", &index.path);
         }
         git.args(arguments);
-        execute(&mut git, codes, arguments, COMMIT, &Cancel::default())
+        git
+    }
+
+    fn change(&self, arguments: &[&str], index: Option<&Temporary>) -> Result<Vec<u8>, GitError> {
+        let mut git = self.command(arguments, index);
+        execute(&mut git, &[0], arguments, COMMIT, &Cancel::default()).map(|answer| answer.output)
     }
 
     fn head(&self) -> Result<Option<String>, GitError> {
         let arguments = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
-        let answer = self.change_allowing(&[0, 1], &arguments, None)?;
+        let mut git = self.command(&arguments, None);
+        let answer = execute(&mut git, &[0, 1], &arguments, LOCAL, &Cancel::default())?;
         let head = text(&answer.output).trim().to_owned();
         Ok(Some(head).filter(|head| !head.is_empty()))
-    }
-
-    fn has_changes(&self, index: &Temporary) -> Result<bool, GitError> {
-        let arguments = [
-            "diff-index",
-            "--cached",
-            "--raw",
-            "--no-ext-diff",
-            "--ignore-submodules=none",
-            "HEAD",
-            "--",
-        ];
-        Ok(!self.change(&arguments, Some(index))?.is_empty())
     }
 
     fn temporary(&self, what: &str) -> Temporary {
@@ -182,11 +298,47 @@ impl Repository {
     }
 }
 
+const RAW: [&str; 6] = [
+    "--raw",
+    "--no-abbrev",
+    "-z",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--",
+];
+
+/// A file in two versions, each as mode and name of the content. Mode 0 stands for no file.
+#[derive(Debug, PartialEq, Eq)]
+struct Entry {
+    path: Vec<u8>,
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
+
+/// `:<mode> <mode> <content> <content> <kind>`, and the path as the next part.
+fn parse_entries(output: &[u8]) -> Option<Vec<Entry>> {
+    let mut parts = output.split(|byte| *byte == 0);
+    let mut entries = Vec::new();
+    while let Some(line) = parts.next().filter(|line| !line.is_empty()) {
+        let mut words = line.strip_prefix(b":")?.split(|byte| *byte == b' ');
+        let mut word = || words.next();
+        let (old, new, old_content, new_content) = (word()?, word()?, word()?, word()?);
+        entries.push(Entry {
+            path: parts.next()?.to_vec(),
+            old: [old, old_content].join(&b' '),
+            new: [new, new_content].join(&b' '),
+        });
+    }
+    Some(entries)
+}
+
 /// Whether the commit takes the file away. The user can have taken it out of the repository and
 /// kept it on the disk.
-fn is_gone(file: &File) -> bool {
+fn is_gone(file: &File, on_disk: &Path) -> bool {
     let deleted = Some(Change::Deleted);
-    file.unstaged == deleted || (file.staged == deleted && file.unstaged.is_none())
+    // It can be back since the status was read.
+    let is_there = || on_disk.symlink_metadata().is_ok_and(|data| !data.is_dir());
+    (file.unstaged == deleted && !is_there()) || (file.staged == deleted && file.unstaged.is_none())
 }
 
 /// The name that a renamed file had. The original of a copy did not change.
