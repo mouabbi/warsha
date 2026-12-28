@@ -18,6 +18,7 @@ pub fn run() {
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            crate::workbench::messages::init(cx);
             config::init(cx);
             open::init(first.is_none(), cx);
             ui::init(cx);

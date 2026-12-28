@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When Warsha is not in front, Windows tells you that a terminal waits, is done or has failed, and the
+  taskbar button flashes. A click on the message goes to the terminal.
 - The bell at the top, or Ctrl+Shift+A, shows the terminals that wait for you, are done or have
   failed, the oldest first. "Mark all as seen" removes their marks.
 - The sidebar and the header show what the program in a terminal is doing: working, waiting for you,
