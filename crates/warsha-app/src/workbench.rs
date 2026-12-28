@@ -77,6 +77,8 @@ pub struct Workbench {
     has_themes: bool,
     themes_focus: FocusHandle,
     palette: Option<Palette>,
+    /// "Close terminal" was chosen with Enter, which is still down.
+    closes_on_release: bool,
     /// Where a terminal that is being dragged would go.
     target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
@@ -114,6 +116,7 @@ impl Workbench {
             has_themes: false,
             themes_focus: cx.focus_handle(),
             palette: None,
+            closes_on_release: false,
             target: None,
             area: Rect::new(0.0, 0.0),
             is_asking: false,
@@ -484,7 +487,8 @@ impl Render for Workbench {
             .bg(colors.canvas)
             .text_color(colors.text)
             .text_size(px(13.0))
-            .capture_key_down(cx.listener(Self::cancel_drag))
+            .capture_key_down(cx.listener(Self::key_down))
+            .capture_key_up(cx.listener(Self::key_up))
             // What a drag before left behind is not for the next one.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.target = None))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {

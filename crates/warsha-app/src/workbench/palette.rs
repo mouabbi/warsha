@@ -3,8 +3,8 @@
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, Focusable, MouseButton, Role, ScrollHandle, SharedString,
-    Subscription, Window, div, px,
+    AnyElement, Context, Div, Entity, Focusable, KeyUpEvent, MouseButton, Role, ScrollHandle,
+    SharedString, Subscription, Window, div, px,
 };
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
@@ -103,7 +103,7 @@ impl Workbench {
                         cx.notify();
                     }
                 }
-                InputEvent::PressEnter { .. } => this.choose(window, cx),
+                InputEvent::PressEnter { .. } => this.choose(true, window, cx),
                 InputEvent::Focus | InputEvent::Blur => {}
             },
         );
@@ -163,7 +163,7 @@ impl Workbench {
         self.back_to_terminal(window, cx);
     }
 
-    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, with_key: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(palette) = &self.palette else {
             return;
         };
@@ -174,6 +174,8 @@ impl Workbench {
         };
         self.close_palette(window, cx);
         match does {
+            // It asks. Enter that is still down would answer.
+            Does::Command(Command::CloseTerminal) if with_key => self.closes_on_release = true,
             Does::Command(command) => self.run(command, window, cx),
             // Unknown when it has closed meanwhile.
             Does::Terminal(pane) => self.focus(pane, window, cx),
@@ -181,6 +183,18 @@ impl Workbench {
         }
         // It can be another terminal now.
         self.skip_held_key(cx);
+    }
+
+    /// Enter that chose "Close terminal" is up again.
+    pub(super) fn key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "enter" && std::mem::take(&mut self.closes_on_release) {
+            self.run(Command::CloseTerminal, window, cx);
+        }
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -208,7 +222,7 @@ impl Workbench {
                         if let Some(palette) = &mut this.palette {
                             palette.chosen = place;
                         }
-                        this.choose(window, cx);
+                        this.choose(false, window, cx);
                     }))
                     .into_any_element()
             })

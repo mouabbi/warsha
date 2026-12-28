@@ -135,12 +135,14 @@ impl Workbench {
     }
 
     /// Escape ends a drag, and does not go to the program.
-    pub(super) fn cancel_drag(
+    pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The window did not see Enter go up. Any later one must not close a terminal.
+        self.closes_on_release &= event.is_held;
         if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
             self.target = None;
             self.skip_held_key(cx);
