@@ -13,10 +13,19 @@ use crate::workspace::Window;
 pub struct Space {
     /// Part of its name. It never changes.
     pub number: u64,
+    /// Given by the user.
+    pub name: Option<String>,
     pub layout: Layout,
     /// The terminal that has the focus while the workspace is shown. Always in the layout, and
     /// never hidden by another one that is zoomed.
     pub active: PaneId,
+}
+
+impl Space {
+    pub fn title(&self) -> String {
+        let usual = || format!("Workspace {}", self.number);
+        self.name.clone().unwrap_or_else(usual)
+    }
 }
 
 /// What to do after a pane closed.
@@ -94,6 +103,7 @@ impl Spaces {
             }
             spaces.list.push(Space {
                 number,
+                name: workspace.name.as_deref().and_then(clean_name),
                 layout: workspace.layout.clone(),
                 active,
             });
@@ -118,6 +128,7 @@ impl Spaces {
             let known = old.iter().position(|w| w.number == Some(space.number));
             let mut workspace = known.map(|at| old.swap_remove(at)).unwrap_or_default();
             workspace.number = Some(space.number);
+            workspace.name = space.name.clone();
             workspace.layout = space.layout.clone();
             workspace.focus = Some(space.active);
             workspace.panes = (space.layout.panes().into_iter())
@@ -147,6 +158,14 @@ impl Spaces {
         self.shown().map(|space| space.active)
     }
 
+    /// Gives a workspace a name. Without one, or with its usual one, it has the usual one again.
+    pub fn rename(&mut self, number: u64, name: &str) {
+        if let Some(space) = self.list.iter_mut().find(|space| space.number == number) {
+            space.name = None;
+            space.name = clean_name(name).filter(|name| *name != space.title());
+        }
+    }
+
     /// Adds a workspace with one pane, and shows it.
     pub fn add(&mut self) -> PaneId {
         let pane = self.new_pane();
@@ -158,6 +177,7 @@ impl Spaces {
     fn push(&mut self, pane: PaneId) {
         self.list.push(Space {
             number: self.next_space,
+            name: None,
             layout: Layout::new(pane),
             active: pane,
         });
@@ -343,6 +363,24 @@ impl Spaces {
         self.next_pane += 1;
         pane
     }
+}
+
+/// Room for some words. The sidebar shows less.
+const LONGEST_NAME: usize = 80;
+
+fn clean_name(name: &str) -> Option<String> {
+    // Without what turns the direction of the text around it.
+    let is_right = |c: &char| {
+        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let name: String = name
+        .trim()
+        .chars()
+        .filter(is_right)
+        .take(LONGEST_NAME)
+        .collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Whether a file can say this number of a workspace. There is always room for more above it.

@@ -5,6 +5,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     NewWorkspace,
+    RenameWorkspace,
     SplitRight,
     SplitBelow,
     CloseTerminal,
@@ -23,8 +24,9 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::NewWorkspace,
+        Self::RenameWorkspace,
         Self::SplitRight,
         Self::SplitBelow,
         Self::CloseTerminal,
@@ -45,6 +47,7 @@ impl Command {
     pub fn title(self) -> &'static str {
         match self {
             Self::NewWorkspace => "New workspace",
+            Self::RenameWorkspace => "Rename this workspace",
             Self::SplitRight => "Split right",
             Self::SplitBelow => "Split below",
             Self::CloseTerminal => "Close terminal",
@@ -67,6 +70,7 @@ impl Command {
     pub fn keys(self) -> &'static str {
         match self {
             Self::NewWorkspace => "ctrl-shift-t",
+            Self::RenameWorkspace => "ctrl-shift-u",
             Self::SplitRight => "ctrl-shift-d",
             Self::SplitBelow => "ctrl-shift-s",
             Self::CloseTerminal => "ctrl-shift-w",

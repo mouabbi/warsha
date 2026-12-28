@@ -163,14 +163,39 @@ fn values_of_a_later_version_stay_with_their_pane() {
     let mut spaces = two_workspaces();
     let mut window = Window::default();
     spaces.keep_in(&mut window, |_| None);
-    window.workspaces[0].name = Some("api".into());
+    window.workspaces[0]
+        .other
+        .insert("color".into(), "red".into());
     let pane = window.workspaces[1].panes.get_mut(&PaneId(3)).unwrap();
     pane.other.insert("session".into(), "x".into());
     assert!(spaces.dock(PaneId(3), PaneId(1), DropZone::Edge(Side::Top), area()));
     assert!(spaces.keep_in(&mut window, |_| None));
     assert_eq!(window.workspaces.len(), 1);
-    assert_eq!(window.workspaces[0].name.as_deref(), Some("api"));
+    assert_eq!(window.workspaces[0].other["color"], "red");
     assert_eq!(window.workspaces[0].panes[&PaneId(3)].other["session"], "x");
+}
+
+#[test]
+fn names_stay_until_they_are_empty() {
+    let mut spaces = two_workspaces();
+    let title = |spaces: &Spaces| spaces.list()[1].title();
+    assert_eq!(title(&spaces), "Workspace 2");
+    spaces.rename(2, "  web \u{202e}site\n ");
+    spaces.rename(9, "nobody");
+    assert_eq!(title(&spaces), "web site");
+    let mut window = Window::default();
+    assert!(spaces.keep_in(&mut window, |_| None));
+    let mut again = Spaces::open(&window, PaneId(4));
+    assert_eq!(title(&again), "web site");
+    again.rename(2, " ");
+    assert_eq!(title(&again), "Workspace 2");
+    assert!(again.keep_in(&mut window, |_| None));
+    assert_eq!(window.workspaces[1].name, None);
+    // The usual name is none, so it is not saved.
+    again.rename(2, "Workspace 2");
+    assert_eq!(again.list()[1].name, None);
+    again.rename(2, &"é".repeat(500));
+    assert_eq!(title(&again).chars().count(), 80);
 }
 
 #[test]

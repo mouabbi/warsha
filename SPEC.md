@@ -277,6 +277,7 @@ Menus 0.12 s, sidebar and focus mode 0.16 s, pane buttons 0.12 s. No motion when
 | Action | Govi | Warsha |
 |---|---|---|
 | New workspace | Cmd+T | Ctrl+Shift+T |
+| Rename workspace | None | Ctrl+Shift+U |
 | New window | Cmd+N | Ctrl+Shift+N |
 | Close terminal | Cmd+W | Ctrl+Shift+W |
 | Split right | Cmd+D | Ctrl+Shift+D |

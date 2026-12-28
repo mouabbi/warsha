@@ -40,12 +40,20 @@ $process = Start-Warsha
 Send 'cd C:\Windows~' 2
 Send '^+d' 5
 Send '^+t' 5
+# Typing replaces the name, and Enter goes back to the terminal.
+Send '^+u' 1
+Send 'web~' 2
+$named = Join-Path $here 'named.txt'
+Remove-Item $named -ErrorAction Ignore
+Send "Set-Content '$named' back~" 3
 $first = Get-Shells $process
 Stop-Process -Id $process.Id -Force
 $process.WaitForExit()
 $saved = (Get-Content $file -Raw | ConvertFrom-Json).windows[0]
 $folder = $saved.workspaces[0].panes.'1'.folder
 Write-Output "Before: $first shells, $($saved.workspaces.Count) workspaces, folder '$folder'."
+if ($saved.workspaces[1].name -cne 'web') { throw "The workspace has the name '$($saved.workspaces[1].name)'." }
+if ((Get-Content $named -ErrorAction Ignore) -cne 'back') { throw 'The keys did not go back to the terminal after the name.' }
 if ($first -ne 3) { throw "There were $first shells." }
 if ($saved.workspaces.Count -ne 2 -or $folder -cne 'C:\Windows') { throw 'The file does not hold what was open.' }
 
@@ -81,5 +89,5 @@ Save-Picture 'screenshot-folders.png'
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force
-Remove-Item "$file*", $where
+Remove-Item "$file*", $where, $named
 Write-Output 'Everything came back.'
