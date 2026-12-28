@@ -20,7 +20,30 @@ const PROMPT: &str = concat!(
 
 /// Arguments for PowerShell 5 and 7.
 pub fn powershell() -> Vec<String> {
-    ["-NoLogo", "-NoExit", "-Command", PROMPT]
-        .map(Into::into)
-        .into()
+    with_script(PROMPT.to_owned())
+}
+
+/// The same, and it runs this program first. When the program ends, the shell is still there.
+pub fn powershell_with(program: &str) -> Vec<String> {
+    with_script(format!("{PROMPT}; & {}", quote(program)))
+}
+
+fn with_script(script: String) -> Vec<String> {
+    let mut arguments = ["-NoLogo", "-NoExit", "-Command"]
+        .map(String::from)
+        .to_vec();
+    arguments.push(script);
+    arguments
+}
+
+/// A text that PowerShell takes as it is. Curly quotes end a text there too.
+fn quote(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted + "'"
 }

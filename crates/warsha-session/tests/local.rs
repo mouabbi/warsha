@@ -383,3 +383,24 @@ fn powershell_reports_its_folder_and_keeps_the_prompt() {
     terminal.read_until(|terminal| terminal.ended.is_some());
     assert_eq!(terminal.ended, Some(Some(3)));
 }
+
+#[test]
+fn powershell_starts_a_program_and_stays() {
+    // Quotes, spaces and signs of PowerShell in the path are only a path.
+    let folder = std::env::temp_dir().join(format!("it's $a \u{2019} `b; {}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let file = folder.join("agent.cmd");
+    std::fs::write(&file, "@echo agent %cd%\r\n").expect("a file");
+    let mut arguments = shells::powershell_with(file.to_str().expect("a path"));
+    arguments.insert(0, "-NoProfile".into());
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let mut start = program("powershell.exe", &arguments);
+    start.folder = Some("C:\\Windows".into());
+    let mut terminal = Terminal::start(&start);
+    terminal.read_until(|terminal| terminal.seen.contains("agent C:\\Windows"));
+    terminal.read_until(|terminal| terminal.seen.contains("PS C:\\Windows>"));
+    terminal.send("exit 4\r");
+    terminal.read_until(|terminal| terminal.ended.is_some());
+    assert_eq!(terminal.ended, Some(Some(4)));
+    std::fs::remove_dir_all(&folder).expect("removed");
+}

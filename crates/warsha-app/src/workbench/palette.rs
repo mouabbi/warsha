@@ -1,6 +1,8 @@
 //! The command palette: one search for every action, terminal and theme. The search for terminals
 //! and the menu of what waits for the user are the same with fewer rows.
 
+use std::path::PathBuf;
+
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
@@ -9,6 +11,7 @@ use gpui_kit::{
     SharedString, Subscription, Window, div, px, relative,
 };
 use warsha_core::activity::State;
+use warsha_core::agents::AGENTS;
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
@@ -32,6 +35,8 @@ pub enum Shows {
     Terminals,
     /// Terminals that wait for the user, the longest first.
     Waiting,
+    /// What the `+` button offers.
+    New,
 }
 
 impl Shows {
@@ -40,6 +45,7 @@ impl Shows {
             Self::Everything => "Command palette",
             Self::Terminals => "Search for terminals",
             Self::Waiting => "Notifications",
+            Self::New => "Start something new",
         }
     }
 
@@ -48,6 +54,7 @@ impl Shows {
             Self::Everything => "Search commands, terminals and themes",
             Self::Terminals => "Search terminals by title, folder or workspace",
             Self::Waiting => "Search terminals that wait for you",
+            Self::New => "Search what to start",
         }
     }
 }
@@ -87,11 +94,14 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Does {
     Command(Command),
     Terminal(PaneId),
     Theme(&'static Theme),
+    Start(PathBuf),
+    /// Opens the page that tells how to install an agent.
+    SetUp(&'static str),
 }
 
 impl AsRef<str> for Entry {
@@ -149,11 +159,9 @@ impl Workbench {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        let entries = match shows {
-            Shows::Everything => self.entries(cx),
-            Shows::Terminals => self.terminal_entries(cx),
-            Shows::Waiting => self.waiting_entries(cx),
-        };
+        // A new agent is in the list a moment later.
+        Self::look_for_agents(cx);
+        let entries = self.entries_of(shows, cx);
         self.palette = Some(Palette {
             shows,
             input,
@@ -166,19 +174,76 @@ impl Workbench {
         cx.notify();
     }
 
+    fn entries_of(&self, shows: Shows, cx: &Context<Self>) -> Vec<Entry> {
+        match shows {
+            Shows::Everything => self.entries(cx),
+            Shows::Terminals => self.terminal_entries(cx),
+            Shows::Waiting => self.waiting_entries(cx),
+            Shows::New => {
+                let new = [
+                    Command::NewWorkspace,
+                    Command::SplitRight,
+                    Command::SplitBelow,
+                ];
+                let new = new.map(command_entry).into_iter();
+                new.chain(self.agent_entries()).collect()
+            }
+        }
+    }
+
+    /// Those that are here first, then help for the others.
+    fn agent_entries(&self) -> impl Iterator<Item = Entry> {
+        let here = self.agents.iter().map(|(agent, file)| {
+            let does = Does::Start(file.clone());
+            Entry::new(format!("Start {}", agent.name), "In this folder", does)
+        });
+        let missing = AGENTS
+            .iter()
+            .filter(|agent| self.agents.iter().all(|(other, _)| other != agent))
+            .map(|agent| {
+                let does = Does::SetUp(agent.setup);
+                Entry::new(format!("Set up {}", agent.name), "Opens its web page", does)
+            });
+        here.chain(missing)
+    }
+
+    /// The agents on this PC are known now.
+    pub(super) fn renew_palette(&mut self, cx: &mut Context<Self>) {
+        let Some(shows) = self.palette.as_ref().map(|palette| palette.shows) else {
+            return;
+        };
+        if !matches!(shows, Shows::Everything | Shows::New) {
+            return;
+        }
+        let entries = self.entries_of(shows, cx);
+        if let Some(palette) = &mut self.palette {
+            // The user may be on the way to a row already.
+            let chosen = palette.found.get(palette.chosen);
+            let chosen = chosen.map(|entry| palette.entries[*entry].label.clone());
+            palette.entries = entries;
+            let typed = palette.input.read(cx).value();
+            palette.type_text(&typed);
+            let place = palette
+                .found
+                .iter()
+                .position(|entry| Some(&palette.entries[*entry].label) == chosen.as_ref());
+            palette.chosen = place.unwrap_or(0);
+            palette.scroll.scroll_to_item(palette.chosen);
+            cx.notify();
+        }
+    }
+
     fn entries(&self, cx: &Context<Self>) -> Vec<Entry> {
         let commands = Command::ALL.into_iter();
         let commands = commands
             .filter(|command| *command != Command::Palette)
-            .map(|command| {
-                let does = Does::Command(command);
-                Entry::new(command.title(), command.shown_keys(), does)
-            });
+            .map(command_entry);
         let themes = theme::all().iter().map(|theme| {
             let note = if theme.dark { "Dark" } else { "Light" };
             Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
         });
         let terminals = self.terminal_entries(cx);
+        let commands = commands.chain(self.agent_entries());
         commands.chain(terminals).chain(themes).collect()
     }
 
@@ -261,7 +326,7 @@ impl Workbench {
         };
         let entry = palette.found.get(palette.chosen);
         // Without a result, the palette stays open.
-        let Some(does) = entry.map(|entry| palette.entries[*entry].does) else {
+        let Some(does) = entry.map(|entry| palette.entries[*entry].does.clone()) else {
             return;
         };
         self.close_palette(window, cx);
@@ -278,6 +343,8 @@ impl Workbench {
             // Unknown when it has closed meanwhile.
             Does::Terminal(pane) => self.focus(pane, window, cx),
             Does::Theme(theme) => self.choose_theme(theme, cx),
+            Does::Start(file) => self.start_agent(&file, window, cx),
+            Does::SetUp(page) => cx.open_url(page),
         }
         // It can be another terminal now.
         self.skip_held_key(cx);
@@ -341,7 +408,7 @@ impl Workbench {
         let size = window.viewport_size();
         let most = size.width - px(2.0 * MARGIN);
         // The menu is below its button.
-        let (top, left, width) = if palette.shows == Shows::Waiting {
+        let (top, left, width) = if matches!(palette.shows, Shows::Waiting | Shows::New) {
             let width = most.min(px(380.0));
             (self.top(), size.width - px(MARGIN) - width, width)
         } else {
@@ -442,6 +509,11 @@ impl Workbench {
     }
 }
 
+fn command_entry(command: Command) -> Entry {
+    let does = Does::Command(command);
+    Entry::new(command.title(), command.shown_keys(), does)
+}
+
 fn ago(time: std::time::Duration) -> String {
     match time.as_secs() / 60 {
         0 => "now".to_owned(),
@@ -460,6 +532,8 @@ fn draw_row(
         Does::Command(_) => icon("chevron-right", 15.0, colors.muted),
         Does::Terminal(_) => icon("square-terminal", 15.0, colors.shell),
         Does::Theme(_) => icon("palette", 15.0, colors.folder),
+        Does::Start(_) => icon("play", 15.0, colors.accent),
+        Does::SetUp(_) => icon("external-link", 15.0, colors.muted),
     };
     div()
         .id(("palette row", place))
