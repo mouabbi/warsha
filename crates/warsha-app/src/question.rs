@@ -37,8 +37,12 @@ pub fn init(cx: &mut App) {
 
 impl Question {
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
         let key = event.keystroke.key.as_str();
+        // Alt+F4 and Alt+Space are for Windows.
+        if event.keystroke.modifiers.alt && matches!(key, "f4" | "space") {
+            return;
+        }
+        cx.stop_propagation();
         if matches!(key, "tab" | "left" | "right") {
             self.chosen = (self.chosen + 1) % self.answers.len().max(1);
             cx.notify();

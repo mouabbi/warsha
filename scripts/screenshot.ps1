@@ -94,6 +94,13 @@ $plain = Get-Shade $window
 Wait-Question $window $plain $true
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 Wait-Question $window $plain $false
+# The palette is open when the question comes, and Escape cancels. The focus must not stay in the palette.
+[System.Windows.Forms.SendKeys]::SendWait('^+p')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+Wait-Question $window $plain $true
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Wait-Question $window $plain $false
 $place = (Join-Path (Get-Location) $back)
 [System.Windows.Forms.SendKeys]::SendWait("Set-Content '$place' again~")
 Start-Sleep -Seconds 3

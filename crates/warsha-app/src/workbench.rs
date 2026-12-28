@@ -317,7 +317,9 @@ impl Workbench {
             return true;
         }
         // A window that is minimized would hide the question.
-        window.activate_window();
+        if !window.is_window_active() {
+            window.activate_window();
+        }
         if window.has_active_prompt() {
             return false;
         }
@@ -334,9 +336,14 @@ impl Workbench {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if matches!(answer.await, Ok(0)) {
-                let _ = this.update_in(cx, |_, window, _| window.remove_window());
-            }
+            let is_yes = matches!(answer.await, Ok(0));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if is_yes {
+                    window.remove_window();
+                } else {
+                    this.back_to_terminal(window, cx);
+                }
+            });
         })
         .detach();
         false
@@ -385,13 +392,14 @@ impl Workbench {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if matches!(answer.await, Ok(0)) {
-                let _ = this.update_in(cx, |this, window, cx| {
+            let is_yes = matches!(answer.await, Ok(0));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if is_yes {
                     this.close_all(&panes, window, cx);
-                    // Enter can still be down.
-                    this.skip_held_key(cx);
-                });
-            }
+                }
+                // The panel that had the focus before can be gone.
+                this.back_to_terminal(window, cx);
+            });
         })
         .detach();
     }
@@ -423,7 +431,9 @@ impl Workbench {
 
     /// Shows the workspace of this terminal too.
     fn focus(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.spaces.focus(pane)
+        // The keys belong to the question until it has its answer.
+        if !window.has_active_prompt()
+            && self.spaces.focus(pane)
             && let Some(terminal) = self.terminals.get(&pane)
         {
             let focus = terminal.read(cx).focus_handle(cx);
