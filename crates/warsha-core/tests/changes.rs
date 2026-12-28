@@ -54,3 +54,30 @@ fn a_path_has_a_name_and_a_folder() {
     assert_eq!(parts("other/inner/"), "inner/|other");
     assert_eq!(parts(""), "|");
 }
+
+#[test]
+fn no_sign_that_unicode_ignores_is_hidden_after_a_letter() {
+    // Default_Ignorable_Code_Point in DerivedCoreProperties.txt.
+    let ranges = [
+        '\u{ad}'..='\u{ad}',
+        '\u{34f}'..='\u{34f}',
+        '\u{61c}'..='\u{61c}',
+        '\u{115f}'..='\u{1160}',
+        '\u{17b4}'..='\u{17b5}',
+        '\u{180b}'..='\u{180f}',
+        '\u{200b}'..='\u{200f}',
+        '\u{202a}'..='\u{202e}',
+        '\u{2060}'..='\u{206f}',
+        '\u{3164}'..='\u{3164}',
+        '\u{fe00}'..='\u{fe0f}',
+        '\u{feff}'..='\u{feff}',
+        '\u{ffa0}'..='\u{ffa0}',
+        '\u{fff0}'..='\u{fff8}',
+        '\u{1bca0}'..='\u{1bca3}',
+        '\u{1d173}'..='\u{1d17a}',
+        '\u{e0000}'..='\u{e0fff}',
+    ];
+    for c in ranges.into_iter().flatten() {
+        assert_eq!(shown_line(&format!("a{c}")), "a\u{fffd}", "{c:?}");
+    }
+}
