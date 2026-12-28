@@ -301,8 +301,16 @@ impl Workbench {
         if let Some(new) = self.spaces.split(pane, side, self.area) {
             // Beside a terminal, one works on the same thing.
             let folder = self.folder(pane, cx);
-            self.start(new, folder, None, self.program.clone(), window, cx);
+            let shell = self.shell(pane, cx);
+            self.start(new, folder, shell, self.program.clone(), window, cx);
         }
+    }
+
+    /// `None` is the usual one.
+    fn shell(&self, pane: PaneId, cx: &Context<Self>) -> Option<Wanted> {
+        let name = self.terminals.get(&pane)?.read(cx).to_keep().shell?;
+        let known = self.shells.iter().find(|shell| shell.name == name);
+        Some(known.map_or(Wanted::Named(name), |shell| Wanted::Known(shell.clone())))
     }
 
     fn folder(&self, pane: PaneId, cx: &Context<Self>) -> Option<String> {
