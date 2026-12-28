@@ -10,6 +10,7 @@ Add-Type -Namespace Restore -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 '@
@@ -119,9 +120,19 @@ Remove-Item $named -ErrorAction Ignore
 Send "Set-Content '$named' `$PID~" 3
 Send '%{LEFT}' 1
 Send "Add-Content '$named' `$PID~" 3
+# Back to the second one, and forward again.
+Send '^+o' 1
+Send "Add-Content '$named' `$PID~" 3
+Send '^+i' 1
+Send "Add-Content '$named' `$PID~" 3
 $both = @(Get-Content $named -ErrorAction Ignore)
+$null = [Restore.Native]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 40, 40, 480, 400, 0x4)
+Start-Sleep -Seconds 2
+Save-Picture 'screenshot-small.png'
 if ([int]$heights[1] -le [int]$heights[0] -or $heights[2] -ne $heights[0]) { throw "The heights were '$heights'." }
-if ($both.Count -ne 2 -or $both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
+if ($both.Count -ne 4) { throw "The four numbers were '$both'." }
+if ($both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
+if ($both[2] -ne $both[0] -or $both[3] -ne $both[1]) { throw "Back and forward went to '$both'." }
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force
