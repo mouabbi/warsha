@@ -21,6 +21,7 @@ pub struct Colors {
     pub accent: Hsla,
     /// The colour of a terminal in lists and headers.
     pub shell: Hsla,
+    pub folder: Hsla,
 }
 
 impl Global for Colors {}
@@ -47,6 +48,7 @@ pub fn init(cx: &mut App) {
         line: hsla(chrome.separator),
         accent: hsla(chrome.accent(theme)),
         shell: hsla(theme.palette[2]),
+        folder: hsla(theme.palette[5]),
     };
     cx.set_global(colors);
     let mode = if chrome.dark {
@@ -68,7 +70,20 @@ fn hsla(color: Rgb) -> Hsla {
     rgb(color.value()).into()
 }
 
-gpui_kit::assets::icon_assets!(Icons, [Columns2, Maximize2, Minimize2, Minus, Rows2, X]);
+gpui_kit::assets::icon_assets!(
+    Icons,
+    [
+        Columns2,
+        Maximize2,
+        Minimize2,
+        Minus,
+        PanelLeft,
+        Plus,
+        Rows2,
+        SquareTerminal,
+        X
+    ]
+);
 
 /// Our icons, and those of the component library.
 pub struct Assets;

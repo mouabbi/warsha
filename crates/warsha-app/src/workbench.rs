@@ -1,4 +1,6 @@
-//! The inside of the window: the top bar, and the terminals side by side below it.
+//! The inside of the window: the top bar, the sidebar, and the terminals side by side.
+
+mod sidebar;
 
 use std::collections::HashMap;
 
@@ -9,7 +11,9 @@ use gpui_kit::{
     rgb,
 };
 use warsha_core::APP_NAME;
-use warsha_core::layout::{Axis, Divider, DividerId, Layout, MIN_PANE, PaneId, Rect, Side};
+use warsha_core::layout::{
+    Axis, Divider, DividerId, Layout, MAX_PANES, MIN_PANE, PaneId, Rect, Side,
+};
 use warsha_session::local::Program;
 
 use crate::terminal::Terminal;
@@ -24,6 +28,8 @@ const CONTEXT: &str = "Workbench";
 gpui_kit::actions!(
     warsha,
     [
+        NewWorkspace,
+        ToggleSidebar,
         SplitRight,
         SplitBelow,
         CloseTerminal,
@@ -38,6 +44,8 @@ gpui_kit::actions!(
 pub fn init(cx: &mut App) {
     let on = Some(CONTEXT);
     cx.bind_keys([
+        KeyBinding::new("ctrl-shift-t", NewWorkspace, on),
+        KeyBinding::new("ctrl-shift-l", ToggleSidebar, on),
         KeyBinding::new("ctrl-shift-d", SplitRight, on),
         KeyBinding::new("ctrl-shift-s", SplitBelow, on),
         KeyBinding::new("ctrl-shift-w", CloseTerminal, on),
@@ -49,13 +57,28 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// A layout of terminals. The sidebar shows it as one group.
+struct Space {
+    /// Part of its name. It never changes.
+    number: u64,
+    layout: Layout,
+    /// The terminal that has the focus while the workspace is shown.
+    active: PaneId,
+}
+
 pub struct Workbench {
     /// What a new terminal runs.
     program: Program,
-    layout: Layout,
+    /// Never empty while the window is open.
+    spaces: Vec<Space>,
+    /// The place in `spaces` of the one shown.
+    current: usize,
     terminals: HashMap<PaneId, Entity<Terminal>>,
-    active: PaneId,
+    /// The next number for a pane, and for a workspace.
     next: u64,
+    next_space: u64,
+    has_sidebar: bool,
+    sidebar_width: f32,
     /// The size of the place for the terminals in the last picture.
     area: Rect,
 }
@@ -72,16 +95,60 @@ impl Workbench {
         let terminal = cx.new(|cx| Terminal::new(first, window, cx));
         Self {
             program,
-            layout: Layout::new(active),
+            spaces: vec![Space {
+                number: 1,
+                layout: Layout::new(active),
+                active,
+            }],
+            current: 0,
             terminals: HashMap::from([(active, terminal)]),
-            active,
             next: 2,
+            next_space: 2,
+            has_sidebar: true,
+            sidebar_width: sidebar::WIDTH,
             area: Rect::new(0.0, 0.0),
         }
     }
 
+    fn space(&self) -> &Space {
+        &self.spaces[self.current]
+    }
+
+    fn space_of(&self, pane: PaneId) -> Option<usize> {
+        let mut spaces = self.spaces.iter();
+        spaces.position(|space| space.layout.contains(pane))
+    }
+
+    /// Starts a terminal, which takes the focus.
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) -> PaneId {
+        let pane = PaneId(self.next);
+        self.next += 1;
+        let program = self.program.clone();
+        let terminal = cx.new(|cx| Terminal::new(program, window, cx));
+        self.terminals.insert(pane, terminal);
+        cx.notify();
+        pane
+    }
+
+    fn new_workspace(&mut self, _: &NewWorkspace, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.start(window, cx);
+        self.spaces.push(Space {
+            number: self.next_space,
+            layout: Layout::new(active),
+            active,
+        });
+        self.next_space += 1;
+        self.current = self.spaces.len() - 1;
+    }
+
+    fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        self.has_sidebar = !self.has_sidebar;
+        cx.notify();
+    }
+
+    /// Only in the workspace shown.
     fn split(&mut self, pane: PaneId, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        let areas = self.layout.areas(self.area);
+        let areas = self.space().layout.areas(self.area);
         let room = areas.iter().find(|(p, _)| *p == pane).map(|(_, area)| {
             if side.axis() == Axis::Horizontal {
                 area.width()
@@ -89,20 +156,15 @@ impl Workbench {
                 area.height()
             }
         });
-        let new = PaneId(self.next);
         // Two parts that nobody can read are of no use.
-        if room.is_none_or(|room| room < 2.0 * MIN_PANE)
-            || self.layout.split(pane, new, side).is_err()
-        {
+        if room.is_none_or(|room| room < 2.0 * MIN_PANE) || areas.len() >= MAX_PANES {
             return;
         }
-        self.next += 1;
-        let program = self.program.clone();
-        // It takes the focus.
-        let terminal = cx.new(|cx| Terminal::new(program, window, cx));
-        self.terminals.insert(new, terminal);
-        self.active = new;
-        cx.notify();
+        let new = self.start(window, cx);
+        let space = &mut self.spaces[self.current];
+        if space.layout.split(pane, new, side).is_ok() {
+            space.active = new;
+        }
     }
 
     /// Asks first when a program would end.
@@ -130,44 +192,65 @@ impl Workbench {
     }
 
     fn close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(next) = self.layout.close(pane) else {
+        let Some(at) = self.space_of(pane) else {
             return;
         };
+        let was_shown = self.space().active;
+        let space = &mut self.spaces[at];
+        match space.layout.close(pane) {
+            Ok(Some(next)) if space.active == pane => space.active = next,
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                self.spaces.remove(at);
+                if self.current > at || self.current == self.spaces.len() {
+                    self.current = self.current.saturating_sub(1);
+                }
+            }
+            Err(_) => return,
+        }
         self.terminals.remove(&pane);
-        let Some(next) = next else {
+        if self.spaces.is_empty() {
             return window.remove_window();
-        };
-        if self.active == pane || !self.layout.contains(self.active) {
-            self.focus(next, window, cx);
+        }
+        if was_shown == pane {
+            self.focus(self.space().active, window, cx);
         }
         cx.notify();
     }
 
+    /// Shows the workspace of this terminal too.
     fn focus(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(terminal) = self.terminals.get(&pane) else {
+        let (Some(terminal), Some(at)) = (self.terminals.get(&pane), self.space_of(pane)) else {
             return;
         };
-        self.active = pane;
         let focus = terminal.read(cx).focus_handle(cx);
+        self.current = at;
+        let space = &mut self.spaces[at];
+        if let Some(zoomed) = space.layout.zoomed()
+            && zoomed != pane
+        {
+            // It would stay hidden.
+            let _ = space.layout.toggle_zoom(zoomed);
+        }
+        space.active = pane;
         window.focus(&focus, cx);
         cx.notify();
     }
 
     fn zoom(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout.toggle_zoom(pane).is_ok() {
+        let layout = &mut self.spaces[self.current].layout;
+        if layout.toggle_zoom(pane).is_ok() {
             self.focus(pane, window, cx);
         }
     }
 
     /// Without a terminal on that side, the key goes to the program.
     fn move_focus(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = self.layout.neighbour(self.active, side) else {
-            return cx.propagate();
-        };
-        if self.layout.zoomed().is_some() {
-            let _ = self.layout.toggle_zoom(self.active);
+        let space = self.space();
+        match space.layout.neighbour(space.active, side) {
+            Some(next) => self.focus(next, window, cx),
+            None => cx.propagate(),
         }
-        self.focus(next, window, cx);
     }
 
     fn drag_divider(
@@ -178,7 +261,8 @@ impl Workbench {
     ) {
         let id = *event.drag(cx);
         let place = event.event.position - event.bounds.origin;
-        let mut dividers = self.layout.dividers(self.area).into_iter();
+        let layout = &mut self.spaces[self.current].layout;
+        let mut dividers = layout.dividers(self.area).into_iter();
         let Some(divider) = dividers.find(|divider| divider.id == id) else {
             return;
         };
@@ -187,19 +271,19 @@ impl Workbench {
             Axis::Vertical => place.y,
         };
         let position = f64::from(f32::from(position));
-        if self.layout.drag_divider(id, position, self.area).is_ok() {
+        if layout.drag_divider(id, position, self.area).is_ok() {
             cx.notify();
         }
     }
 
     fn panes(&self, colors: Colors, cx: &mut Context<Self>) -> Div {
-        let panes: Vec<_> = self.layout.visible(self.area);
-        let is_split = self.layout.panes().len() > 1;
+        let panes: Vec<_> = self.space().layout.visible(self.area);
+        let is_split = self.space().layout.panes().len() > 1;
         let panes = panes
             .into_iter()
             .map(|(pane, area)| place(area).child(self.pane(pane, is_split, colors, cx)));
         let panes: Vec<_> = panes.collect();
-        let dividers = self.layout.dividers(self.area).into_iter();
+        let dividers = self.space().layout.dividers(self.area).into_iter();
         div()
             .relative()
             .size_full()
@@ -220,8 +304,8 @@ impl Workbench {
             return Empty.into_any_element();
         };
         let title = terminal.read(cx).title();
-        let is_active = pane == self.active;
-        let is_zoomed = self.layout.zoomed() == Some(pane);
+        let is_active = pane == self.space().active;
+        let is_zoomed = self.space().layout.zoomed() == Some(pane);
         let (zoom_icon, zoom_label) = if is_zoomed {
             ("minimize-2", "Show all terminals (Ctrl+Shift+Enter)")
         } else {
@@ -304,16 +388,24 @@ impl Render for Workbench {
         let colors = Colors::get(cx);
         let size = window.viewport_size();
         let length = |all: gpui_kit::Pixels, less: f32| f64::from((f32::from(all) - less).max(1.0));
+        let sidebar_width = sidebar::width(self.sidebar_width, size.width);
+        let beside = if self.has_sidebar {
+            sidebar_width + sidebar::GAP
+        } else {
+            0.0
+        };
         self.area = Rect::new(
-            length(size.width, 2.0 * MARGIN),
+            length(size.width, 2.0 * MARGIN + beside),
             length(size.height, TOP_BAR + MARGIN),
         );
         // A click can have moved the focus.
-        let focused = self.layout.panes().into_iter().find(|pane| {
+        let focused = self.space().layout.panes().into_iter().find(|pane| {
             let terminal = self.terminals.get(pane);
             terminal.is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window))
         });
-        self.active = focused.unwrap_or(self.active);
+        if let Some(focused) = focused {
+            self.spaces[self.current].active = focused;
+        }
         div()
             .key_context(CONTEXT)
             .size_full()
@@ -322,17 +414,19 @@ impl Render for Workbench {
             .bg(colors.canvas)
             .text_color(colors.text)
             .text_size(px(13.0))
+            .on_action(cx.listener(Self::new_workspace))
+            .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
-                this.split(this.active, Side::Right, window, cx);
+                this.split(this.space().active, Side::Right, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SplitBelow, window, cx| {
-                this.split(this.active, Side::Bottom, window, cx);
+                this.split(this.space().active, Side::Bottom, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTerminal, window, cx| {
-                this.ask_to_close(this.active, window, cx);
+                this.ask_to_close(this.space().active, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomPane, window, cx| {
-                this.zoom(this.active, window, cx);
+                this.zoom(this.space().active, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.move_focus(Side::Left, window, cx);
@@ -346,24 +440,36 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
                 this.move_focus(Side::Bottom, window, cx);
             }))
-            .child(self.top_bar(window, colors, cx))
+            .child(self.top_bar(sidebar_width, window, colors, cx))
             .child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_h_0()
                     .px(px(MARGIN))
                     .pb(px(MARGIN))
-                    .child(self.panes(colors, cx)),
+                    .on_drag_move(cx.listener(Self::drag_edge))
+                    .when(self.has_sidebar, |row| {
+                        row.child(self.sidebar(sidebar_width, colors, cx))
+                            .child(self.sidebar_edge(colors))
+                    })
+                    .child(self.panes(colors, cx).flex_1().min_w_0()),
             )
     }
 }
 
 impl Workbench {
-    fn top_bar(&self, window: &Window, colors: Colors, cx: &mut Context<Self>) -> Div {
+    fn top_bar(
+        &self,
+        sidebar_width: f32,
+        window: &Window,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let split = |side| {
             cx.listener(
                 move |this: &mut Self, _: &gpui_kit::ClickEvent, window, cx| {
-                    this.split(this.active, side, window, cx);
+                    this.split(this.space().active, side, window, cx);
                 },
             )
         };
@@ -387,13 +493,38 @@ impl Workbench {
                     .items_center()
                     .pl(px(12.0))
                     .pr(px(MARGIN))
-                    .child(window_buttons(window, colors))
                     .child(
+                        // Ends in line with the sidebar.
                         div()
-                            .pl(px(8.0))
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(APP_NAME),
+                            .flex()
+                            .items_center()
+                            .when(self.has_sidebar, |left| left.w(px(sidebar_width)))
+                            .child(window_buttons(window, colors))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .pl(px(8.0))
+                                    .pr(px(14.0))
+                                    .text_size(px(14.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(APP_NAME),
+                            )
+                            .child(
+                                button_group(colors).child(
+                                    icon_button(
+                                        "sidebar",
+                                        "panel-left",
+                                        28.0,
+                                        "Show or hide the sidebar (Ctrl+Shift+L)",
+                                        colors,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.toggle_sidebar(&ToggleSidebar, window, cx);
+                                        },
+                                    )),
+                                ),
+                            ),
                     )
                     .child(div().flex_1())
                     .child(
@@ -417,6 +548,20 @@ impl Workbench {
                                     colors,
                                 )
                                 .on_click(split(Side::Bottom)),
+                            )
+                            .child(
+                                icon_button(
+                                    "new workspace",
+                                    "plus",
+                                    28.0,
+                                    "New workspace (Ctrl+Shift+T)",
+                                    colors,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.new_workspace(&NewWorkspace, window, cx);
+                                    },
+                                )),
                             ),
                     ),
             )

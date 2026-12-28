@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Workspaces, and a sidebar that lists them with their terminals.
 - Several terminals side by side: split, close, zoom, drag the line between them, and move with
   Alt and the arrows. Each has a header with its title.
 - Window without the Windows title bar: round buttons at the left and our own top bar.
