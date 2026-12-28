@@ -239,6 +239,21 @@ fn a_program_can_replace_and_ask_for_colors() {
 }
 
 #[test]
+fn the_user_chooses_the_cursor_until_a_program_does() {
+    let mut engine = engine(20, 3);
+    let kind = |engine: &mut Engine| engine.frame().cursor.map(|cursor| cursor.kind);
+    engine.feed(b"\x1b]0;mine\x07text");
+    engine.set_cursor(CursorKind::Beam);
+    assert_eq!(kind(&mut engine), Some(CursorKind::Beam));
+    assert!(engine.feed(b"more").is_empty(), "no news from the program");
+    engine.feed(b"\x1b[4 q");
+    engine.set_cursor(CursorKind::Block);
+    assert_eq!(kind(&mut engine), Some(CursorKind::Underline));
+    engine.feed(b"\x1b[0 q");
+    assert_eq!(kind(&mut engine), Some(CursorKind::Block));
+}
+
+#[test]
 fn the_cursor_is_where_text_goes_on() {
     let cursor = |output: &str| shown(output).cursor;
     let at = |kind, row, col| {

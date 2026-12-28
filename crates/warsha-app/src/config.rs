@@ -6,7 +6,7 @@ use gpui_kit::{App, Global};
 use warsha_core::APP_NAME;
 use warsha_core::document::load;
 use warsha_core::edits::Edits;
-use warsha_core::settings::Settings;
+use warsha_core::settings::{Settings, Terminal};
 use warsha_core::theme::{self, Theme};
 
 pub struct Config {
@@ -80,6 +80,15 @@ impl Config {
     pub fn set_theme(theme: &'static Theme, cx: &mut App) {
         cx.global_mut::<Self>()
             .change(move |settings| settings.appearance.theme = theme.id.into());
+    }
+
+    pub fn terminal(cx: &App) -> &Terminal {
+        &cx.global::<Self>().settings.terminal
+    }
+
+    pub fn set_terminal(change: impl Fn(&mut Terminal) + Send + 'static, cx: &mut App) {
+        cx.global_mut::<Self>()
+            .change(move |settings| change(&mut settings.terminal));
     }
 
     /// Adds to a message that is still open.

@@ -14,12 +14,15 @@ pub enum Command {
     FocusUp,
     FocusDown,
     ToggleSidebar,
-    Themes,
+    LargerText,
+    SmallerText,
+    UsualText,
+    Settings,
     Palette,
 }
 
 impl Command {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::NewWorkspace,
         Self::SplitRight,
         Self::SplitBelow,
@@ -30,7 +33,10 @@ impl Command {
         Self::FocusUp,
         Self::FocusDown,
         Self::ToggleSidebar,
-        Self::Themes,
+        Self::LargerText,
+        Self::SmallerText,
+        Self::UsualText,
+        Self::Settings,
         Self::Palette,
     ];
 
@@ -46,7 +52,10 @@ impl Command {
             Self::FocusUp => "Go to the terminal above",
             Self::FocusDown => "Go to the terminal below",
             Self::ToggleSidebar => "Show or hide the sidebar",
-            Self::Themes => "Choose a theme",
+            Self::LargerText => "Larger text",
+            Self::SmallerText => "Smaller text",
+            Self::UsualText => "Text in its usual size",
+            Self::Settings => "Settings: theme, text and cursor",
             Self::Palette => "Search commands, terminals and themes",
         }
     }
@@ -64,15 +73,23 @@ impl Command {
             Self::FocusUp => "alt-up",
             Self::FocusDown => "alt-down",
             Self::ToggleSidebar => "ctrl-shift-l",
-            // This will open all settings (T26.2).
-            Self::Themes => "ctrl-,",
+            Self::LargerText => "ctrl-=",
+            // The second one is the key.
+            Self::SmallerText => "ctrl--",
+            Self::UsualText => "ctrl-0",
+            Self::Settings => "ctrl-,",
             Self::Palette => "ctrl-shift-k",
         }
     }
 
     /// The keys as people write them, such as `Ctrl+Shift+T`.
     pub fn shown_keys(self) -> String {
-        let names = self.keys().split('-').map(|name| {
+        let keys = self.keys();
+        let (mods, key) = match keys.strip_suffix("--") {
+            Some(mods) => (mods, "-"),
+            None => keys.rsplit_once('-').unwrap_or(("", keys)),
+        };
+        let names = mods.split('-').chain([key]).map(|name| {
             let mut letters = name.chars();
             let first = letters.next().map(|first| first.to_ascii_uppercase());
             first.into_iter().chain(letters).collect::<String>()

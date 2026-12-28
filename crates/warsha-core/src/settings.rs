@@ -82,7 +82,8 @@ impl Default for Terminal {
             thicker_text: false,
             ligatures: false,
             line_height: 8,
-            padding: 8,
+            // SPEC.md, section 5.1.
+            padding: 14,
             cursor: CursorShape::Bar,
             cursor_blinks: false,
             other: Map::new(),

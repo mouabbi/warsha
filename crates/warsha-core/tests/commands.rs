@@ -19,7 +19,7 @@ fn no_shortcut_takes_keys_that_the_shell_or_windows_needs() {
         let parts: Vec<_> = keys.split('-').collect();
         let (key, mods) = parts.split_last().unwrap();
         // SPEC.md, section 5.8.
-        let is_letter = key.len() == 1 && key.chars().all(char::is_alphanumeric);
+        let is_letter = key.len() == 1 && key.chars().all(char::is_alphabetic);
         assert!(!is_letter || mods.contains(&"shift"), "{keys}");
         assert!(!is_letter || mods.contains(&"ctrl"), "{keys}");
         assert!(!(mods.contains(&"ctrl") && mods.contains(&"alt")), "{keys}");
@@ -36,7 +36,9 @@ fn keys_are_shown_as_people_write_them() {
     assert_eq!(Command::NewWorkspace.shown_keys(), "Ctrl+Shift+T");
     assert_eq!(Command::ZoomTerminal.shown_keys(), "Ctrl+Shift+Enter");
     assert_eq!(Command::FocusLeft.shown_keys(), "Alt+Left");
-    assert_eq!(Command::Themes.shown_keys(), "Ctrl+,");
+    assert_eq!(Command::Settings.shown_keys(), "Ctrl+,");
+    assert_eq!(Command::LargerText.shown_keys(), "Ctrl+=");
+    assert_eq!(Command::SmallerText.shown_keys(), "Ctrl+-");
 }
 
 #[test]

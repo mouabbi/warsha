@@ -1,4 +1,4 @@
-//! The panel to choose a theme. Each choice is seen at once.
+//! The settings: the theme, and how text looks. Each choice is seen at once.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -60,7 +60,7 @@ impl Workbench {
             .key_context(CONTEXT)
             .track_focus(&self.themes_focus)
             .role(Role::Dialog)
-            .aria_label(format!("Theme: {}", Config::theme(cx).name))
+            .aria_label(format!("Settings, theme: {}", Config::theme(cx).name))
             .on_action(cx.listener(Self::close_themes))
             .on_action(cx.listener(|this, _: &NextTheme, _, cx| this.step_theme(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTheme, _, cx| this.step_theme(-1, cx)))
@@ -78,7 +78,7 @@ impl Workbench {
                         div()
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Theme"),
+                            .child("Settings"),
                     )
                     .child(
                         icon_button("close themes", "x", 24.0, "Close (Escape)", colors).on_click(
@@ -95,7 +95,8 @@ impl Workbench {
                     .grid_cols(3)
                     .gap(px(10.0))
                     .children(cards),
-            );
+            )
+            .child(Self::text_settings(colors, cx));
         // The top bar stays free, to move and close the window.
         div()
             .absolute()

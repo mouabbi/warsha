@@ -1,0 +1,150 @@
+//! The part of the settings about the text in terminals.
+
+use std::ops::RangeInclusive;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
+use warsha_core::commands::Command;
+use warsha_core::settings::{CursorShape, FONT_SIZES, PADDINGS, Terminal};
+
+use super::Workbench;
+use crate::config::Config;
+use crate::ui::{Colors, icon_button};
+
+const CURSORS: [(CursorShape, &str); 3] = [
+    (CursorShape::Bar, "Bar"),
+    (CursorShape::Block, "Block"),
+    (CursorShape::Underline, "Underline"),
+];
+
+impl Workbench {
+    /// Changes the settings, and all terminals with them.
+    pub(super) fn change_terminals(
+        &mut self,
+        change: impl Fn(&mut Terminal) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        Config::set_terminal(change, cx);
+        for terminal in self.terminals.values() {
+            terminal.update(cx, |terminal, cx| terminal.apply_settings(cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn step_text(&mut self, by: i16, cx: &mut Context<Self>) {
+        let size = stepped(Config::terminal(cx).font_size, by, &FONT_SIZES);
+        self.change_terminals(move |terminal| terminal.font_size = size, cx);
+    }
+
+    fn step_padding(&mut self, by: i16, cx: &mut Context<Self>) {
+        let padding = stepped(Config::terminal(cx).padding, by, &PADDINGS);
+        self.change_terminals(move |terminal| terminal.padding = padding, cx);
+    }
+
+    pub(super) fn text_settings(colors: Colors, cx: &mut Context<Self>) -> Div {
+        let settings = Config::terminal(cx);
+        let (size, padding) = (settings.font_size, settings.padding);
+        let (shape, ligatures) = (settings.cursor, settings.ligatures);
+        let step = |id, name, label: String| icon_button(id, name, 24.0, label, colors);
+        let keys = |command: Command| format!("{} ({})", command.title(), command.shown_keys());
+        let size = stepper(
+            step("smaller text", "minus", keys(Command::SmallerText))
+                .on_click(cx.listener(|this, _, _, cx| this.step_text(-1, cx))),
+            size,
+            step("larger text", "plus", keys(Command::LargerText))
+                .on_click(cx.listener(|this, _, _, cx| this.step_text(1, cx))),
+        );
+        let padding = stepper(
+            step("less space", "minus", "Less space".into())
+                .on_click(cx.listener(|this, _, _, cx| this.step_padding(-2, cx))),
+            padding,
+            step("more space", "plus", "More space".into())
+                .on_click(cx.listener(|this, _, _, cx| this.step_padding(2, cx))),
+        );
+        let cursors = CURSORS.map(|(cursor, name)| {
+            choice(name, format!("Cursor: {name}"), cursor == shape, colors).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.change_terminals(move |terminal| terminal.cursor = cursor, cx);
+                },
+            ))
+        });
+        let joined = [(false, "Off"), (true, "On")].map(|(on, name)| {
+            let label = format!("Join signs such as !=: {name}");
+            choice(name, label, on == ligatures, colors).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.change_terminals(move |terminal| terminal.ligatures = on, cx);
+                },
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pt(px(6.0))
+            .border_t_1()
+            .border_color(colors.line)
+            .child(row("Text size", size))
+            .child(row("Space around the text", padding))
+            .child(row("Cursor", choices(colors).children(cursors)))
+            .child(row(
+                "Join signs such as != and =>",
+                choices(colors).children(joined),
+            ))
+    }
+}
+
+fn stepped(value: u8, by: i16, allowed: &RangeInclusive<u8>) -> u8 {
+    let (least, most) = (i16::from(*allowed.start()), i16::from(*allowed.end()));
+    // Both ends come from a `u8`, so it always fits.
+    u8::try_from((i16::from(value) + by).clamp(least, most)).unwrap_or(value)
+}
+
+fn row(name: &'static str, control: Div) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(38.0))
+        .child(name)
+        .child(control)
+}
+
+fn stepper(less: Stateful<Div>, value: u8, more: Stateful<Div>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .child(less)
+        .child(div().w(px(30.0)).text_center().child(value.to_string()))
+        .child(more)
+}
+
+/// Holds the choices of one setting, of which one is chosen.
+fn choices(colors: Colors) -> Div {
+    div()
+        .flex()
+        .p(px(2.0))
+        .gap(px(2.0))
+        .rounded(px(9.0))
+        .bg(colors.text.opacity(0.07))
+}
+
+fn choice(name: &'static str, label: String, is_chosen: bool, colors: Colors) -> Stateful<Div> {
+    div()
+        .id(name)
+        .role(Role::RadioButton)
+        .aria_label(SharedString::from(label))
+        .aria_selected(is_chosen)
+        .px(px(10.0))
+        .py(px(3.0))
+        .rounded(px(7.0))
+        .text_size(px(12.0))
+        .when(is_chosen, |choice| {
+            choice
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(colors.accent.opacity(0.26))
+        })
+        .when(!is_chosen, |choice| {
+            choice.hover(|style| style.bg(colors.text.opacity(0.09)))
+        })
+        .child(name)
+}

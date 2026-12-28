@@ -3,6 +3,7 @@
 mod drag;
 mod palette;
 mod sidebar;
+mod text;
 mod themes;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use gpui_kit::{
 use warsha_core::APP_NAME;
 use warsha_core::commands::Command;
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
+use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
 use warsha_session::local::Program;
 
@@ -143,7 +145,13 @@ impl Workbench {
             Command::FocusUp => self.move_focus(Side::Top, window, cx),
             Command::FocusDown => self.move_focus(Side::Bottom, window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
-            Command::Themes => self.toggle_themes(window, cx),
+            Command::LargerText => self.step_text(1, cx),
+            Command::SmallerText => self.step_text(-1, cx),
+            Command::UsualText => {
+                let usual = settings::Terminal::default().font_size;
+                self.change_terminals(move |terminal| terminal.font_size = usual, cx);
+            }
+            Command::Settings => self.toggle_themes(window, cx),
             Command::Palette => self.toggle_palette(window, cx),
         }
     }
@@ -593,7 +601,7 @@ impl Workbench {
                             .child(button(Command::SplitRight, "columns-2"))
                             .child(button(Command::SplitBelow, "rows-2"))
                             .child(button(Command::NewWorkspace, "plus"))
-                            .child(button(Command::Themes, "palette")),
+                            .child(button(Command::Settings, "palette")),
                     ),
             )
     }
