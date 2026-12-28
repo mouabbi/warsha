@@ -7,6 +7,7 @@ pub mod edits;
 pub mod hosts;
 pub mod layout;
 pub mod paths;
+pub mod place;
 pub mod saver;
 pub mod settings;
 pub mod spaces;

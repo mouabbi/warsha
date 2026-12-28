@@ -25,6 +25,7 @@ use warsha_session::local::Program;
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::palette::Palette;
+use crate::open;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
 
@@ -119,6 +120,8 @@ impl Workbench {
             let answer = this.update(cx, |this, cx| this.may_close_window(window, cx));
             answer.unwrap_or(true)
         });
+        cx.observe_window_bounds(window, |_, window, cx| open::keep_place(window, cx))
+            .detach();
         let spaces = Spaces::new();
         let terminal = cx.new(|cx| Terminal::new(first, window, cx));
         Self {

@@ -37,6 +37,11 @@ fn measure() -> Option<MutexGuard<'static, Measure>> {
     Some(measure.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Whether a script measures this run.
+pub fn is_on() -> bool {
+    MEASURE.is_some()
+}
+
 /// A key was pressed at this moment, and is now sent.
 pub fn key(pressed: Instant) {
     if let Some(mut measure) = measure() {

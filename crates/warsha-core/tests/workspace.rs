@@ -143,6 +143,10 @@ fn there_is_always_a_number_for_the_next_pane() {
 
 #[test]
 fn small_faults_are_corrected() {
+    // A window whose terminals were all closed keeps its place.
+    let place = r#"{"version":1,"windows":[{"place":{"left":7,"width":800,"height":600}}]}"#;
+    let windows = read(place).content.windows;
+    assert_eq!(windows[0].place.as_ref().map(|p| p.left), Some(7.0));
     // An empty workspace before the shown one, unknown panes, and a zoom on a single pane.
     let loaded = read(
         r#"{"version":1,"windows":[

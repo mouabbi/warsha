@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The window opens where it was closed, with the same size. If that screen is gone, it opens on the
+  main one.
 - Programs that use the mouse, such as `vim` or `htop`, get clicks, drags and moves. With Shift, the
   mouse selects text there.
 - Ctrl+Shift+F finds text in the output of a terminal, also far above. Enter goes further up,

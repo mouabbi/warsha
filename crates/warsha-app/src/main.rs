@@ -7,6 +7,8 @@ mod config;
 #[cfg(windows)]
 mod measure;
 #[cfg(windows)]
+mod open;
+#[cfg(windows)]
 mod terminal;
 #[cfg(windows)]
 mod ui;
