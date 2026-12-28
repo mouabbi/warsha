@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hold Ctrl and click a web address to open it in the browser, or a file to see it in Explorer. While
+  Ctrl is down, Warsha shows where the link leads.
 - The workspaces and their terminals come back at the next start, also after a forced stop. Shells
   start again when their workspace is shown, in the last folder that they reported. Nothing else
   runs again.

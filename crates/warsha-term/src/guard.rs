@@ -19,7 +19,7 @@ const MOST_MARKS: usize = 16;
 /// The engine keeps up to 4096 older titles.
 const LONGEST_TITLE: usize = 512;
 /// Cells keep their link. Browsers do not open longer ones either.
-const LONGEST_LINK: usize = 2083;
+pub(crate) const LONGEST_LINK: usize = 2083;
 /// `ESC [ 65535 b` repeats a letter 65535 times. This many letters for each byte of output are
 /// enough for lines across a wide screen.
 const LETTERS_PER_BYTE: usize = 64;

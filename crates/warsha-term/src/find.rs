@@ -84,10 +84,10 @@ fn only(mut letters: impl Iterator<Item = char>) -> Option<char> {
 }
 
 /// A letter of the output and its cells.
-struct Letter {
-    c: char,
-    start: Point,
-    end: Point,
+pub(crate) struct Letter {
+    pub c: char,
+    pub start: Point,
+    pub end: Point,
 }
 
 impl Engine {
@@ -184,20 +184,20 @@ impl Engine {
     }
 
     /// Whether the line goes on in the next row.
-    fn goes_on(&self, row: Line) -> bool {
+    pub(crate) fn goes_on(&self, row: Line) -> bool {
         let end = &self.term.grid()[row][self.term.last_column()];
         end.flags.contains(Flags::WRAPLINE)
     }
 
     /// The row where the line of this one begins, but not above `top`.
-    fn first_row(&self, mut row: Line, top: Line) -> Line {
+    pub(crate) fn first_row(&self, mut row: Line, top: Line) -> Line {
         while row > top && self.goes_on(row - 1) {
             row -= 1;
         }
         row
     }
 
-    fn letters(&self, first: Line, last: Line) -> Vec<Letter> {
+    pub(crate) fn letters(&self, first: Line, last: Line) -> Vec<Letter> {
         let columns = self.term.columns();
         let mut letters: Vec<Letter> = Vec::new();
         // The empty cell before a wide letter that did not fit in the row belongs to it.

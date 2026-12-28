@@ -25,7 +25,7 @@ fn split_or_all(bytes: &[u8]) -> (&[u8], &[u8]) {
     split(bytes).unwrap_or((bytes, b""))
 }
 
-fn folder_url(url: &[u8]) -> Option<Folder> {
+pub(crate) fn folder_url(url: &[u8]) -> Option<Folder> {
     // Ghostty's and Kitty's shell scripts use the second form, which is never encoded.
     let (rest, encoded) = match url.strip_prefix(b"file://") {
         Some(rest) => (rest, true),

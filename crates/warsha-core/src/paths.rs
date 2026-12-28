@@ -82,6 +82,25 @@ pub fn local_folder(reported: &str) -> Option<String> {
     (has_drive && is_clean).then(|| path.replace('/', "\\"))
 }
 
+/// Where the file of a name in the output is, if it is on a drive of this PC. `folder` is the one
+/// of the program. Nothing in the network is looked for, as with [`local_folder`].
+pub fn written_file(name: &str, folder: Option<&str>) -> Option<String> {
+    if let Some(path) = local_folder(name) {
+        // More colons name a hidden part of a file.
+        return (!path[2..].contains(':')).then_some(path);
+    }
+    let name = name.replace('/', "\\");
+    if name.starts_with(r"\\") || name.contains(|c: char| c == ':' || c.is_control()) {
+        return None;
+    }
+    let folder = local_folder(folder?)?;
+    Some(if name.starts_with('\\') {
+        format!("{}{name}", &folder[..2])
+    } else {
+        format!("{}\\{name}", folder.trim_end_matches('\\'))
+    })
+}
+
 /// Where a WSL distribution finds a file of Windows. `None` if it cannot: a network folder, or
 /// the files of another distribution.
 pub fn wsl_path(path: &str, distribution: &str) -> Option<String> {
