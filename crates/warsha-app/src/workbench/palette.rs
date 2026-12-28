@@ -1,6 +1,7 @@
 //! The command palette: one search for every action, terminal and theme.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, Focusable, KeyUpEvent, MouseButton, Role, ScrollHandle,
@@ -228,6 +229,11 @@ impl Workbench {
             })
             .collect();
         let is_empty = rows.is_empty();
+        // The focus stays in the text field, so a screen reader would not tell the chosen row.
+        let chosen = palette.found.get(palette.chosen);
+        let chosen = chosen.map_or("Nothing found".into(), |entry| {
+            palette.entries[*entry].label.clone()
+        });
         let size = window.viewport_size();
         let width = size.width.min(px(600.0) + px(2.0 * MARGIN)) - px(2.0 * MARGIN);
         // Room for the text field and the borders.
@@ -272,6 +278,12 @@ impl Workbench {
                     .overflow_y_scroll()
                     .track_scroll(&palette.scroll)
                     .children(rows),
+            )
+            .child(
+                LiveRegion::new("palette choice", chosen)
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden(),
             )
             .when(is_empty, |panel| {
                 panel.child(
