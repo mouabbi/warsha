@@ -63,6 +63,8 @@ pub struct Pane {
     /// The last known folder. It may no longer exist. Programs report it as text, so a name that
     /// is no valid Unicode is not known here.
     pub folder: Option<String>,
+    /// The name of its shell, when it is not the usual one.
+    pub shell: Option<String>,
     /// Values this version does not know. They are written back unchanged.
     #[serde(flatten)]
     pub other: Map<String, Value>,

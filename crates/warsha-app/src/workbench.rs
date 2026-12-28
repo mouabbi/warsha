@@ -28,7 +28,7 @@ use warsha_core::commands::Command;
 use warsha_core::layout::{Axis, Divider, DividerId, PaneId, Rect, Side};
 use warsha_core::settings;
 use warsha_core::spaces::{Closed, Space, Spaces, sidebar_width};
-use warsha_session::local::Program;
+use warsha_session::program::Program;
 use warsha_session::shells::Shell;
 
 use self::drag::{Chip, DraggedPane, Target};
@@ -37,7 +37,7 @@ use self::names::Naming;
 use self::palette::{Palette, Shows};
 use self::themes::Gallery;
 use crate::open;
-use crate::terminal::Terminal;
+use crate::terminal::{Terminal, Wanted};
 use crate::ui::{Colors, button_group, icon, icon_button};
 
 const TOP_BAR: f32 = 48.0;
@@ -173,9 +173,10 @@ impl Workbench {
         // A program starts when its terminal is first shown, so the other workspaces cost nothing.
         let mut terminals = HashMap::new();
         for pane in panes {
-            let folder = open::folder(pane, cx);
+            let known = open::pane(pane, cx);
+            let shell = known.shell.map(Wanted::Named);
             let program = first.clone().unwrap_or_else(|| program.clone());
-            let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
+            let terminal = cx.new(|cx| Terminal::again(program, known.folder, shell, window, cx));
             Self::listen_to(pane, &terminal, window, cx);
             terminals.insert(pane, terminal);
         }
@@ -273,11 +274,12 @@ impl Workbench {
         &mut self,
         pane: PaneId,
         folder: Option<String>,
+        shell: Option<Wanted>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
+        let terminal = cx.new(|cx| Terminal::again(program, folder, shell, window, cx));
         Self::listen_to(pane, &terminal, window, cx);
         self.terminals.insert(pane, terminal);
         cx.notify();
@@ -285,7 +287,7 @@ impl Workbench {
 
     fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.spaces.add();
-        self.start(pane, None, self.program.clone(), window, cx);
+        self.start(pane, None, None, self.program.clone(), window, cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -299,7 +301,7 @@ impl Workbench {
         if let Some(new) = self.spaces.split(pane, side, self.area) {
             // Beside a terminal, one works on the same thing.
             let folder = self.folder(pane, cx);
-            self.start(new, folder, self.program.clone(), window, cx);
+            self.start(new, folder, None, self.program.clone(), window, cx);
         }
     }
 
@@ -664,15 +666,11 @@ impl Render for Workbench {
         }
         self.look_at_terminals(window, cx);
         let terminals = &self.terminals;
-        let folders: HashMap<_, _> = terminals
+        let known: HashMap<_, _> = terminals
             .iter()
-            .map(|(p, t)| (*p, t.read(cx).folder()))
+            .map(|(pane, terminal)| (*pane, terminal.read(cx).to_keep()))
             .collect();
-        open::keep_spaces(
-            &self.spaces,
-            |pane| folders.get(&pane).cloned().flatten(),
-            cx,
-        );
+        open::keep_spaces(&self.spaces, |pane| known.get(&pane).cloned(), cx);
         // Another shortcut or a button gave the focus to a terminal. Keys go there now.
         let gallery = self.gallery.as_ref();
         if gallery.is_some_and(|gallery| !gallery.is_focused(window, cx)) {

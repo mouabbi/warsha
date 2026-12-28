@@ -1,6 +1,5 @@
 //! A shell or program on this PC, in Microsoft's console host (ConPTY). It ends with the app.
 
-use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,23 +13,14 @@ use alacritty_terminal::tty::{
 };
 use polling::{PollMode, Poller};
 
+use crate::program::Program;
+
 /// The console host can write the last lines a little after the program ended.
 const LAST_OUTPUT: Duration = Duration::from_millis(100);
 /// Something else in the console can go on writing forever.
 const LAST_OUTPUT_LIMIT: Duration = Duration::from_secs(2);
 /// Look for input again after this many full buffers, so that Ctrl+C works in a flood.
 const READS_IN_A_ROW: usize = 4;
-
-#[derive(Clone, Debug, Default)]
-pub struct Program {
-    /// A path, or a name to find in PATH.
-    pub program: String,
-    pub arguments: Vec<String>,
-    /// `None` is the folder of the app.
-    pub folder: Option<PathBuf>,
-    /// Added to the environment of the app.
-    pub environment: HashMap<String, String>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {

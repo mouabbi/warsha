@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Context, Window};
 use warsha_core::agents::{AGENTS, folders};
 use warsha_core::layout::Side;
-use warsha_session::local::Program;
+use warsha_session::program::Program;
 use warsha_session::shells::{self, Places, Shell};
 
 use super::Workbench;
+use crate::terminal::Wanted;
 
 impl Workbench {
     /// Not on the main thread, as a folder of `PATH` can be in the network.
@@ -49,7 +50,7 @@ impl Workbench {
         let name = "NoDefaultCurrentDirectoryInExePath";
         program.environment.insert(name.into(), "1".into());
         let folder = self.active_folder(cx);
-        self.start_beside(folder, program, window, cx);
+        self.start_beside(folder, None, program, window, cx);
     }
 
     pub(super) fn start_shell(
@@ -58,20 +59,14 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = shell.file.to_str() else {
-            return;
-        };
         let folder = self.active_folder(cx);
-        let mut program = Program {
-            program: file.into(),
-            arguments: shell.arguments,
-            ..self.program.clone()
-        };
-        if folder.is_none() {
-            program.arguments.extend(shell.at_home);
-        }
-        program.environment.extend(shell.environment);
-        self.start_beside(folder, program, window, cx);
+        self.start_beside(
+            folder,
+            Some(Wanted::Known(shell)),
+            self.program.clone(),
+            window,
+            cx,
+        );
     }
 
     fn active_folder(&self, cx: &Context<Self>) -> Option<String> {
@@ -82,6 +77,7 @@ impl Workbench {
     fn start_beside(
         &mut self,
         folder: Option<String>,
+        shell: Option<Wanted>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -89,6 +85,6 @@ impl Workbench {
         let active = self.spaces.active();
         let beside = active.and_then(|pane| self.spaces.split(pane, Side::Right, self.area));
         let pane = beside.unwrap_or_else(|| self.spaces.add());
-        self.start(pane, folder, program, window, cx);
+        self.start(pane, folder, shell, program, window, cx);
     }
 }

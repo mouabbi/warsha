@@ -10,7 +10,7 @@ pub use status::StateChanged;
 use std::fs::File;
 use std::io::Write as _;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -27,7 +27,10 @@ use warsha_core::paths::local_folder;
 use warsha_core::settings::CursorShape;
 use warsha_core::theme::Theme;
 use warsha_core::titles;
-use warsha_session::local::{self, Event, Local, Program};
+use warsha_core::workspace::Pane;
+use warsha_session::local::{self, Event, Local};
+use warsha_session::program::Program;
+use warsha_session::shells::{self, Places, Shell};
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::{CursorKind, Palette};
 use warsha_term::keys::{self, Key, Mods, Wheel};
@@ -45,7 +48,7 @@ const HISTORY: usize = 10_000;
 /// How much output is read at once.
 const PIECE: usize = 4096;
 /// How long to look for the folder of a terminal that comes back.
-const FOLDER_WAIT: Duration = Duration::from_secs(3);
+const LONGEST_LOOK: Duration = Duration::from_secs(3);
 const CONTEXT: &str = "Terminal";
 
 /// The component library uses these keys to move between fields and to copy. Here they belong to
@@ -59,8 +62,10 @@ pub struct Terminal {
     engine: Arc<Mutex<Engine>>,
     /// Waits for the first picture, when the size is known.
     program: Option<Program>,
-    /// Waits until its folder was found.
+    /// Waits until its folder and shell were found.
     waiting: Option<Program>,
+    /// The name of the shell, when it is not the usual one.
+    shell: Option<String>,
     /// For a folder that is there, but where Windows starts nothing.
     usual: Option<Program>,
     /// The name of the program, and the title that it gave itself.
@@ -100,6 +105,34 @@ pub struct Terminal {
     began: Instant,
 }
 
+/// A shell other than the usual one.
+pub enum Wanted {
+    /// It was found already.
+    Known(Shell),
+    /// From the last time.
+    Named(String),
+}
+
+impl Wanted {
+    fn name(&self) -> &str {
+        match self {
+            Self::Known(shell) => &shell.name,
+            Self::Named(name) => name,
+        }
+    }
+
+    /// Can take long.
+    fn find(self) -> Option<Shell> {
+        match self {
+            Self::Known(shell) => Some(shell),
+            Self::Named(name) => {
+                let shells = shells::find(&Places::of_this_pc(), Path::is_file);
+                shells.into_iter().find(|shell| shell.name == name)
+            }
+        }
+    }
+}
+
 impl Terminal {
     pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let size = Size {
@@ -136,6 +169,7 @@ impl Terminal {
             has_ended: Arc::default(),
             program: Some(program),
             waiting: None,
+            shell: None,
             usual: None,
             local: None,
             wake,
@@ -154,48 +188,88 @@ impl Terminal {
         }
     }
 
-    /// Like [`Self::new`], in the folder where it was the last time. If that is gone, it starts in
-    /// the usual one, and the folder is kept for the next time: a drive can come back.
+    /// Like [`Self::new`], with its shell and in the folder where it was the last time. What is
+    /// gone is replaced by the usual one, and kept for the next time: a drive can come back.
     pub fn again(
         program: Program,
         folder: Option<String>,
+        shell: Option<Wanted>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(program, window, cx);
-        let Some(folder) = folder.as_deref().and_then(local_folder) else {
+        let folder = folder.as_deref().and_then(local_folder);
+        if folder.is_none() && shell.is_none() {
             return this;
-        };
-        this.folder = Arc::new(Mutex::new(Some(folder.clone())));
+        }
+        this.folder = Arc::new(Mutex::new(folder.clone()));
+        this.shell = shell.as_ref().map(|shell| shell.name().to_owned());
         this.waiting = this.program.take();
-        let looks = cx.background_executor().spawn(async move {
-            // A drive that sleeps or is in the network can take long.
-            let folder = PathBuf::from(folder);
-            folder.is_dir().then_some(folder)
+        // Each part by itself: a drive that sleeps or is in the network can take long, and what
+        // was found until then counts.
+        let there: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+        let looks_for_folder = cx.background_executor().spawn({
+            let there = Arc::clone(&there);
+            async move {
+                let folder = folder.map(PathBuf::from).filter(|folder| folder.is_dir());
+                *lock(&there) = folder;
+            }
         });
+        let found: Arc<Mutex<Option<Shell>>> = Arc::default();
+        let looks_for_shell = cx.background_executor().spawn({
+            let found = Arc::clone(&found);
+            async move {
+                let shell = shell.and_then(Wanted::find);
+                *lock(&found) = shell;
+            }
+        });
+        let start = move |this: &mut Self, cx: &mut Context<Self>| {
+            let (folder, shell) = (lock(&there).take(), lock(&found).take());
+            this.start_in(folder, shell.as_ref(), cx);
+        };
+        let start_late = start.clone();
         cx.spawn(async move |this, cx| {
-            let folder = looks.await;
-            let _ = this.update(cx, |this, cx| this.start_in(folder, cx));
+            looks_for_folder.await;
+            looks_for_shell.await;
+            let _ = this.update(cx, start);
         })
         .detach();
-        let waits = cx.background_executor().timer(FOLDER_WAIT);
+        let waits = cx.background_executor().timer(LONGEST_LOOK);
         cx.spawn(async move |this, cx| {
             waits.await;
-            let _ = this.update(cx, |this, cx| this.start_in(None, cx));
+            let _ = this.update(cx, start_late);
         })
         .detach();
         this
     }
 
     /// Only the first call counts.
-    fn start_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        if let Some(mut program) = self.waiting.take() {
-            if folder.is_some() {
-                self.usual = Some(program.clone());
-                program.folder = folder;
-            }
-            self.program = Some(program);
-            cx.notify();
+    fn start_in(&mut self, folder: Option<PathBuf>, shell: Option<&Shell>, cx: &mut Context<Self>) {
+        let Some(usual) = self.waiting.take() else {
+            return;
+        };
+        let start = |folder: Option<PathBuf>| {
+            let program = shell.and_then(|shell| shell.program(&usual, folder.clone()));
+            program.unwrap_or_else(|| Program {
+                folder: folder.or_else(|| usual.folder.clone()),
+                ..usual.clone()
+            })
+        };
+        if folder.is_some() {
+            self.usual = Some(start(None));
+        }
+        let program = start(folder);
+        self.name.clone_from(&program.program);
+        self.program = Some(program);
+        cx.notify();
+    }
+
+    /// For the next start.
+    pub fn to_keep(&self) -> Pane {
+        Pane {
+            folder: self.folder(),
+            shell: self.shell.clone(),
+            ..Pane::default()
         }
     }
 

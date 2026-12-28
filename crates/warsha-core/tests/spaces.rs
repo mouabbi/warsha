@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use warsha_core::layout::{DropZone, Layout, PaneId, Rect, Side};
 use warsha_core::spaces::{Closed, Spaces, sidebar_width};
-use warsha_core::workspace::{Window, Workspace};
+use warsha_core::workspace::{Pane, Window, Workspace};
 
 fn area() -> Rect {
     Rect::new(1000.0, 800.0)
@@ -139,13 +139,21 @@ fn what_was_open_comes_back() {
     let third = spaces.add();
     spaces.focus(PaneId(1));
     let mut window = Window::default();
-    let folder = |pane: PaneId| (pane == PaneId(2)).then(|| r"D:\work".to_owned());
-    assert!(spaces.keep_in(&mut window, folder));
-    assert!(!spaces.keep_in(&mut window, folder), "nothing changed");
+    let known = |pane: PaneId| {
+        (pane == PaneId(2)).then(|| Pane {
+            folder: Some(r"D:\work".into()),
+            shell: Some("Git Bash".into()),
+            ..Pane::default()
+        })
+    };
+    assert!(spaces.keep_in(&mut window, known));
+    assert!(!spaces.keep_in(&mut window, known), "nothing changed");
     assert!(
         !spaces.keep_in(&mut window, |_| None),
         "the last folder stays"
     );
+    let shell = window.workspaces[0].panes[&PaneId(2)].shell.as_deref();
+    assert_eq!(shell, Some("Git Bash"));
     assert_eq!(
         window.workspaces[0].panes[&PaneId(2)].folder.as_deref(),
         Some(r"D:\work")
