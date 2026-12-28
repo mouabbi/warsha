@@ -16,6 +16,13 @@ fn the_path_of_a_shell_becomes_its_name() {
 }
 
 #[test]
+fn git_bash_has_a_short_title() {
+    assert_eq!(title(Some("MINGW64:/c/Users/me"), "x"), "Git Bash");
+    assert_eq!(title(Some("UCRT64:~"), "x"), "Git Bash");
+    assert_eq!(title(Some("MSYS: a build"), "x"), "MSYS: a build");
+}
+
+#[test]
 fn a_title_of_a_program_stays() {
     assert_eq!(title(Some("✳ Fix the tests"), "claude"), "✳ Fix the tests");
     assert_eq!(title(Some("run C:\\a\\b.exe"), "pwsh"), "run C:\\a\\b.exe");

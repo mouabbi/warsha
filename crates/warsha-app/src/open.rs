@@ -128,21 +128,25 @@ pub fn spaces(cx: &App) -> Spaces {
     Spaces::open(&window, content.next_pane())
 }
 
-/// The last folder of a terminal that comes back.
-pub fn folder(pane: PaneId, cx: &App) -> Option<String> {
-    let window = cx.global::<Open>().content.windows.first()?;
-    let pane = window.workspaces.iter().find_map(|w| w.panes.get(&pane))?;
-    pane.folder.clone()
+/// What is known about a terminal that comes back.
+pub fn pane(pane: PaneId, cx: &App) -> workspace::Pane {
+    let mut windows = cx.global::<Open>().content.windows.iter().take(1);
+    let known = windows.find_map(|w| w.workspaces.iter().find_map(|w| w.panes.get(&pane)));
+    known.cloned().unwrap_or_default()
 }
 
 /// Called at each picture. Saves only what changed.
-pub fn keep_spaces(spaces: &Spaces, folder: impl Fn(PaneId) -> Option<String>, cx: &mut App) {
+pub fn keep_spaces(
+    spaces: &Spaces,
+    known: impl Fn(PaneId) -> Option<workspace::Pane>,
+    cx: &mut App,
+) {
     let open = cx.global::<Open>();
     if open.saver.is_none() {
         return;
     }
     let mut window = open.content.windows.first().cloned().unwrap_or_default();
-    if spaces.keep_in(&mut window, folder) {
+    if spaces.keep_in(&mut window, known) {
         keep(window, cx);
     }
 }

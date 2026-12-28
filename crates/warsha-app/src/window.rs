@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use warsha_core::APP_NAME;
 use warsha_core::theme;
-use warsha_session::local::Program;
+use warsha_session::program::Program;
 use warsha_session::shells;
 
 use crate::workbench::Workbench;

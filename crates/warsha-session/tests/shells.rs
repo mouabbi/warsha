@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use warsha_session::program::Program;
 use warsha_session::shells::{Places, Shell, find};
 
 fn places() -> Places {
@@ -82,7 +83,23 @@ fn a_linux_starts_in_its_own_home_only_without_a_folder() {
     let shells = found(&places(), &[WSL]);
     assert_eq!(names(&shells), ["Ubuntu"]);
     assert_eq!(shells[0].arguments, ["--distribution", "Ubuntu"]);
-    assert_eq!(shells[0].at_home, ["--cd", "~"]);
+    let usual = Program {
+        folder: Some("/home".into()),
+        environment: [("A".into(), "1".into())].into(),
+        ..Program::default()
+    };
+    let start = |folder: Option<&str>| {
+        let program = shells[0].program(&usual, folder.map(PathBuf::from));
+        program.expect("a path that is Unicode")
+    };
+    let there = start(Some("/work"));
+    assert_eq!(there.program, WSL);
+    assert_eq!(there.arguments, ["--distribution", "Ubuntu"]);
+    assert_eq!(there.folder, Some("/work".into()));
+    assert_eq!(there.environment, usual.environment);
+    let home = start(None);
+    assert_eq!(home.arguments, ["--distribution", "Ubuntu", "--cd", "~"]);
+    assert_eq!(home.folder, usual.folder);
 }
 
 #[test]

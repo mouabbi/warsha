@@ -17,6 +17,8 @@ pub fn title(reported: Option<&str>, program: &str) -> String {
     };
     if shown.is_empty() {
         name(&clean(program))
+    } else if is_git_bash(shown) {
+        "Git Bash".to_owned()
     } else if is_program(shown) {
         name(shown)
     } else {
@@ -32,6 +34,21 @@ fn clean(text: &str) -> String {
     };
     let text: String = text.chars().filter(is_shown).take(LONGEST).collect();
     text.trim().to_owned()
+}
+
+/// Its usual title is the name of a part of it and the folder, which stands beside the title.
+fn is_git_bash(title: &str) -> bool {
+    const PARTS: [&str; 6] = [
+        "MINGW64",
+        "MINGW32",
+        "UCRT64",
+        "CLANG64",
+        "CLANGARM64",
+        "MSYS",
+    ];
+    title
+        .split_once(':')
+        .is_some_and(|(part, folder)| PARTS.contains(&part) && folder.starts_with(['/', '~']))
 }
 
 /// Whether this is only the path of a program, and no title that names one.

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{Context, Window};
 use warsha_core::agents::{AGENTS, folders};
 use warsha_core::layout::Side;
-use warsha_session::local::Program;
-use warsha_session::shells::{self, Places, Shell};
+use warsha_session::program::Program;
+use warsha_session::shells::{self, Places};
 
 use super::Workbench;
 
@@ -22,7 +22,8 @@ impl Workbench {
                 Some((agent, file))
             });
             let shells = shells::find(&Places::of_this_pc(), Path::is_file);
-            (found.collect::<Vec<_>>(), shells)
+            let shells = shells.into_iter().map(|shell| shell.name);
+            (found.collect::<Vec<_>>(), shells.collect::<Vec<_>>())
         });
         cx.spawn(async move |this, cx| {
             let (agents, shells) = found.await;
@@ -49,29 +50,17 @@ impl Workbench {
         let name = "NoDefaultCurrentDirectoryInExePath";
         program.environment.insert(name.into(), "1".into());
         let folder = self.active_folder(cx);
-        self.start_beside(folder, program, window, cx);
+        self.start_beside(folder, None, program, window, cx);
     }
 
     pub(super) fn start_shell(
         &mut self,
-        shell: Shell,
+        shell: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = shell.file.to_str() else {
-            return;
-        };
         let folder = self.active_folder(cx);
-        let mut program = Program {
-            program: file.into(),
-            arguments: shell.arguments,
-            ..self.program.clone()
-        };
-        if folder.is_none() {
-            program.arguments.extend(shell.at_home);
-        }
-        program.environment.extend(shell.environment);
-        self.start_beside(folder, program, window, cx);
+        self.start_beside(folder, Some(shell), self.program.clone(), window, cx);
     }
 
     fn active_folder(&self, cx: &Context<Self>) -> Option<String> {
@@ -82,6 +71,7 @@ impl Workbench {
     fn start_beside(
         &mut self,
         folder: Option<String>,
+        shell: Option<String>,
         program: Program,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -89,6 +79,6 @@ impl Workbench {
         let active = self.spaces.active();
         let beside = active.and_then(|pane| self.spaces.split(pane, Side::Right, self.area));
         let pane = beside.unwrap_or_else(|| self.spaces.add());
-        self.start(pane, folder, program, window, cx);
+        self.start(pane, folder, shell, program, window, cx);
     }
 }

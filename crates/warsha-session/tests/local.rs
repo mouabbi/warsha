@@ -6,7 +6,8 @@ use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use warsha_session::local::{Event, Local, Program, Size};
+use warsha_session::local::{Event, Local, Size};
+use warsha_session::program::Program;
 use warsha_session::shells::{self, Places};
 
 const SIZE: Size = Size {

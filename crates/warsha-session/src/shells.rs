@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::program::Program;
+
 /// Runs after the profile, whose prompt stays: this one calls it, and adds the folder as OSC 9;9
 /// and the start of the prompt as OSC 133;A.
 /// It needs no quotes and only what PowerShell also allows on locked PCs.
@@ -70,6 +72,22 @@ impl Shell {
             at_home: Vec::new(),
             environment: Vec::new(),
         }
+    }
+
+    /// This shell with the environment of the usual one. `None` for a path that is no Unicode.
+    pub fn program(&self, usual: &Program, folder: Option<PathBuf>) -> Option<Program> {
+        let mut program = Program {
+            program: self.file.to_str()?.into(),
+            arguments: self.arguments.clone(),
+            ..usual.clone()
+        };
+        program.environment.extend(self.environment.iter().cloned());
+        if folder.is_some() {
+            program.folder = folder;
+        } else {
+            program.arguments.extend(self.at_home.iter().cloned());
+        }
+        Some(program)
     }
 }
 

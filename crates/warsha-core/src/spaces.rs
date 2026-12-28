@@ -6,7 +6,7 @@ use crate::layout::{
     Divider, DividerId, DropZone, Layout, MAX_PANES, MIN_PANE, PaneId, Rect, Side,
 };
 
-use crate::workspace::Window;
+use crate::workspace::{Pane, Window};
 
 /// A layout of terminals. The sidebar shows it as one group.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,9 +117,9 @@ impl Spaces {
         spaces
     }
 
-    /// Writes what is open into `window`, with the last folder of each pane. What the window
-    /// holds besides stays. Returns whether something changed.
-    pub fn keep_in(&self, window: &mut Window, folder: impl Fn(PaneId) -> Option<String>) -> bool {
+    /// Writes what is open into `window`, with the last folder and the shell of each pane that
+    /// `known` knows. What the window holds besides stays. Returns whether something changed.
+    pub fn keep_in(&self, window: &mut Window, known: impl Fn(PaneId) -> Option<Pane>) -> bool {
         let before = window.workspaces.clone();
         let mut old = std::mem::take(&mut window.workspaces);
         // A pane can have moved to another workspace.
@@ -128,8 +128,8 @@ impl Spaces {
             panes.append(&mut workspace.panes);
         }
         for space in &self.list {
-            let known = old.iter().position(|w| w.number == Some(space.number));
-            let mut workspace = known.map(|at| old.swap_remove(at)).unwrap_or_default();
+            let same = old.iter().position(|w| w.number == Some(space.number));
+            let mut workspace = same.map(|at| old.swap_remove(at)).unwrap_or_default();
             workspace.number = Some(space.number);
             workspace.name = space.name.clone();
             workspace.layout = space.layout.clone();
@@ -138,7 +138,10 @@ impl Spaces {
             workspace.panes = (space.layout.panes().into_iter())
                 .map(|pane| {
                     let mut kept = panes.remove(&pane).unwrap_or_default();
-                    kept.folder = folder(pane).or(kept.folder);
+                    if let Some(now) = known(pane) {
+                        kept.folder = now.folder.or(kept.folder);
+                        kept.shell = now.shell;
+                    }
                     (pane, kept)
                 })
                 .collect();
