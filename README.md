@@ -18,7 +18,7 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 > has tested it on a real PC or with a real agent yet, so there is no release.
 > The features below are the plan, and [TASKS.md](TASKS.md) shows what is done.
 
-![Warsha: a sidebar with one workspace, and two PowerShell terminals side by side](docs/images/window.png)
+![Warsha: a sidebar with one workspace, a PowerShell terminal, and two of Git Bash beside it](docs/images/window.png)
 
 ![The settings beside a terminal: a gallery of themes with a search, light and dark, and the size of the text](docs/images/themes.png)
 
