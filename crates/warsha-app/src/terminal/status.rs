@@ -83,9 +83,18 @@ impl Terminal {
         activity.changed().filter(|_| waits)
     }
 
+    /// The user knows about it without going there.
+    pub fn mark_as_seen(&mut self) {
+        self.look(true);
+        self.look(false);
+    }
+
     /// Called before each picture. What the user looks at needs no mark.
-    pub fn look(&self, looking: bool) {
-        lock(&self.activity).look(looking, Instant::now());
+    pub fn look(&mut self, looking: bool) {
+        let mut activity = lock(&self.activity);
+        activity.look(looking, Instant::now());
+        // The picture shows this one, so the same state again later is news.
+        self.known_state = activity.state();
     }
 
     /// Work can end without a word. This looks after it each second, and only while there is some.

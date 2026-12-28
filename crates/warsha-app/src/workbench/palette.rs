@@ -1,18 +1,20 @@
-//! The command palette: one search for every action, terminal and theme.
+//! The command palette: one search for every action, terminal and theme. The search for terminals
+//! and the menu of what waits for the user are the same with fewer rows.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, Focusable, KeyUpEvent, MouseButton, Role, ScrollHandle,
-    SharedString, Subscription, Window, div, px,
+    SharedString, Subscription, Window, div, px, relative,
 };
+use warsha_core::activity::State;
 use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{self, Theme};
 
-use super::sidebar::with_folder;
-use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, Workbench};
+use super::sidebar::{mark, state_name, with_folder};
+use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
 use crate::ui::{Colors, floating, icon};
 
 pub const CONTEXT: &str = "Palette";
@@ -23,9 +25,35 @@ const ROWS: f32 = 11.0;
 /// More rows help nobody, and each one is drawn.
 const MOST: usize = 100;
 
+/// What is in the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    Everything,
+    Terminals,
+    /// Terminals that wait for the user, the longest first.
+    Waiting,
+}
+
+impl Shows {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Everything => "Command palette",
+            Self::Terminals => "Search for terminals",
+            Self::Waiting => "Notifications",
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Everything => "Search commands, terminals and themes",
+            Self::Terminals => "Search terminals by title, folder or workspace",
+            Self::Waiting => "Search terminals that wait for you",
+        }
+    }
+}
+
 pub struct Palette {
-    /// Commands and themes are left out.
-    only_terminals: bool,
+    shows: Shows,
     input: Entity<InputState>,
     entries: Vec<Entry>,
     /// The places in `entries` that fit the typed text.
@@ -43,6 +71,7 @@ struct Entry {
     /// Both, for the search and for a screen reader.
     label: SharedString,
     does: Does,
+    state: State,
 }
 
 impl Entry {
@@ -53,15 +82,8 @@ impl Entry {
             text,
             note,
             does,
+            state: State::Idle,
         }
-    }
-}
-
-fn placeholder(only_terminals: bool) -> &'static str {
-    if only_terminals {
-        "Search terminals by title, folder or workspace"
-    } else {
-        "Search commands, terminals and themes"
     }
 }
 
@@ -102,16 +124,15 @@ impl Palette {
 impl Workbench {
     pub(super) fn toggle_palette(
         &mut self,
-        only_terminals: bool,
+        shows: Shows,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.palette.as_ref().map(|palette| palette.only_terminals);
-        if shown == Some(only_terminals) {
+        let shown = self.palette.as_ref().map(|palette| palette.shows);
+        if shown == Some(shows) {
             return self.close_palette(window, cx);
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder(only_terminals)));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(shows.placeholder()));
         let typed = cx.subscribe_in(
             &input,
             window,
@@ -128,12 +149,13 @@ impl Workbench {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        let mut entries = self.entries(cx);
-        if only_terminals {
-            entries.retain(|entry| matches!(entry.does, Does::Terminal(_)));
-        }
+        let entries = match shows {
+            Shows::Everything => self.entries(cx),
+            Shows::Terminals => self.terminal_entries(cx),
+            Shows::Waiting => self.waiting_entries(cx),
+        };
         self.palette = Some(Palette {
-            only_terminals,
+            shows,
             input,
             found: (0..entries.len().min(MOST)).collect(),
             entries,
@@ -152,6 +174,50 @@ impl Workbench {
                 let does = Does::Command(command);
                 Entry::new(command.title(), command.shown_keys(), does)
             });
+        let themes = theme::all().iter().map(|theme| {
+            let note = if theme.dark { "Dark" } else { "Light" };
+            Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
+        });
+        let terminals = self.terminal_entries(cx);
+        commands.chain(terminals).chain(themes).collect()
+    }
+
+    /// With what each one waits for in place of where it goes.
+    fn waiting_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
+        let entries = self.terminal_entries(cx).into_iter();
+        let mut waiting: Vec<_> = entries
+            .filter_map(|entry| {
+                let Does::Terminal(pane) = entry.does else {
+                    return None;
+                };
+                let since = self.terminals.get(&pane)?.read(cx).waits_since()?;
+                let ago = ago(since.elapsed());
+                let entry = Entry {
+                    label: format!("{}, {ago}", entry.label).into(),
+                    note: format!("{}, {ago}", entry.note).into(),
+                    ..entry
+                };
+                Some((since, entry))
+            })
+            .collect();
+        waiting.sort_by_key(|(since, _)| *since);
+        waiting.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    fn mark_all_as_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Only those in the list. Another one can have a question since it opened.
+        let entries = self.palette.iter().flat_map(|palette| &palette.entries);
+        for entry in entries {
+            if let Does::Terminal(pane) = entry.does
+                && let Some(terminal) = self.terminals.get(&pane)
+            {
+                terminal.update(cx, |terminal, _| terminal.mark_as_seen());
+            }
+        }
+        self.close_palette(window, cx);
+    }
+
+    fn terminal_entries(&self, cx: &Context<Self>) -> Vec<Entry> {
         let panes = self.spaces.list().iter().flat_map(|space| {
             let panes = space.layout.panes();
             let is_split = panes.len() > 1;
@@ -169,17 +235,18 @@ impl Workbench {
         let terminals = panes.filter_map(|(pane, note)| {
             let terminal = self.terminals.get(&pane)?.read(cx);
             let title = with_folder(&terminal.title(), terminal.folder_name().as_deref());
-            Some(Entry::new(
-                format!("Go to {title}"),
-                note,
-                Does::Terminal(pane),
-            ))
+            let state = terminal.state();
+            let entry = Entry::new(format!("Go to {title}"), note, Does::Terminal(pane));
+            Some(match state_name(state) {
+                Some(name) => Entry {
+                    label: format!("{}, {name}", entry.label).into(),
+                    state,
+                    ..entry
+                },
+                None => entry,
+            })
         });
-        let themes = theme::all().iter().map(|theme| {
-            let note = if theme.dark { "Dark" } else { "Light" };
-            Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
-        });
-        commands.chain(terminals).chain(themes).collect()
+        terminals.collect()
     }
 
     /// The focus goes back to the terminal.
@@ -202,7 +269,8 @@ impl Workbench {
             Does::Command(
                 command @ (Command::CloseTerminal
                 | Command::RenameWorkspace
-                | Command::FindTerminal),
+                | Command::FindTerminal
+                | Command::Notifications),
             ) if with_key => {
                 self.on_release = Some(command);
             }
@@ -262,24 +330,37 @@ impl Workbench {
         let is_empty = rows.is_empty();
         // The focus stays in the text field, so a screen reader would not tell the chosen row.
         let chosen = palette.found.get(palette.chosen);
-        let chosen = chosen.map_or("Nothing found".into(), |entry| {
+        let nothing = if palette.shows == Shows::Waiting && palette.entries.is_empty() {
+            "No terminal waits for you"
+        } else {
+            "Nothing found"
+        };
+        let chosen = chosen.map_or(nothing.into(), |entry| {
             palette.entries[*entry].label.clone()
         });
         let size = window.viewport_size();
-        let width = size.width.min(px(600.0) + px(2.0 * MARGIN)) - px(2.0 * MARGIN);
+        let most = size.width - px(2.0 * MARGIN);
+        // The menu is below its button.
+        let (top, left, width) = if palette.shows == Shows::Waiting {
+            let width = most.min(px(380.0));
+            (self.top(), size.width - px(MARGIN) - width, width)
+        } else {
+            let width = most.min(px(600.0));
+            (TOP, (size.width - width) / 2.0, width)
+        };
         // Room for the text field and the borders.
-        let list = (size.height - px(TOP + MARGIN + 80.0)).min(px(ROWS * ROW));
+        let list = (size.height - px(TOP_BAR + MARGIN + 110.0)).min(px(ROWS * ROW));
         let panel = floating("palette panel", colors)
             .key_context(CONTEXT)
             .role(Role::Dialog)
-            .aria_label("Command palette")
+            .aria_label(palette.shows.name())
             .on_action(cx.listener(|this, _: &ClosePalette, window, cx| {
                 this.close_palette(window, cx);
             }))
             .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.step_palette(-1, cx)))
             .on_action(cx.listener(|this, _: &PaletteDown, _, cx| this.step_palette(1, cx)))
-            .top(px(TOP))
-            .left((size.width - width) / 2.0)
+            .top(px(top))
+            .left(left)
             .w(width)
             .p(px(8.0))
             .gap(px(6.0))
@@ -294,7 +375,7 @@ impl Workbench {
                     .child(icon("search", 15.0, colors.muted))
                     .child(
                         Input::new(&palette.input)
-                            .aria_label(placeholder(palette.only_terminals))
+                            .aria_label(palette.shows.placeholder())
                             .appearance(false)
                             .flex_1(),
                     ),
@@ -322,7 +403,27 @@ impl Workbench {
                         .px(px(10.0))
                         .pb(px(8.0))
                         .text_color(colors.muted)
-                        .child("Nothing found"),
+                        .child(nothing),
+                )
+            })
+            .when(palette.shows == Shows::Waiting && !is_empty, |panel| {
+                panel.child(
+                    div()
+                        .id("mark all as seen")
+                        .role(Role::Button)
+                        .aria_label("Mark all as seen")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .h(px(ROW))
+                        .rounded(px(9.0))
+                        .text_color(colors.muted)
+                        .hover(|style| style.bg(colors.text.opacity(0.09)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.mark_all_as_seen(window, cx);
+                        }))
+                        .child("Mark all as seen"),
                 )
             });
         // A click beside the palette closes it. The top bar stays free, to move and close the window.
@@ -338,6 +439,14 @@ impl Workbench {
                 cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
             );
         [beside.into_any_element(), panel.into_any_element()]
+    }
+}
+
+fn ago(time: std::time::Duration) -> String {
+    match time.as_secs() / 60 {
+        0 => "now".to_owned(),
+        minutes @ 1..60 => format!("{minutes} min"),
+        minutes => format!("{} h", minutes / 60),
     }
 }
 
@@ -378,9 +487,12 @@ fn draw_row(
         )
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .max_w(relative(0.5))
+                .truncate()
                 .text_size(px(11.0))
                 .text_color(colors.muted)
                 .child(entry.note.clone()),
         )
+        .children(mark(entry.state, colors))
 }

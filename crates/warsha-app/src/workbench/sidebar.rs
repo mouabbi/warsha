@@ -270,7 +270,7 @@ fn row(id: (&'static str, u64), label: impl Into<SharedString>) -> Stateful<Div>
         .text_size(px(12.5))
 }
 
-fn state_name(state: State) -> Option<&'static str> {
+pub fn state_name(state: State) -> Option<&'static str> {
     match state {
         State::Idle => None,
         State::Working => Some("working"),

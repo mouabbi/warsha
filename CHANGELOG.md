@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The bell at the top, or Ctrl+Shift+A, shows the terminals that wait for you, are done or have
+  failed, the oldest first. "Mark all as seen" removes their marks.
 - The sidebar and the header show what the program in a terminal is doing: working, waiting for you,
   done or failed. Ctrl+Shift+J goes to the terminal that waits the longest. All marks but the one
   for working go away when you look at the terminal.

@@ -58,6 +58,10 @@ foreach ($x in 45..268) { foreach ($y in 70..680) {
 } }
 $image.Dispose()
 if (Test-Path $ids) { throw 'The question was answered too early.' }
+# The menu shows the same one.
+Send '^+a' 1
+(Save-Screen 'screenshot-waiting.png').Dispose()
+Send '{ESC}' 1
 # The answer reaches the program only from its own terminal.
 Send '^+j' 1
 Send 'yes~' 3
