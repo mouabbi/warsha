@@ -105,9 +105,15 @@ impl<D: Document, R: FnMut(String)> State<D, R> {
                 true
             }
             Err(error) => {
+                // Trying again does not help when the file must not be replaced.
                 let is_final = matches!(error, SaveError::NotReplaced);
+                let next = if is_final {
+                    "They last until the app ends."
+                } else {
+                    "The app keeps trying."
+                };
                 self.tell(format!(
-                    "Your changes to the settings are not saved: {error}."
+                    "Your changes to the settings could not be saved: {error}. {next}"
                 ));
                 is_final
             }

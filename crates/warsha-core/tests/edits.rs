@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 use warsha_core::document::load;
@@ -96,6 +97,26 @@ fn a_file_of_a_newer_app_stays_and_is_reported() {
     setup.choose("nord");
     let told = setup.finish();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("not saved"), "{told:?}");
+    assert!(told[0].contains("could not be saved"), "{told:?}");
     assert_eq!(fs::read_to_string(&setup.path).unwrap(), newer);
+}
+
+#[test]
+fn a_save_that_failed_is_tried_again() {
+    let mut setup = Setup::new();
+    // Stands for a full disk.
+    let new = setup.path.with_file_name("settings.json.new");
+    fs::create_dir(&new).unwrap();
+    setup.choose("nord");
+    let start = Instant::now();
+    while setup.told.lock().unwrap().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(20), "no message");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fs::remove_dir(&new).unwrap();
+    // The change from before the error is still there.
+    let told = setup.finish();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("keeps trying"), "{told:?}");
+    assert_eq!(setup.saved(), ("nord".into(), 20));
 }

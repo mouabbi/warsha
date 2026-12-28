@@ -34,7 +34,7 @@ pub fn init(cx: &mut App) {
         config.problem = loaded.problem.map(|problem| format!("{name}: {problem}"));
         config.settings = loaded.content;
         let (tell, told) = async_channel::unbounded();
-        let report = move |trouble| {
+        let report = move |trouble: String| {
             // It only fails when the app has ended.
             let _ = tell.try_send(trouble);
         };
@@ -45,7 +45,7 @@ pub fn init(cx: &mut App) {
         cx.spawn(async move |cx| {
             while let Ok(trouble) = told.recv().await {
                 cx.update(|cx| {
-                    cx.global_mut::<Config>().problem = Some(trouble);
+                    cx.global_mut::<Config>().tell(&trouble);
                     cx.refresh_windows();
                 });
             }
@@ -80,6 +80,17 @@ impl Config {
     pub fn set_theme(theme: &'static Theme, cx: &mut App) {
         cx.global_mut::<Self>()
             .change(move |settings| settings.appearance.theme = theme.id.into());
+    }
+
+    /// Adds to a message that is still open.
+    fn tell(&mut self, trouble: &str) {
+        let problem = self.problem.get_or_insert_default();
+        if !problem.contains(trouble) {
+            if !problem.is_empty() {
+                problem.push('\n');
+            }
+            problem.push_str(trouble);
+        }
     }
 
     fn change(&mut self, change: impl Fn(&mut Settings) + Send + 'static) {

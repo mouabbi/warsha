@@ -64,7 +64,7 @@ impl Workbench {
         });
         let cards: Vec<AnyElement> = cards.collect();
         let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
-        let panel = floating("themes", colors)
+        let panel = floating("theme panel", colors)
             .key_context(CONTEXT)
             .track_focus(&self.themes_focus)
             .role(Role::Dialog)
