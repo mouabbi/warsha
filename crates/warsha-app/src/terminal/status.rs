@@ -13,10 +13,9 @@ use super::{Terminal, lock};
 
 const TICK: Duration = Duration::from_secs(1);
 
-/// The program waits for the user, finished its work, or failed.
-pub struct WantsUser;
+pub struct StateChanged;
 
-impl EventEmitter<WantsUser> for Terminal {}
+impl EventEmitter<StateChanged> for Terminal {}
 
 /// Returns whether the state changed.
 pub fn keep_state(activity: &Mutex<Activity>, happened: &[Happened]) -> bool {
@@ -105,8 +104,8 @@ impl Terminal {
     pub(super) fn note_state(&mut self, cx: &mut Context<Self>) -> bool {
         let state = self.state();
         let is_new = std::mem::replace(&mut self.known_state, state) != state;
-        if is_new && state.wants_attention() {
-            cx.emit(WantsUser);
+        if is_new {
+            cx.emit(StateChanged);
         }
         is_new
     }

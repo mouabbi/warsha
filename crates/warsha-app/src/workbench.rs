@@ -10,6 +10,7 @@ mod text;
 mod themes;
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -110,6 +111,9 @@ pub struct Workbench {
     terminals: HashMap<PaneId, Entity<Terminal>>,
     /// Those with a message of Windows on the screen or in its list.
     told: HashSet<PaneId>,
+    last_message: HashMap<PaneId, Instant>,
+    /// Those that wait for the end of the pause between two messages.
+    told_later: HashSet<PaneId>,
     has_sidebar: bool,
     /// Only the terminals are shown.
     is_focus_mode: bool,
@@ -174,6 +178,8 @@ impl Workbench {
             program,
             terminals,
             told: HashSet::new(),
+            last_message: HashMap::new(),
+            told_later: HashSet::new(),
             spaces,
             has_sidebar: true,
             is_focus_mode: false,

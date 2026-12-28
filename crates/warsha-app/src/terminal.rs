@@ -4,7 +4,7 @@ mod element;
 mod links;
 mod select;
 mod status;
-pub use status::WantsUser;
+pub use status::StateChanged;
 
 use std::fs::File;
 use std::io::Write as _;
