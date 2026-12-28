@@ -29,7 +29,7 @@ impl Workbench {
                 .placeholder(format!("Workspace {workspace}"))
         });
         let left = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
-            // A click somewhere else takes the name too.
+            // Another place or another window took the focus.
             if matches!(event, InputEvent::Blur) {
                 this.end_naming(true, window, cx);
             }
@@ -72,6 +72,10 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &CancelName, window, cx| {
                 this.end_naming(false, window, cx);
+            }))
+            // Most places in the window do not take the focus.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.end_naming(true, window, cx);
             }))
             .flex_1()
             .min_w_0()

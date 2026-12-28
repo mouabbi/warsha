@@ -369,9 +369,10 @@ impl Spaces {
 const LONGEST_NAME: usize = 80;
 
 fn clean_name(name: &str) -> Option<String> {
-    // Without what turns the direction of the text around it.
+    // Without signs that nobody sees, some of which turn the direction of the text around them.
     let is_right = |c: &char| {
-        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        !c.is_control()
+            && !matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     let name: String = name
         .trim()

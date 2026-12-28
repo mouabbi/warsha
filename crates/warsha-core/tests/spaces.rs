@@ -187,7 +187,7 @@ fn names_stay_until_they_are_empty() {
     assert!(spaces.keep_in(&mut window, |_| None));
     let mut again = Spaces::open(&window, PaneId(4));
     assert_eq!(title(&again), "web site");
-    again.rename(2, " ");
+    again.rename(2, " \u{200b}");
     assert_eq!(title(&again), "Workspace 2");
     assert!(again.keep_in(&mut window, |_| None));
     assert_eq!(window.workspaces[1].name, None);
