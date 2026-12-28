@@ -86,6 +86,8 @@ pub struct Places {
     pub local: Option<PathBuf>,
     /// What `PROMPT` says for cmd.
     pub prompt: Option<String>,
+    /// What `PROMPT_COMMAND` says for bash.
+    pub prompt_command: Option<String>,
     /// The names of the WSL distributions.
     pub linux: Vec<String>,
 }
@@ -106,6 +108,7 @@ impl Places {
             programs: folder("ProgramFiles"),
             local: folder("LOCALAPPDATA"),
             prompt: std::env::var("PROMPT").ok(),
+            prompt_command: std::env::var("PROMPT_COMMAND").ok(),
             linux: distributions().unwrap_or_default(),
         }
     }
@@ -168,20 +171,27 @@ pub fn find(places: &Places, is_file: impl Fn(&Path) -> bool) -> Vec<Shell> {
         below(&places.programs, &["Git", "bin", "bash.exe"]),
         below(&places.local, &["Programs", "Git", "bin", "bash.exe"]),
     ];
-    // Git can be anywhere, and its installer puts `Git\cmd` into `PATH`. A `bash.exe` in `PATH`
-    // can be the one of WSL.
-    let git = places
-        .path
-        .iter()
-        .filter(|folder| is_file(&folder.join("git.exe")));
+    // Git can be anywhere, and its installer puts `Git\cmd` into `PATH`. Beside another folder can
+    // be the bash of Cygwin or a program of a stranger, and a `bash.exe` in `PATH` can be of WSL.
+    let git = places.path.iter().filter(|folder| {
+        let name = folder.file_name();
+        name.is_some_and(|name| name.eq_ignore_ascii_case("cmd"))
+            && is_file(&folder.join("git.exe"))
+    });
     bash.extend(git.map(|folder| Some(folder.parent()?.join("bin").join("bash.exe"))));
     if let Some(file) = first(bash) {
         let arguments = ["--login", "-i"].map(String::from).to_vec();
         let mut bash = Shell::new("Git Bash", file, arguments);
         // `pwd -W` gives the folder as Windows knows it.
         let report = r#"printf '\e]9;9;%s\e\\\e]133;A\e\\' "$(pwd -W)""#;
-        bash.environment
-            .push(("PROMPT_COMMAND".into(), report.into()));
+        let own = places.prompt_command.as_deref();
+        let report = match own.filter(|own| !own.trim().is_empty()) {
+            Some(own) if own.contains("]9;9;") => own.to_owned(),
+            // First, so that it still sees in `$?` whether the last command worked.
+            Some(own) => format!("{own}\n{report}"),
+            None => report.to_owned(),
+        };
+        bash.environment.push(("PROMPT_COMMAND".into(), report));
         shells.push(bash);
     }
     if let Some(file) = system(&["System32", "wsl.exe"]) {

@@ -9,6 +9,7 @@ fn places() -> Places {
         programs: Some("/programs".into()),
         local: Some("/local".into()),
         prompt: None,
+        prompt_command: None,
         linux: vec!["Ubuntu".into(), "docker-desktop".into()],
     }
 }
@@ -54,6 +55,26 @@ fn git_can_be_in_any_folder() {
     assert_eq!(shells[0].file, PathBuf::from("/else/Git/bin/bash.exe"));
     // This one belongs to WSL.
     assert_eq!(found(&places(), &["/tools/bash.exe"]), []);
+    // Anyone could put a file into a folder of the drive.
+    assert_eq!(found(&places(), &["/tools/git.exe", "/bin/bash.exe"]), []);
+}
+
+#[test]
+fn the_prompt_command_of_the_user_stays_in_bash() {
+    let command = |own: Option<&str>| {
+        let places = Places {
+            prompt_command: own.map(String::from),
+            ..places()
+        };
+        found(&places, &["/programs/Git/bin/bash.exe"])[0].environment[0]
+            .1
+            .clone()
+    };
+    let plain = command(None);
+    assert_eq!(command(Some(" ")), plain);
+    let own = command(Some("history -a"));
+    assert_eq!(own, format!("history -a\n{plain}"));
+    assert_eq!(command(Some(&own)), own);
 }
 
 #[test]

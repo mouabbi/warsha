@@ -100,7 +100,7 @@ $process.Refresh()
 if ($process.HasExited) { throw 'The program ended with the workspace.' }
 # Another shell from the menu, which tells its folder.
 Click ($rect.Right - 87) ($rect.Top + 22)
-Send 'open git bash~' 6
+Send 'open git bash~' 12
 Send 'cd /c/Windows/System32~' 4
 Save-Screen 'screenshot-shell.png'
 $bash = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
