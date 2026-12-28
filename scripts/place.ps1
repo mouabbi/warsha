@@ -56,7 +56,9 @@ $null = [Place.Native]::ShowWindow($process.MainWindowHandle, 3)
 Start-Sleep -Seconds 2
 $null = [Place.Native]::ShowWindow($process.MainWindowHandle, 6)
 Start-Sleep -Seconds 2
-Stop-Warsha $process
+# Keys do not reach the question of a minimized window.
+Stop-Process -Id $process.Id -Force
+$process.WaitForExit()
 
 $process = Start-Warsha
 if (-not [Place.Native]::IsZoomed($process.MainWindowHandle)) { throw 'The window is not maximized any more.' }
