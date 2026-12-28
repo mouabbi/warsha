@@ -6,6 +6,7 @@ use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOpt
 use warsha_core::APP_NAME;
 use warsha_core::theme;
 use warsha_session::local::Program;
+use warsha_session::shells;
 
 use crate::workbench::Workbench;
 use crate::{config, open, ui};
@@ -76,7 +77,7 @@ fn program(mut arguments: Vec<String>) -> Program {
     environment.insert("COLORTERM".into(), "truecolor".into());
     environment.insert("TERM_PROGRAM".into(), APP_NAME.into());
     let (program, folder) = if arguments.is_empty() {
-        arguments.push("-NoLogo".into());
+        arguments = shells::powershell();
         let home = std::env::var_os("USERPROFILE").map(Into::into);
         ("powershell.exe".into(), home)
     } else {

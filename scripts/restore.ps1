@@ -10,10 +10,6 @@ Add-Type -Namespace Restore -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 '@
 $here = (Get-Location).Path
-# Reports a folder, as shells with an integration do.
-$report = Join-Path $here 'report.ps1'
-Set-Content $report '[Console]::Write([string][char]27 + "]9;9;C:\Windows" + [char]7)'
-
 function Start-Warsha {
     $process = Start-Process $program -PassThru
     $null = $process.Handle
@@ -41,7 +37,7 @@ function Save-Picture([string]$Name) {
 
 # One workspace with two terminals, and another one in view. Then the program is killed.
 $process = Start-Warsha
-Send "& '$report'~" 2
+Send 'cd C:\Windows~' 2
 Send '^+d' 5
 Send '^+t' 5
 $first = Get-Shells $process
@@ -69,7 +65,7 @@ Start-Sleep -Seconds 1
 if ($shells -ne 2) { throw "The second copy had $shells shells." }
 if ((Get-Content $file -Raw) -cne $before) { throw 'The second copy changed the file.' }
 
-# Closing the workspace in view shows the first one, whose shells start now. The left one is in its folder.
+# Closing the workspace in view shows the first one, whose shells start now.
 $shell = New-Object -ComObject WScript.Shell
 $null = $shell.AppActivate($process.Id)
 Start-Sleep -Seconds 1
@@ -79,11 +75,11 @@ $third = Get-Shells $process
 if ($third -ne 2) { throw "In the first workspace there were $third shells." }
 $where = Join-Path $here 'where.txt'
 Remove-Item $where -ErrorAction Ignore
-Send '%{LEFT}' 1
+# The one on the right was split from it, so it has the same folder.
 Send "Set-Content '$where' {(}Get-Location{)}.Path~" 3
 Save-Picture 'screenshot-folders.png'
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force
-Remove-Item "$file*", $report
+Remove-Item "$file*", $where
 Write-Output 'Everything came back.'

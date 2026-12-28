@@ -196,17 +196,23 @@ impl Workbench {
         }
     }
 
-    /// Starts the terminal of a new pane. It takes the focus.
-    fn start(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Starts the terminal of a new pane, in this folder or the usual one. It takes the focus.
+    fn start(
+        &mut self,
+        pane: PaneId,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let program = self.program.clone();
-        let terminal = cx.new(|cx| Terminal::new(program, window, cx));
+        let terminal = cx.new(|cx| Terminal::again(program, folder, window, cx));
         self.terminals.insert(pane, terminal);
         cx.notify();
     }
 
     fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.spaces.add();
-        self.start(pane, window, cx);
+        self.start(pane, None, window, cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -216,7 +222,10 @@ impl Workbench {
 
     fn split(&mut self, pane: PaneId, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(new) = self.spaces.split(pane, side, self.area) {
-            self.start(new, window, cx);
+            // Beside a terminal, one works on the same thing.
+            let folder = self.terminals.get(&pane);
+            let folder = folder.and_then(|terminal| terminal.read(cx).folder());
+            self.start(new, folder, window, cx);
         }
     }
 

@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use warsha_session::local::{Event, Local, Program, Size};
+use warsha_session::shells;
 
 const SIZE: Size = Size {
     cols: 100,
@@ -345,4 +346,32 @@ fn sizes_after_the_end_do_no_harm() {
     }
     assert_eq!(terminal.wait_for_end(), Some(3));
     terminal.local.as_ref().expect("still there").resize(SIZE);
+}
+
+#[test]
+fn powershell_reports_its_folder_and_keeps_the_prompt() {
+    let mut arguments = shells::powershell();
+    arguments.insert(0, "-NoProfile".into());
+    // Stands for a profile: it runs before what we add.
+    let script = arguments.last_mut().expect("a script");
+    *script = format!("function prompt {{ 'mine ' + $? + '> ' }}; {script}");
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let mut terminal = Terminal::start(&program("powershell.exe", &arguments));
+    terminal.read_until(|terminal| terminal.seen.contains("mine True> "));
+    terminal.send("cd C:\\Windows\r");
+    terminal.read_until(|terminal| terminal.seen.contains("]9;9;C:\\Windows\x1b\\"));
+    terminal.send("Get-Item C:\\not-there\r");
+    terminal.read_until(|terminal| terminal.seen.contains("mine False> "));
+    // Not a folder, so nothing new is reported.
+    let before = terminal.seen.matches("]9;9;").count();
+    terminal.send("cd HKCU:\\; echo ('do' + 'ne')\r");
+    terminal.read_until(|terminal| terminal.seen.contains("done"));
+    terminal.read_until(|terminal| {
+        let (_, after) = terminal.seen.rsplit_once("done").expect("it was there");
+        after.contains("mine True> ")
+    });
+    assert_eq!(terminal.seen.matches("]9;9;").count(), before);
+    terminal.send("exit 3\r");
+    terminal.read_until(|terminal| terminal.ended.is_some());
+    assert_eq!(terminal.ended, Some(Some(3)));
 }
