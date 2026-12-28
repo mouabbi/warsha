@@ -135,7 +135,8 @@ Start-Sleep -Seconds 1
 $found = foreach ($name in 'nord', 'graphite') {
     [System.Windows.Forms.SendKeys]::SendWait('^+k')
     Start-Sleep -Seconds 1
-    [System.Windows.Forms.SendKeys]::SendWait("theme $name")
+    # Graphite is the second theme, one step down.
+    [System.Windows.Forms.SendKeys]::SendWait($(if ($name -eq 'nord') { 'theme nord' } else { 'theme{DOWN}{DOWN}{UP}' }))
     Start-Sleep -Seconds 1
     if ($name -eq 'nord') {
         $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
@@ -148,6 +149,11 @@ $found = foreach ($name in 'nord', 'graphite') {
     Start-Sleep -Seconds 2
     (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme
 }
+# Escape closes it too.
+[System.Windows.Forms.SendKeys]::SendWait('^+k')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('not for the terminal{ESC}')
+Start-Sleep -Seconds 1
 $after = 'after.txt'
 Remove-Item $after -ErrorAction Ignore
 $place = (Join-Path (Get-Location) $after)

@@ -255,6 +255,23 @@ impl Workbench {
         }
     }
 
+    /// After a panel closed.
+    fn back_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.spaces.active() {
+            self.focus(pane, window, cx);
+        }
+        self.skip_held_key(cx);
+        cx.notify();
+    }
+
+    /// The key that closed a panel can still be down, and must not go on in the terminal.
+    fn skip_held_key(&self, cx: &mut Context<Self>) {
+        let active = self.spaces.active();
+        if let Some(terminal) = active.and_then(|pane| self.terminals.get(&pane)) {
+            terminal.update(cx, |terminal, _| terminal.skip_held_key());
+        }
+    }
+
     fn zoom(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.spaces.zoom(pane);
         self.focus(pane, window, cx);
@@ -473,7 +490,9 @@ impl Render for Workbench {
             .children(
                 self.palette
                     .as_ref()
-                    .map(|palette| self.draw_palette(palette, window, colors, cx)),
+                    .map(|palette| self.draw_palette(palette, window, colors, cx))
+                    .into_iter()
+                    .flatten(),
             )
     }
 }

@@ -10,7 +10,7 @@ use warsha_core::commands::{Command, search};
 use warsha_core::layout::PaneId;
 use warsha_core::theme::{PRESETS, Theme};
 
-use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, Workbench};
+use super::{ClosePalette, MARGIN, PaletteDown, PaletteUp, TOP_BAR, Workbench};
 use crate::ui::{Colors, floating, icon};
 
 pub const CONTEXT: &str = "Palette";
@@ -34,7 +34,21 @@ struct Entry {
     text: SharedString,
     /// At the right: the keys, or what kind of thing it is.
     note: SharedString,
+    /// Both, for the search and for a screen reader.
+    label: SharedString,
     does: Does,
+}
+
+impl Entry {
+    fn new(text: impl Into<SharedString>, note: impl Into<SharedString>, does: Does) -> Self {
+        let (text, note) = (text.into(), note.into());
+        Self {
+            label: format!("{text}, {note}").into(),
+            text,
+            note,
+            does,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +60,7 @@ enum Does {
 
 impl AsRef<str> for Entry {
     fn as_ref(&self) -> &str {
-        &self.text
+        &self.label
     }
 }
 
@@ -110,27 +124,35 @@ impl Workbench {
         let commands = Command::ALL.into_iter();
         let commands = commands
             .filter(|command| *command != Command::Palette)
-            .map(|command| Entry {
-                text: command.title().into(),
-                note: command.shown_keys().into(),
-                does: Does::Command(command),
+            .map(|command| {
+                let does = Does::Command(command);
+                Entry::new(command.title(), command.shown_keys(), does)
             });
         let panes = self.spaces.list().iter().flat_map(|space| {
-            let panes = space.layout.panes().into_iter();
-            panes.map(move |pane| (space.number, pane))
+            let panes = space.layout.panes();
+            let is_split = panes.len() > 1;
+            // Terminals often have the same title.
+            let notes = (1..).map(move |place| {
+                let number = space.number;
+                if is_split {
+                    format!("Workspace {number}, terminal {place}")
+                } else {
+                    format!("Workspace {number}")
+                }
+            });
+            panes.into_iter().zip(notes)
         });
-        let terminals = panes.filter_map(|(number, pane)| {
+        let terminals = panes.filter_map(|(pane, note)| {
             let title = self.terminals.get(&pane)?.read(cx).title();
-            Some(Entry {
-                text: format!("Go to {title}").into(),
-                note: format!("Workspace {number}").into(),
-                does: Does::Terminal(pane),
-            })
+            Some(Entry::new(
+                format!("Go to {title}"),
+                note,
+                Does::Terminal(pane),
+            ))
         });
-        let themes = PRESETS.iter().map(|theme| Entry {
-            text: format!("Theme: {}", theme.name).into(),
-            note: if theme.dark { "Dark" } else { "Light" }.into(),
-            does: Does::Theme(theme),
+        let themes = PRESETS.iter().map(|theme| {
+            let note = if theme.dark { "Dark" } else { "Light" };
+            Entry::new(format!("Theme: {}", theme.name), note, Does::Theme(theme))
         });
         commands.chain(terminals).chain(themes).collect()
     }
@@ -138,10 +160,7 @@ impl Workbench {
     /// The focus goes back to the terminal.
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
-        if let Some(pane) = self.spaces.active() {
-            self.focus(pane, window, cx);
-        }
-        cx.notify();
+        self.back_to_terminal(window, cx);
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,6 +179,8 @@ impl Workbench {
             Does::Terminal(pane) => self.focus(pane, window, cx),
             Does::Theme(theme) => self.choose_theme(theme, cx),
         }
+        // It can be another terminal now.
+        self.skip_held_key(cx);
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -175,7 +196,7 @@ impl Workbench {
         window: &Window,
         colors: Colors,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> [AnyElement; 2] {
         let rows: Vec<AnyElement> = palette
             .found
             .iter()
@@ -247,18 +268,19 @@ impl Workbench {
                         .child("Nothing found"),
                 )
             });
-        // A click beside the palette closes it.
-        div()
+        // A click beside the palette closes it. The top bar stays free, to move and close the window.
+        let beside = div()
             .absolute()
-            .top_0()
+            .top(px(TOP_BAR))
+            .bottom_0()
             .left_0()
-            .size_full()
+            .right_0()
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
-            )
-            .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+            );
+        [beside.into_any_element(), panel.into_any_element()]
     }
 }
 
@@ -276,7 +298,7 @@ fn draw_row(
     div()
         .id(("palette row", place))
         .role(Role::ListBoxOption)
-        .aria_label(entry.text.clone())
+        .aria_label(entry.label.clone())
         .aria_selected(is_chosen)
         .flex()
         .flex_none()

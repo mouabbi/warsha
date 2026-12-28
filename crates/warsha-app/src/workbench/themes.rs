@@ -26,10 +26,7 @@ impl Workbench {
 
     fn close_themes(&mut self, _: &CloseThemes, window: &mut Window, cx: &mut Context<Self>) {
         self.has_themes = false;
-        if let Some(pane) = self.spaces.active() {
-            self.focus(pane, window, cx);
-        }
-        cx.notify();
+        self.back_to_terminal(window, cx);
     }
 
     fn step_theme(&mut self, by: isize, cx: &mut Context<Self>) {

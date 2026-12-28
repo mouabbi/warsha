@@ -47,7 +47,7 @@ impl Command {
             Self::FocusDown => "Go to the terminal below",
             Self::ToggleSidebar => "Show or hide the sidebar",
             Self::Themes => "Choose a theme",
-            Self::Palette => "Search commands",
+            Self::Palette => "Search commands, terminals and themes",
         }
     }
 
