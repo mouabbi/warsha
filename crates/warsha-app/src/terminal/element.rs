@@ -21,6 +21,8 @@ const PADDING: f32 = 14.0;
 /// The first one that is there. The first comes with the app, and the last with every Windows.
 const FONTS: [&str; 3] = [ui::TERMINAL_FONT, "Cascadia Mono", "Consolas"];
 const LAST: &str = FONTS[2];
+/// How much of the accent lies behind selected text.
+const SELECTION: f32 = 0.35;
 
 /// The place of the cells on the screen, and the text of the last picture.
 #[derive(Default)]
@@ -56,6 +58,30 @@ impl Grid {
             cell(place.x, self.cell.width),
             cell(place.y, self.cell.height),
         )
+    }
+
+    /// A place in cells, from the corner of the picture. It can lie outside.
+    pub fn place_at(&self, position: Point<Pixels>) -> (f32, i32) {
+        let place = position - self.origin;
+        (
+            place.x / self.cell.width.max(px(1.0)),
+            (place.y / self.cell_height()).floor() as i32,
+        )
+    }
+
+    /// How many lines to scroll at once while the mouse selects above or below the cells. More
+    /// when it is further away, and none when it is near them.
+    pub fn lines_beside(&self, position: Point<Pixels>, rows: u16) -> i32 {
+        let near = px(10.0);
+        let end = self.origin.y + self.cell.height * f32::from(rows);
+        let (sign, distance) = if position.y < self.origin.y - near {
+            (1, self.origin.y - position.y)
+        } else if position.y > end + near {
+            (-1, position.y - end)
+        } else {
+            return 0;
+        };
+        sign * (distance / self.cell_height()).ceil().clamp(1.0, 10.0) as i32
     }
 
     /// Measures the font again when the window moves to a screen with another scale.
@@ -227,7 +253,8 @@ impl Element for TerminalElement {
             terminal.show_held_later(cx);
             terminal.grid.shape_rows(&frame, window);
             let is_focused = terminal.focus.is_focused(window) && window.is_window_active();
-            picture(terminal, &frame, bounds, is_focused, window)
+            let selection = ui::Colors::get(cx).accent.opacity(SELECTION);
+            picture(terminal, &frame, bounds, is_focused, selection, window)
         });
         picture.began = Some(began);
         picture
@@ -246,6 +273,7 @@ impl Element for TerminalElement {
         let focus = self.terminal.read(cx).focus.clone();
         let handler = ElementInputHandler::new(bounds, self.terminal.clone());
         window.handle_input(&focus, handler, cx);
+        Terminal::follow_mouse(&self.terminal, window);
         let height = self.terminal.read(cx).grid.cell.height;
         let mut write = |texts: &[(Point<Pixels>, ShapedLine)], window: &mut Window| {
             for (place, line) in texts {
@@ -286,6 +314,7 @@ fn picture(
     frame: &Frame,
     bounds: Bounds<Pixels>,
     is_focused: bool,
+    selection: Hsla,
     window: &mut Window,
 ) -> Picture {
     let mut picture = Picture::default();
@@ -302,6 +331,12 @@ fn picture(
             .iter()
             .map(|text| (terminal.grid.place(text.col, at), text.line.clone()));
         picture.texts.extend(texts);
+    }
+    for selected in &frame.selected {
+        let area = terminal
+            .grid
+            .area(selected.col, selected.row, selected.cells);
+        picture.blocks.push(fill(area, selection));
     }
     let Some(cursor) = frame.cursor else {
         return picture;

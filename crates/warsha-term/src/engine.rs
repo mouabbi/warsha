@@ -8,11 +8,13 @@ use std::time::Instant;
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::Point;
 use alacritty_terminal::term::{Config, Osc52, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 
 use crate::frame::{Frame, Painter, Palette};
 use crate::guard::{Budget, Guard};
+use crate::select::BETWEEN_WORDS;
 use crate::status::{SUPPORT_REPLY, StatusEvent, StatusReader};
 
 /// What came out of the output of a program, in the order to handle it.
@@ -84,7 +86,7 @@ impl EventListener for Events {
 const PIECE: usize = 4096;
 
 pub struct Engine {
-    term: Term<Events>,
+    pub(crate) term: Term<Events>,
     parser: Processor,
     /// The start of a character that is not complete yet.
     cut: Vec<u8>,
@@ -94,6 +96,8 @@ pub struct Engine {
     size: Size,
     palette: Palette,
     painter: Painter,
+    /// The place of the bracket that a double click took.
+    pub(crate) bracket: Option<Point>,
 }
 
 impl Engine {
@@ -105,6 +109,7 @@ impl Engine {
             scrolling_history: history,
             // A program may not read or write the clipboard (SPEC.md, section 10).
             osc52: Osc52::Disabled,
+            semantic_escape_chars: BETWEEN_WORDS.to_owned(),
             ..Config::default()
         };
         Self {
@@ -117,6 +122,7 @@ impl Engine {
             size,
             palette,
             painter: Painter::default(),
+            bracket: None,
         }
     }
 
@@ -237,7 +243,9 @@ impl Engine {
 
     /// The picture now. Rows that did not change since the last one are the same `Arc`.
     pub fn frame(&mut self) -> Frame {
-        self.painter.paint(&mut self.term, &self.palette)
+        let mut frame = self.painter.paint(&mut self.term, &self.palette);
+        frame.selected = self.selected();
+        frame
     }
 }
 

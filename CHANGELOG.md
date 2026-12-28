@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Text is selected with the mouse: letters, words (two clicks), lines (three clicks), or a block
+  with Alt. Ctrl+Shift+C copies, and Ctrl+C too while text is selected. A command that takes several
+  rows is copied as one line.
 - Terminals move with the mouse: drag the header, or the row in the sidebar, onto another terminal or onto a workspace in the sidebar. Programs keep running.
 - A command palette (Ctrl+Shift+K) that finds every action, terminal and theme.
 - A panel with the nine themes (Ctrl+,). A choice is seen at once and kept in the settings.
