@@ -65,7 +65,7 @@ struct Text {
 }
 
 enum Drawn {
-    Line(ShapedLine),
+    Line(Box<ShapedLine>),
     /// From the upper left corner of the cell.
     Shapes(Vec<PaintQuad>),
 }
@@ -260,7 +260,7 @@ impl Grid {
                 col: run.col,
                 drawn: match self.shapes(run) {
                     Some(shapes) => Drawn::Shapes(shapes),
-                    None => Drawn::Line(self.shape(&run.text, &run.style, window)),
+                    None => Drawn::Line(Box::new(self.shape(&run.text, &run.style, window))),
                 },
             };
             let texts = row.runs.iter().map(shape).collect();
@@ -418,7 +418,7 @@ fn picture(
         for text in texts {
             let place = terminal.grid.place(text.col, at);
             match &text.drawn {
-                Drawn::Line(line) => picture.texts.push((place, line.clone())),
+                Drawn::Line(line) => picture.texts.push((place, ShapedLine::clone(line))),
                 Drawn::Shapes(shapes) => picture.shapes.extend(placed(shapes, place)),
             }
         }
