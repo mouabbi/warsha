@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable,
@@ -225,6 +226,7 @@ impl Workbench {
                     self.ask_to_close(pane, window, cx);
                 }
             }
+            Command::CloseWorkspace => self.ask_to_close_workspace(window, cx),
             Command::ZoomTerminal => {
                 if let Some(pane) = self.spaces.active() {
                     self.zoom(pane, window, cx);
@@ -346,32 +348,59 @@ impl Workbench {
         false
     }
 
-    /// Asks first when a program would end.
     fn ask_to_close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(terminal) = self.terminals.get(&pane) else {
-            return;
-        };
-        let terminal = terminal.read(cx);
-        if !terminal.is_running() {
-            return self.close(pane, window, cx);
+        if let Some(terminal) = self.terminals.get(&pane) {
+            let title = terminal.read(cx).title();
+            let detail = "Everything that runs in this terminal ends.";
+            self.ask_to_close_all(vec![pane], &title, detail, window, cx);
+        }
+    }
+
+    /// The workspace shown.
+    fn ask_to_close_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(space) = self.spaces.shown() {
+            let (panes, title) = (space.layout.panes(), space.title());
+            let detail = "Everything that runs in its terminals ends.";
+            self.ask_to_close_all(panes, &title, detail, window, cx);
+        }
+    }
+
+    /// Asks first when a program would end.
+    fn ask_to_close_all(
+        &mut self,
+        panes: Vec<PaneId>,
+        title: &str,
+        detail: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut terminals = panes.iter().filter_map(|pane| self.terminals.get(pane));
+        if !terminals.any(|terminal| terminal.read(cx).is_running()) {
+            return self.close_all(&panes, window, cx);
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("Close \"{}\"?", terminal.title()),
-            Some("Everything that runs in this terminal ends."),
+            &format!("Close \"{title}\"?"),
+            Some(detail),
             &["Close", "Cancel"],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.close(pane, window, cx);
+                    this.close_all(&panes, window, cx);
                     // Enter can still be down.
                     this.skip_held_key(cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn close_all(&mut self, panes: &[PaneId], window: &mut Window, cx: &mut Context<Self>) {
+        for pane in panes {
+            self.close(*pane, window, cx);
+        }
     }
 
     fn close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
@@ -577,7 +606,8 @@ impl Workbench {
                     .child(
                         // They do not begin a drag of the header.
                         buttons.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    ),
+                    )
+                    .context_menu(Self::pane_menu(pane, is_split, cx)),
             )
             .child(
                 div()

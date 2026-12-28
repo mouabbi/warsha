@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ctrl+Shift+Q, or the menu of a workspace, closes a workspace with all its terminals. It asks first when
+  a program is running. The header above a terminal has the menu of the terminal too.
 - The settings have the font of the terminals: the common kinds of fonts on this PC whose
   letters have the same width. Any other one can be written in the settings file.
 - The right mouse button opens a menu on a workspace and on a terminal in the sidebar.

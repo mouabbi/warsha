@@ -336,6 +336,7 @@ impl Workbench {
         match does {
             Does::Command(
                 command @ (Command::CloseTerminal
+                | Command::CloseWorkspace
                 | Command::RenameWorkspace
                 | Command::FindTerminal
                 | Command::Notifications),
