@@ -64,6 +64,7 @@ impl Workbench {
         let (size, padding) = (settings.font_size, settings.padding);
         let line_height = settings.line_height;
         let (shape, ligatures) = (settings.cursor, settings.ligatures);
+        let (blinks, is_thicker) = (settings.cursor_blinks, settings.thicker_text);
         let step = |id, name, label: String| icon_button(id, name, 24.0, label, colors);
         let keys = |command: Command| format!("{} ({})", command.title(), command.shown_keys());
         let size = stepper(
@@ -114,13 +115,25 @@ impl Workbench {
                 },
             ))
         });
-        let joined = [(false, "Off"), (true, "On")].map(|(on, name)| {
-            let label = format!("Join signs such as !=: {name}");
-            choice(name, label, on == ligatures, colors).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.change_terminals(move |terminal| terminal.ligatures = on, cx);
-                },
-            ))
+        let switch = |setting: &str, is_on: bool, change: fn(&mut Terminal, bool)| {
+            let answers = [(false, "Off"), (true, "On")].map(|(on, name)| {
+                let label = format!("{setting}: {name}");
+                choice(name, label, on == is_on, colors).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.change_terminals(move |terminal| change(terminal, on), cx);
+                    },
+                ))
+            });
+            choices(colors).children(answers)
+        };
+        let blinks = switch("Blinking cursor", blinks, |terminal, on| {
+            terminal.cursor_blinks = on;
+        });
+        let thicker = switch("Thicker text", is_thicker, |terminal, on| {
+            terminal.thicker_text = on;
+        });
+        let joined = switch("Join signs such as !=", ligatures, |terminal, on| {
+            terminal.ligatures = on;
         });
         div()
             .flex()
@@ -134,10 +147,9 @@ impl Workbench {
             .child(row("Extra line height, in percent", line_height))
             .child(row("Space around the text", padding))
             .child(row("Cursor", choices(colors).children(cursors)))
-            .child(row(
-                "Join signs such as != and =>",
-                choices(colors).children(joined),
-            ))
+            .child(row("Blinking cursor", blinks))
+            .child(row("Thicker text", thicker))
+            .child(row("Join signs such as != and =>", joined))
     }
 }
 
@@ -198,7 +210,8 @@ pub(super) fn choice(
     colors: Colors,
 ) -> Stateful<Div> {
     div()
-        .id(name)
+        // Several settings have an answer with the same name.
+        .id(SharedString::from(label.clone()))
         .role(Role::RadioButton)
         .aria_label(SharedString::from(label))
         .aria_toggled(if is_chosen {

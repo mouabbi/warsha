@@ -1,5 +1,6 @@
 //! One terminal on the screen: it connects a program, the engine and the window.
 
+mod blink;
 mod element;
 mod links;
 mod select;
@@ -94,6 +95,7 @@ pub struct Terminal {
     /// An accent that was sent before Windows delivers it.
     sent_accent: String,
     held: Option<Task<()>>,
+    blinking: blink::Blinking,
     record: Arc<Mutex<Record>>,
     began: Instant,
 }
@@ -146,6 +148,7 @@ impl Terminal {
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
+            blinking: blink::Blinking::default(),
             record: Arc::default(),
             began: Instant::now(),
         }

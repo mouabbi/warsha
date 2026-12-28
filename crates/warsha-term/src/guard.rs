@@ -103,7 +103,7 @@ impl Handler for Guard<'_> {
         self.term.set_hyperlink(link.filter(fits));
     }
 
-    // Blinking is not drawn, and the engine would keep the shape of now for the program.
+    // Blinking is for the user to choose, and the engine would keep the shape of now for the program.
     fn set_private_mode(&mut self, mode: PrivateMode) {
         if mode != BLINKING {
             self.term.set_private_mode(mode);
