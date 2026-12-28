@@ -78,8 +78,9 @@ $saved = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 # A second workspace, and then the first one closes with both of its terminals: the question, and Enter.
 Send '^+t' 3
 Click ($rect.Left + 100) ($rect.Top + 129)
-Send '^+q' 1
+Send '^+q' 3
 Save-Screen 'screenshot-close.png'
+$asking = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 Send '~' 3
 $left = (Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw)
 $process.Refresh()
@@ -89,6 +90,7 @@ Remove-Item $agent, $started -ErrorAction Ignore
 if ($place -ne 'C:\Windows') { throw "The agent started in '$place'." }
 if ($saved -notmatch '"name":\s*"web site"') { throw "The menu gave no name: $saved" }
 if ($saved -notmatch '"collapsed":\s*true') { throw "The arrow hid nothing: $saved" }
+if ($asking -notmatch 'web site') { throw 'The workspace closed without a question.' }
 if ($left -match 'web site' -or $left -notmatch '"number":\s*2') { throw "Not only the first workspace closed: $left" }
 Write-Output 'A workspace closed with its terminals.'
 Write-Output 'The menu gave a name, and the arrow hid the terminals.'

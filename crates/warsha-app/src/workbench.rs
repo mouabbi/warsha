@@ -365,7 +365,7 @@ impl Workbench {
         }
     }
 
-    /// Asks first when a program would end.
+    /// Asks first when a program would end, or when the arrangement of several terminals is lost.
     fn ask_to_close_all(
         &mut self,
         panes: Vec<PaneId>,
@@ -375,7 +375,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let mut terminals = panes.iter().filter_map(|pane| self.terminals.get(pane));
-        if !terminals.any(|terminal| terminal.read(cx).is_running()) {
+        let is_running = terminals.any(|terminal| terminal.read(cx).is_running());
+        if !is_running && panes.len() < 2 {
             return self.close_all(&panes, window, cx);
         }
         let answer = window.prompt(
