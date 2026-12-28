@@ -83,6 +83,12 @@ impl Terminal {
         activity.changed().filter(|_| waits)
     }
 
+    /// The user knows about it without going there.
+    pub fn mark_as_seen(&self) {
+        self.look(true);
+        self.look(false);
+    }
+
     /// Called before each picture. What the user looks at needs no mark.
     pub fn look(&self, looking: bool) {
         lock(&self.activity).look(looking, Instant::now());

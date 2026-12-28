@@ -26,7 +26,7 @@ use warsha_session::local::Program;
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::names::Naming;
-use self::palette::Palette;
+use self::palette::{Palette, Shows};
 use self::themes::Gallery;
 use crate::open;
 use crate::terminal::Terminal;
@@ -218,8 +218,9 @@ impl Workbench {
                 self.change_terminals(move |terminal| terminal.font_size = usual, cx);
             }
             Command::Settings => self.toggle_themes(window, cx),
-            Command::Palette => self.toggle_palette(false, window, cx),
-            Command::FindTerminal => self.toggle_palette(true, window, cx),
+            Command::Palette => self.toggle_palette(Shows::Everything, window, cx),
+            Command::FindTerminal => self.toggle_palette(Shows::Terminals, window, cx),
+            Command::Notifications => self.toggle_palette(Shows::Waiting, window, cx),
             Command::FocusMode => {
                 self.is_focus_mode = !self.is_focus_mode;
                 cx.notify();
@@ -687,6 +688,23 @@ impl Workbench {
             icon_button(command.title(), name, 28.0, label(command), colors)
                 .on_click(cx.listener(move |this, _, window, cx| this.run(command, window, cx)))
         };
+        let terminals = self.terminals.values();
+        let waiting = terminals.filter(|terminal| terminal.read(cx).state().wants_attention());
+        let waiting = waiting.count();
+        let bell = button(Command::Notifications, "bell")
+            .relative()
+            .when(waiting > 0, |bell| {
+                let text = format!("{}, {waiting} now", label(Command::Notifications));
+                bell.aria_label(text).child(
+                    div()
+                        .absolute()
+                        .top(px(5.0))
+                        .right(px(5.0))
+                        .size(px(7.0))
+                        .rounded_full()
+                        .bg(colors.waits),
+                )
+            });
         div()
             .relative()
             .flex_none()
@@ -735,6 +753,7 @@ impl Workbench {
                             .child(button(Command::SplitRight, "columns-2"))
                             .child(button(Command::SplitBelow, "rows-2"))
                             .child(button(Command::NewWorkspace, "plus"))
+                            .child(bell)
                             .child(button(Command::Settings, "palette")),
                     ),
             )

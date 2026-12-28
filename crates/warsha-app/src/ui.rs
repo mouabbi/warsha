@@ -122,6 +122,7 @@ fn hsla(color: Rgb) -> Hsla {
 gpui_kit::assets::icon_assets!(
     Icons,
     [
+        Bell,
         ChevronDown,
         ChevronUp,
         Columns2,
