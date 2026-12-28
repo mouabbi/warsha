@@ -37,6 +37,8 @@ pub struct Gallery {
     /// The themes that fit the typed text and the kind.
     found: Vec<&'static Theme>,
     scroll: UniformListScrollHandle,
+    /// Those of this PC whose letters all have the same width.
+    pub fonts: Vec<String>,
     _typed: Subscription,
 }
 
@@ -76,6 +78,7 @@ impl Workbench {
             kind: Kind::All,
             found: theme::find("", Kind::All),
             scroll: UniformListScrollHandle::new(),
+            fonts: super::text::fonts(window),
             _typed: typed,
         };
         if let Some(place) = gallery.place(Config::theme(cx)) {

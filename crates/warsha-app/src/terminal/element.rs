@@ -26,8 +26,10 @@ const SELECTION: f32 = 0.35;
 const FOUND: f32 = 0.2;
 
 /// What the settings say about text.
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Look {
+    /// It may not be installed.
+    font: String,
     size: Pixels,
     /// Around the cells.
     padding: Pixels,
@@ -41,6 +43,7 @@ impl Look {
     fn get(cx: &App) -> Self {
         let settings = Config::terminal(cx);
         Self {
+            font: settings.font.clone(),
             size: px(settings.font_size.into()),
             padding: px(settings.padding.into()),
             height: 1.0 + f32::from(settings.line_height) / 100.0,
@@ -130,9 +133,17 @@ impl Grid {
         }
         let text = window.text_system();
         let installed = text.all_font_names();
-        let is_installed = |name: &&&str| installed.iter().any(|other| other == **name);
-        let family = FONTS.iter().find(is_installed).unwrap_or(&LAST);
-        let mut font = font(*family);
+        // A person can have written the name in the settings.
+        let named = |name: &str| {
+            installed
+                .iter()
+                .find(|font| font.eq_ignore_ascii_case(name))
+        };
+        let [first, second, last] = FONTS;
+        let wanted = [look.font.as_str(), first, second, last];
+        let family = wanted.into_iter().find_map(named);
+        let family = family.map_or(LAST, String::as_str);
+        let mut font = font(family.to_owned());
         if !look.ligatures {
             font.features = FontFeatures::disable_ligatures();
         }
