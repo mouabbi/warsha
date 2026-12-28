@@ -7,7 +7,11 @@ mod measure;
 #[cfg(windows)]
 mod terminal;
 #[cfg(windows)]
+mod ui;
+#[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod workbench;
 
 #[cfg(windows)]
 fn main() {

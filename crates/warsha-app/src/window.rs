@@ -1,29 +1,35 @@
-//! The window: for now one terminal and nothing else.
+//! Opens the window.
 
 use std::collections::HashMap;
 
-use gpui_kit::{App, AppContext, TitlebarOptions, WindowOptions};
+use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use warsha_core::APP_NAME;
 use warsha_session::local::Program;
 
-use crate::terminal::Terminal;
+use crate::ui;
+use crate::workbench::Workbench;
 
 pub fn run() {
     let program = program(std::env::args().skip(1).collect());
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            ui::init(cx);
             crate::terminal::init(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some(APP_NAME.into()),
+                    // The window draws its own top bar.
+                    appears_transparent: true,
                     ..Default::default()
                 }),
+                window_bounds: Some(first_bounds(cx)),
+                window_min_size: Some(size(px(480.0), px(320.0))),
                 ..Default::default()
             };
             let window = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Terminal::new(program, window, cx))
+                cx.new(|cx| Workbench::new(program, window, cx))
             });
             cx.spawn(async move |_| {
                 // Without a window nothing would ever end the program.
@@ -35,6 +41,17 @@ pub fn run() {
             .detach();
             cx.activate(true);
         });
+}
+
+/// In the middle of the main screen, with room for 140 columns and 38 rows if they fit.
+fn first_bounds(cx: &App) -> WindowBounds {
+    let mut room = size(px(1240.0), px(800.0));
+    if let Some(display) = cx.primary_display() {
+        let screen = display.visible_bounds().size;
+        room.width = room.width.min(screen.width * 0.94);
+        room.height = room.height.min(screen.height * 0.94);
+    }
+    WindowBounds::Windowed(Bounds::centered(None, room, cx))
 }
 
 /// What to run: the arguments of this program, or PowerShell in the user's folder.
