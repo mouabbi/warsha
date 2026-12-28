@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, Role, Stateful, Subscription, Window, div, px};
+use gpui_kit::{Context, Div, Entity, Focusable, Role, Stateful, Subscription, Window, div, px};
 use warsha_core::layout::PaneId;
 use warsha_term::find::{Found, MOST};
 
@@ -18,6 +18,12 @@ pub struct Find {
     input: Entity<InputState>,
     found: Found,
     _typed: Subscription,
+}
+
+impl Find {
+    pub fn is_focused(&self, window: &Window, cx: &Context<Workbench>) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
 }
 
 impl Workbench {

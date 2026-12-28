@@ -13,8 +13,8 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 > **Status:** early development. You can open several terminals side by side,
 > move them with the mouse, group them in workspaces, find and copy text, search
 > every command, and choose a theme. It runs on GitHub's Windows machines, but
-> nobody has tested it on a real PC yet, so there is no download. The features below are the plan, and [TASKS.md](TASKS.md) shows what
-> is done.
+> nobody has tested it on a real PC yet, so there is no download.
+> The features below are the plan, and [TASKS.md](TASKS.md) shows what is done.
 
 ![Warsha: a sidebar with one workspace, and two PowerShell terminals side by side](docs/images/window.png)
 

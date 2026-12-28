@@ -10,6 +10,8 @@ use crate::select::Selected;
 
 /// More places than this are not counted.
 pub const MOST: usize = 1000;
+/// In bytes. Nobody types more, and the engine is not made for it.
+const LONGEST: usize = 1000;
 /// A match can begin this many rows above the picture, in a line that takes many rows.
 const ROWS_ABOVE: i32 = 100;
 
@@ -28,9 +30,8 @@ impl Engine {
     /// where it is, if it still fits.
     pub fn find(&mut self, text: &str) -> Found {
         let is_new = self.finder.is_none();
-        // It fails only when the text is much too long.
         self.finder = Some(text)
-            .filter(|text| !text.is_empty())
+            .filter(|text| !text.is_empty() && text.len() <= LONGEST)
             .and_then(|text| RegexSearch::new(&escaped(text)).ok());
         let now = self.chosen().filter(|_| !is_new);
         self.choose(|places| {
@@ -71,8 +72,20 @@ impl Engine {
         };
         let bottom = Point::new(self.term.bottommost_line(), self.term.last_column());
         let top = Point::new(self.term.topmost_line(), Column(0));
-        let places = RegexIter::new(bottom, top, Direction::Left, &self.term, &mut finder);
-        let places: Vec<Match> = places.take(MOST).collect();
+        let all = RegexIter::new(bottom, top, Direction::Left, &self.term, &mut finder);
+        let mut places: Vec<Match> = Vec::new();
+        let mut before = None;
+        // After the first cell the engine goes on at the end again, and never stops.
+        for place in all {
+            if before.is_some_and(|before| *place.start() >= before) || places.len() == MOST {
+                break;
+            }
+            before = Some(*place.start());
+            // `--` is in `----` twice, not three times.
+            if places.last().is_none_or(|last| place.end() < last.start()) {
+                places.push(place);
+            }
+        }
         self.finder = Some(finder);
         let at = pick(&places).unwrap_or(0);
         let Some(place) = places.get(at) else {
@@ -102,12 +115,18 @@ impl Engine {
             .max(Point::new(above, Column(0)));
         let end = Point::new(Line(last), self.term.last_column());
         let places = RegexIter::new(above, end, Direction::Right, &self.term, &mut finder);
-        let found = places
-            .flat_map(|place| {
-                let range = SelectionRange::new(*place.start(), *place.end(), false);
-                self.cells(&range)
-            })
-            .collect();
+        let mut found = Vec::new();
+        let mut before = None;
+        // A wide letter in the row below the end leads the engine around, without a stop.
+        for place in places {
+            let is_new = before.is_none_or(|before| *place.start() > before);
+            if !is_new || *place.start() > end || place.start() > place.end() {
+                break;
+            }
+            before = Some(*place.start());
+            let range = SelectionRange::new(*place.start(), *place.end(), false);
+            found.extend(self.cells(&range));
+        }
         self.finder = Some(finder);
         found
     }
@@ -117,7 +136,8 @@ impl Engine {
 fn escaped(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_ascii_punctuation() {
+        // With a stroke before them, these two are the start and the end of a word.
+        if c.is_ascii_punctuation() && !matches!(c, '<' | '>') {
             escaped.push('\\');
         }
         escaped.push(c);

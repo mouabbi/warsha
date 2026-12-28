@@ -76,6 +76,36 @@ fn signs_mean_themselves_and_large_letters_count_when_typed() {
         assert_eq!(engine.find(text), at(1, 1), "{text}");
     }
     assert_eq!(engine.find("C:\\WORK"), at(0, 0));
+    for sign in (' '..='~').filter(char::is_ascii_punctuation) {
+        let mut engine = self::engine(20, 3, &format!("a{sign}b"));
+        assert_eq!(engine.find(&format!("a{sign}b")), at(1, 1), "{sign}");
+        assert_eq!(engine.find(&sign.to_string()), at(1, 1), "{sign}");
+    }
+}
+
+#[test]
+fn wide_letters_at_the_edges_do_not_lead_it_around() {
+    let mut engine = engine(5, 2, &"漢".repeat(6));
+    assert_eq!(engine.find("漢"), at(1, 6));
+    engine.scroll(1);
+    // The empty cell before a letter that did not fit belongs to it.
+    let row = |row| [cells(row, 0, 2), cells(row, 2, 2), cells(row, 4, 1)];
+    assert_eq!(engine.frame().found, [row(0), row(1)].concat());
+    let mut engine = self::engine(20, 3, "漢");
+    assert_eq!(engine.find("漢"), at(1, 1));
+}
+
+#[test]
+fn places_do_not_lie_over_each_other() {
+    let mut engine = engine(20, 3, "----  ---");
+    assert_eq!(engine.find("--"), at(1, 3));
+}
+
+#[test]
+fn a_very_long_text_is_not_searched() {
+    let mut engine = engine(20, 3, &"a".repeat(1200));
+    assert_eq!(engine.find(&"a".repeat(1100)), at(0, 0));
+    assert_eq!(engine.find(&"a".repeat(900)), at(1, 1));
 }
 
 #[test]

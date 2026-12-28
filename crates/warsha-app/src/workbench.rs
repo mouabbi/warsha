@@ -500,7 +500,10 @@ impl Render for Workbench {
             let terminal = self.terminals.get(pane);
             terminal.is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window))
         });
-        if let Some(focused) = focused {
+        // The text field over a terminal belongs to it.
+        let finds = self.find.as_ref();
+        let finds = finds.filter(|find| find.is_focused(window, cx));
+        if let Some(focused) = focused.or(finds.map(|find| find.pane)) {
             self.spaces.focus(focused);
         }
         // Another shortcut or a button gave the focus to a terminal. Keys go there now.
