@@ -118,7 +118,7 @@ $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose(); $image.Dispose()
-# The search in the panel, by name and by kind, and the first result with an arrow. Then all again.
+# The search in the panel, and the first result with an arrow. Then all again.
 [System.Windows.Forms.SendKeys]::SendWait('gruvbox dark{RIGHT}')
 Start-Sleep -Seconds 2
 $searched = (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme

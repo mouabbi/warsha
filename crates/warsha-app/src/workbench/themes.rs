@@ -14,7 +14,8 @@ use warsha_core::theme::{self, Kind, Rgb, Theme};
 
 use super::text::{choice, choices};
 use super::{
-    CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, ThemeAbove, ThemeBelow, Workbench,
+    CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, TakeTheme, ThemeAbove, ThemeBelow,
+    Workbench,
 };
 use crate::config::Config;
 use crate::ui::{self, Colors, TERMINAL_FONT, floating, icon, icon_button};
@@ -91,6 +92,19 @@ impl Workbench {
         self.back_to_terminal(window, cx);
     }
 
+    /// Enter takes the first theme that was found, unless one of them is chosen already.
+    fn take_theme(&mut self, _: &TakeTheme, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Config::theme(cx);
+        let gallery = self.gallery.as_ref();
+        let first = gallery
+            .filter(|gallery| gallery.place(now).is_none())
+            .and_then(|gallery| gallery.found.first().copied());
+        if let Some(theme) = first {
+            self.choose_theme(theme, cx);
+        }
+        self.close_themes(&CloseThemes, window, cx);
+    }
+
     fn step_theme(&mut self, by: isize, cx: &mut Context<Self>) {
         let Some(gallery) = &self.gallery else {
             return;
@@ -141,6 +155,8 @@ impl Workbench {
             let cards: Vec<_> = cards.collect();
             drawn.push(
                 div()
+                    // The list gives a grid no width, and the cards would follow their names.
+                    .w_full()
                     .grid()
                     .grid_cols(COLUMNS as u16)
                     .gap(px(10.0))
@@ -193,6 +209,8 @@ impl Workbench {
             .aria_label("Themes")
             .flex_none()
             .h(px(HEIGHT))
+            // In a low window the panel scrolls too, but not together with the list.
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(list);
         let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
         let panel = floating("theme panel", colors)
@@ -200,6 +218,7 @@ impl Workbench {
             .role(Role::Dialog)
             .aria_label(format!("Settings, theme: {name}"))
             .on_action(cx.listener(Self::close_themes))
+            .on_action(cx.listener(Self::take_theme))
             .on_action(cx.listener(|this, _: &NextTheme, _, cx| this.step_theme(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTheme, _, cx| this.step_theme(-1, cx)))
             .on_action(

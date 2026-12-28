@@ -46,6 +46,7 @@ gpui_kit::actions!(
     warsha,
     [
         CloseThemes,
+        TakeTheme,
         PreviousTheme,
         NextTheme,
         ThemeAbove,
@@ -74,7 +75,7 @@ pub fn init(cx: &mut App) {
     let find = Some(find.as_str());
     cx.bind_keys([
         KeyBinding::new("escape", CloseThemes, themes),
-        KeyBinding::new("enter", CloseThemes, themes),
+        KeyBinding::new("enter", TakeTheme, themes),
         KeyBinding::new("left", PreviousTheme, themes),
         KeyBinding::new("right", NextTheme, themes),
         KeyBinding::new("up", ThemeAbove, themes),
