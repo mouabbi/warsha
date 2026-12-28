@@ -3,9 +3,13 @@
 use std::ops::RangeInclusive;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, div, px};
+use gpui_kit::{
+    Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, font, px,
+};
 use warsha_core::commands::Command;
-use warsha_core::settings::{CursorShape, FONT_SIZES, LINE_HEIGHTS, PADDINGS, Terminal};
+use warsha_core::settings::{
+    CursorShape, FONT_SIZES, LINE_HEIGHTS, PADDINGS, Terminal, may_be_monospace, step_font,
+};
 
 use super::Workbench;
 use crate::config::Config;
@@ -34,6 +38,15 @@ impl Workbench {
     pub(super) fn step_text(&mut self, by: i16, cx: &mut Context<Self>) {
         let size = stepped(Config::terminal(cx).font_size, by, &FONT_SIZES);
         self.change_terminals(move |terminal| terminal.font_size = size, cx);
+    }
+
+    fn step_font(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(gallery) = &self.gallery else {
+            return;
+        };
+        if let Some(font) = step_font(&gallery.fonts, &Config::terminal(cx).font, by) {
+            self.change_terminals(move |terminal| terminal.font.clone_from(&font), cx);
+        }
     }
 
     fn step_padding(&mut self, by: i16, cx: &mut Context<Self>) {
@@ -74,6 +87,26 @@ impl Workbench {
             step("more space", "plus", "More space".into())
                 .on_click(cx.listener(|this, _, _, cx| this.step_padding(2, cx))),
         );
+        let font = settings.font.clone();
+        let font = div()
+            .flex()
+            .items_center()
+            .child(
+                step("font before", "chevron-left", "Previous font".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.step_font(-1, cx))),
+            )
+            .child(
+                div()
+                    .w(px(170.0))
+                    .text_center()
+                    .truncate()
+                    .font_family(font.clone())
+                    .child(font),
+            )
+            .child(
+                step("font after", "chevron-right", "Next font".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.step_font(1, cx))),
+            );
         let cursors = CURSORS.map(|(cursor, name)| {
             choice(name, format!("Cursor: {name}"), cursor == shape, colors).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -96,6 +129,7 @@ impl Workbench {
             .pt(px(6.0))
             .border_t_1()
             .border_color(colors.line)
+            .child(row("Font", font))
             .child(row("Text size", size))
             .child(row("Extra line height, in percent", line_height))
             .child(row("Space around the text", padding))
@@ -105,6 +139,21 @@ impl Workbench {
                 choices(colors).children(joined),
             ))
     }
+}
+
+/// Those of this PC in which all letters have the same width.
+pub(super) fn fonts(window: &Window) -> Vec<String> {
+    let text = window.text_system();
+    let mut fonts = text.all_font_names();
+    fonts.retain(|name| {
+        if !may_be_monospace(name) {
+            return false;
+        }
+        let id = text.resolve_font(&font(name.clone()));
+        let width = |letter| text.advance(id, px(100.0), letter).map(|size| size.width);
+        matches!((width('i'), width('W')), (Ok(i), Ok(w)) if (i - w).abs() < px(0.5))
+    });
+    fonts
 }
 
 fn stepped(value: u8, by: i16, allowed: &RangeInclusive<u8>) -> u8 {

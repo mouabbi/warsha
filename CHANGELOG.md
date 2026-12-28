@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The settings have the font of the terminals: all fonts of this PC whose letters have the same width.
 - The right mouse button opens a menu on a workspace and on a terminal in the sidebar.
 - A workspace in the sidebar can hide its terminals. It then shows how many there are, and the most
   urgent mark. It stays so at the next start.

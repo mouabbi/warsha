@@ -622,3 +622,32 @@ fn a_file_held_for_a_moment_does_not_stop_saving() {
     assert!(loaded.problem.is_none(), "{:?}", loaded.problem);
     assert_eq!(loaded.content, themed("7"));
 }
+
+#[test]
+fn fonts_for_a_terminal_are_known_by_name() {
+    use warsha_core::settings::may_be_monospace;
+    for font in [
+        "JetBrains Mono",
+        "Consolas",
+        "Courier New",
+        "CaskaydiaCove NF",
+        "FiraCode Nerd Font",
+    ] {
+        assert!(may_be_monospace(font), "{font}");
+    }
+    for font in ["Segoe UI", "Arial", "Info", "Geist"] {
+        assert!(!may_be_monospace(font), "{font}");
+    }
+}
+
+#[test]
+fn fonts_go_around() {
+    use warsha_core::settings::step_font;
+    let fonts = ["A", "B", "C"].map(String::from);
+    let step = |now, by| step_font(&fonts, now, by).expect("a font");
+    assert_eq!(step("A", 1), "B");
+    assert_eq!(step("C", 1), "A");
+    assert_eq!(step("A", -1), "C");
+    assert_eq!(step("not there", -1), "A");
+    assert_eq!(step_font(&[], "A", 1), None);
+}

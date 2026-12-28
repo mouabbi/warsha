@@ -45,6 +45,9 @@ function Save-Screen([string]$Name) {
     $image.Dispose()
 }
 
+# Another font than the usual one, for the pictures.
+$settings = Join-Path $env:APPDATA 'Warsha/settings.json'
+Set-Content $settings '{ "version": 1, "terminal": { "font": "Consolas" } }'
 $process = Start-Process $program -PassThru
 $null = $process.Handle
 Start-Sleep -Seconds 7
@@ -68,6 +71,9 @@ Send 'web site~' 1
 Click ($rect.Left + 215) ($rect.Top + 129)
 Start-Sleep -Seconds 1
 Save-Screen 'screenshot-collapsed.png'
+Send '^,' 2
+Save-Screen 'screenshot-font.png'
+Send '{ESC}' 1
 $saved = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 Stop-Process -Id $process.Id -Force
 Remove-Item $agent, $started -ErrorAction Ignore

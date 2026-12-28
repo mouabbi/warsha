@@ -55,6 +55,38 @@ pub struct Terminal {
     other: Map<String, Value>,
 }
 
+/// Whether a font can be one for a terminal, by its name. Its letters still have to be measured.
+pub fn may_be_monospace(font: &str) -> bool {
+    const WORDS: [&str; 11] = [
+        "mono",
+        "code",
+        "consol",
+        "courier",
+        "nerd",
+        "hack",
+        "iosevka",
+        "terminal",
+        "typewriter",
+        "fixed",
+        "term",
+    ];
+    let font = font.to_lowercase();
+    // The short names of Nerd Fonts, such as "CaskaydiaCove NF".
+    WORDS.iter().any(|word| font.contains(word))
+        || [" nf", " nfm"].iter().any(|end| font.ends_with(end))
+}
+
+/// The font before or after this one in the list, around its ends. One that is not in the list has
+/// the first one after it.
+pub fn step_font(fonts: &[String], now: &str, by: isize) -> Option<String> {
+    let place = fonts.iter().position(|font| font == now);
+    let next = match place {
+        Some(place) => (place as isize + by).rem_euclid(fonts.len() as isize) as usize,
+        None => 0,
+    };
+    fonts.get(next).cloned()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CursorShape {
