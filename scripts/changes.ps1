@@ -66,6 +66,36 @@ $seen = foreach ($n in 1..3) {
     , (Get-Colors "screenshot-changes-$n.png")
     Send '{DOWN}' 3
 }
+# The changed file again, in the whole window and in two columns, which start behind the 320 of the files.
+Send '{UP}' 2
+Send 'f' 2
+$large = Get-Colors 'screenshot-changes-large.png'
+# Near the right side of the window, where the smaller panel does not reach, it has the colour that it
+# has below the lines.
+$picture = New-Object System.Drawing.Bitmap (Join-Path $here 'screenshot-changes-large.png')
+$side = $picture.GetPixel($rect.Right - 22, $rect.Top + 400)
+$inside = $picture.GetPixel($rect.Left + 500, $rect.Top + 560)
+# Behind the removed and the added lines, right of their text.
+$removed = $picture.GetPixel($rect.Right - 60, $rect.Top + 182)
+$added = $picture.GetPixel($rect.Right - 60, $rect.Top + 220)
+$picture.Dispose()
+Send 's' 2
+$null = Get-Colors 'screenshot-changes-beside.png'
+$picture = New-Object System.Drawing.Bitmap (Join-Path $here 'screenshot-changes-beside.png')
+$middle = [int]((355 + $rect.Right - $rect.Left - 27) / 2)
+# Exactly these colours: letters have edges of all colours.
+$points = foreach ($part in @(360, ($middle - 10)), @(($middle + 10), ($rect.Right - $rect.Left - 30))) {
+    foreach ($color in $added, $removed) {
+        $count = 0
+        for ($x = $rect.Left + $part[0]; $x -lt $rect.Left + $part[1]; $x += 3) {
+            for ($y = $rect.Top + 100; $y -lt $rect.Bottom - 60; $y += 3) {
+                if ($picture.GetPixel($x, $y) -eq $color) { $count++ }
+            }
+        }
+        $count
+    }
+}
+$picture.Dispose()
 Send '{ESC}' 1
 $after = Join-Path $here 'after.txt'
 Remove-Item $after -ErrorAction Ignore
@@ -81,5 +111,9 @@ Write-Output "Before: $($before[0]) green, $($before[1]) red. Then: $shown."
 $has = { param($Color, $Than) @($seen | Where-Object { $_[$Color] -gt $before[$Color] + 50 -and $_[$Than] -le $before[$Than] + 50 }).Count }
 $both = @($seen | Where-Object { $_[0] -gt $before[0] + 50 -and $_[1] -gt $before[1] + 50 }).Count
 if ((& $has 0 1) -ne 1 -or (& $has 1 0) -ne 1 -or $both -ne 1) { throw 'Not one new, one deleted and one changed file.' }
+Write-Output "Large: $($large[0]) green, $($large[1]) red. Old: $($points[0]) green, $($points[1]) red. New: $($points[2]) green, $($points[3]) red."
+if ($side -ne $inside) { throw "The panel is not large: $side at the side, $inside in it." }
+if ($large[0] -le 50 -or $large[1] -le 50) { throw 'The large panel does not show the changed lines.' }
+if ($points[0] -or $points[1] -lt 200 -or $points[2] -lt 200 -or $points[3]) { throw 'The lines are not side by side.' }
 if ($back -cne 'back') { throw 'The keys did not go back to the terminal.' }
 Write-Output 'The panel showed a new, a deleted and a changed file.'
