@@ -7,9 +7,10 @@ const LONGEST: usize = 120;
 /// the path of the program as its first title, which becomes a name here.
 pub fn title(reported: Option<&str>, program: &str) -> String {
     let reported = clean(reported.unwrap_or_default());
-    // Windows writes "Administrator: " in front for an elevated program, in its own language.
+    // Windows writes "Administrator: " in front for an elevated program. In French it is
+    // "Administrateur : ".
     let shown = match reported.split_once(": ") {
-        Some((_, path)) if is_program(path) => path,
+        Some((who, path)) if who.starts_with("Admin") && is_program(path) => path,
         _ => reported
             .strip_prefix("Administrator: ")
             .unwrap_or(&reported),

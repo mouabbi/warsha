@@ -10,15 +10,15 @@ written in Rust. It brings the interface and features of
 and adds SSH sessions that keep running when you leave and file paste into
 remote sessions. "Warsha" means "workshop" in Arabic.
 
-> **Status:** early development. The window shows terminals side by side.
-> It runs on GitHub's Windows machines, but nobody has tested it on a real PC
-> yet, so there is no download. The features below are the plan, and
-> [TASKS.md](TASKS.md) shows what is done.
+> **Status:** early development. You can open several terminals side by side,
+> group them in workspaces and find them in the sidebar. It runs on GitHub's
+> Windows machines, but nobody has tested it on a real PC yet, so there is no
+> download. The features below are the plan, and [TASKS.md](TASKS.md) shows what
+> is done.
 
-![PowerShell in Warsha, with colours, box lines, accents, Chinese and emoji](docs/images/terminal.png)
+![Warsha: a sidebar with one workspace, and two PowerShell terminals side by side](docs/images/window.png)
 
-*PowerShell running in Warsha today, on a GitHub Windows machine. The interface
-around it is still to come.*
+*Warsha today, on a GitHub Windows machine.*
 
 ## What it will do
 
