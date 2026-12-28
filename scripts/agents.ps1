@@ -1,6 +1,7 @@
 # The + button shows what can be started, and an agent starts in the folder of the active terminal. A
 # small file stands for the agent. Needs a desktop, and replaces what this user had open, so it is for
 # GitHub's machines.
+# Then the sidebar: the menu of a workspace gives it a name, and its arrow hides the terminals.
 $ErrorActionPreference = 'Stop'
 $program = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/warsha.exe')).Path
 Remove-Item (Join-Path $env:APPDATA 'Warsha/workspaces/open.json*') -ErrorAction Ignore
@@ -25,6 +26,15 @@ function Send([string]$Keys, [int]$Seconds) {
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Seconds $Seconds
 }
+# The left button, or the right one.
+function Click([int]$X, [int]$Y, [switch]$Right) {
+    $null = [Agents.Native]::SetCursorPos($X, $Y)
+    Start-Sleep -Milliseconds 300
+    $down = if ($Right) { 8 } else { 2 }
+    [Agents.Native]::mouse_event($down, 0, 0, 0, [IntPtr]::Zero)
+    [Agents.Native]::mouse_event(2 * $down, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Seconds 1
+}
 function Save-Screen([string]$Name) {
     $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
@@ -43,11 +53,7 @@ if ([Agents.Native]::GetForegroundWindow() -ne $process.MainWindowHandle) { thro
 Send 'cls; cd C:\Windows~' 2
 $rect = New-Object Agents.Native+Rect
 $null = [Agents.Native]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
-$null = [Agents.Native]::SetCursorPos($rect.Right - 87, $rect.Top + 22)
-Start-Sleep -Milliseconds 300
-[Agents.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
-[Agents.Native]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
-Start-Sleep -Seconds 1
+Click ($rect.Right - 87) ($rect.Top + 22)
 Save-Screen 'screenshot-new.png'
 # Without the menu this would go to the terminal, which does not know `claude`.
 Send 'start claude~' 1
@@ -55,7 +61,18 @@ for ($i = 0; $i -lt 40 -and -not (Test-Path $started); $i++) { Start-Sleep -Mill
 Start-Sleep -Seconds 1
 Save-Screen 'screenshot-agent.png'
 $place = if (Test-Path $started) { (Get-Content $started -Raw).Trim() }
+Click ($rect.Left + 100) ($rect.Top + 129) -Right
+Save-Screen 'screenshot-menu.png'
+Send '{DOWN}~' 1
+Send 'web site~' 1
+Click ($rect.Left + 215) ($rect.Top + 129)
+Start-Sleep -Seconds 1
+Save-Screen 'screenshot-collapsed.png'
+$saved = Get-Content (Join-Path $env:APPDATA 'Warsha/workspaces/open.json') -Raw
 Stop-Process -Id $process.Id -Force
 Remove-Item $agent, $started -ErrorAction Ignore
 if ($place -ne 'C:\Windows') { throw "The agent started in '$place'." }
+if ($saved -notmatch '"name":\s*"web site"') { throw "The menu gave no name: $saved" }
+if ($saved -notmatch '"collapsed":\s*true') { throw "The arrow hid nothing: $saved" }
+Write-Output 'The menu gave a name, and the arrow hid the terminals.'
 Write-Output 'The agent started in the folder of the active terminal.'

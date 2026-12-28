@@ -536,3 +536,14 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_question_counts_more_than_anything_else() {
+    use State::{Done, Error, Idle, NeedsInput, Working};
+    let most = |states: &[State]| State::most_urgent(states.iter().copied());
+    assert_eq!(most(&[]), Idle);
+    assert_eq!(most(&[Idle, Working, Idle]), Working);
+    assert_eq!(most(&[Done, Working]), Done);
+    assert_eq!(most(&[Error, Done]), Error);
+    assert_eq!(most(&[NeedsInput, Error, Done, Working]), NeedsInput);
+}

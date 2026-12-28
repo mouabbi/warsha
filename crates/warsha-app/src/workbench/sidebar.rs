@@ -1,5 +1,6 @@
 //! The list of workspaces and their terminals at the left.
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
@@ -28,8 +29,11 @@ impl Workbench {
         let mut rows = Vec::new();
         for space in self.spaces.list() {
             rows.push(self.space_row(space, colors, cx));
+            if space.collapsed {
+                continue;
+            }
             for pane in space.layout.panes() {
-                rows.push(self.pane_row(pane, space.number, colors, cx));
+                rows.push(self.pane_row(pane, space, colors, cx));
             }
         }
         div()
@@ -121,15 +125,47 @@ impl Workbench {
             .is_some_and(|s| s.number == space.number);
         let active = space.active;
         let title = space.title();
-        let row = row(("workspace", space.number), title.clone()).child(icon(
-            "folder",
-            16.0,
-            colors.folder,
-        ));
+        let number = space.number;
+        let panes = space.layout.panes();
+        let is_collapsed = space.collapsed;
+        let states = panes.iter().filter_map(|pane| self.terminals.get(pane));
+        let state = State::most_urgent(states.map(|terminal| terminal.read(cx).state()));
+        let mut label_text = title.clone();
+        if is_collapsed {
+            label_text = match panes.len() {
+                1 => format!("{title}, 1 terminal"),
+                count => format!("{title}, {count} terminals"),
+            };
+            if let Some(name) = state_name(state) {
+                label_text = format!("{label_text}, {name}");
+            }
+        }
+        let row = row(("workspace", number), label_text).child(icon("folder", 16.0, colors.folder));
         if let Some(field) = self.draw_naming(space.number, cx) {
             return row.child(field).into_any_element();
         }
-        row.hover(|style| style.bg(colors.text.opacity(0.06)))
+        let (arrow, arrow_label) = if is_collapsed {
+            ("chevron-right", "Show the terminals")
+        } else {
+            ("chevron-down", "Hide the terminals")
+        };
+        let arrow = icon_button(("collapse", number), arrow, 20.0, arrow_label, colors).on_click(
+            cx.listener(move |this, _, _, cx| {
+                // Not also a click on the row.
+                cx.stop_propagation();
+                this.collapse(number, cx);
+            }),
+        );
+        let group = format!("space {number}");
+        row.group(group.clone())
+            // Its terminal has no row that could show it.
+            .when(is_collapsed && is_shown, |row| {
+                row.bg(colors.accent.opacity(0.20))
+                    .border_color(colors.accent.opacity(0.28))
+            })
+            .when(!(is_collapsed && is_shown), |row| {
+                row.hover(|style| style.bg(colors.text.opacity(0.06)))
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus(active, window, cx);
                 if event.click_count() == 2 {
@@ -139,13 +175,28 @@ impl Workbench {
             .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
             .on_drop(Self::drop_on(Some(space.number), cx))
             .child(name(title).when(is_shown, |name| name.font_weight(FontWeight::SEMIBOLD)))
+            .when(is_collapsed, |row| {
+                row.child(folder_name(panes.len().to_string(), colors))
+                    .children(mark(state, colors))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .when(!is_collapsed, |arrow| {
+                        arrow
+                            .invisible()
+                            .group_hover(group, |style| style.visible())
+                    })
+                    .child(arrow),
+            )
+            .context_menu(Self::space_menu(number, active, is_collapsed, cx))
             .into_any_element()
     }
 
     fn pane_row(
         &self,
         pane: PaneId,
-        workspace: u64,
+        space: &Space,
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -160,6 +211,7 @@ impl Workbench {
             label_text = format!("{label_text}, {name}");
         }
         let is_active = self.spaces.active() == Some(pane);
+        let is_split = space.layout.panes().len() > 1;
         let group = format!("row {}", pane.0);
         let close = icon_button(
             ("end", pane.0),
@@ -192,7 +244,7 @@ impl Workbench {
                 |dragged, offset, _, cx| cx.new(|_| Chip::new(dragged, offset)),
             )
             .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
-            .on_drop(Self::drop_on(Some(workspace), cx))
+            .on_drop(Self::drop_on(Some(space.number), cx))
             .child(icon("square-terminal", 16.0, colors.shell))
             .child(name(title).min_w(px(40.0)))
             .children(folder.map(|folder| folder_name(folder, colors)))
@@ -206,6 +258,7 @@ impl Workbench {
                     .group_hover(group, |style| style.visible())
                     .child(close),
             )
+            .context_menu(Self::pane_menu(pane, is_split, cx))
             .into_any_element()
     }
 
