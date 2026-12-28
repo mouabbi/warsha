@@ -7,6 +7,7 @@
 - The window opens where it was closed, with the same size. A window at the
   edge (Win+Left) opens as it was before that. If that screen is gone, it opens on the
   main one.
+- Fixed: the search could freeze the window when the output had wide letters.
 - Programs that use the mouse, such as `vim` or `htop`, get clicks, drags and moves. With Shift, the
   mouse selects text there.
 - Ctrl+Shift+F finds text in the output of a terminal, also far above. Enter goes further up,
