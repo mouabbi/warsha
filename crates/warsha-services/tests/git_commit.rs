@@ -219,7 +219,7 @@ fn what_cannot_be_committed_is_refused() {
 }
 
 #[test]
-fn during_a_merge_git_says_why_not() {
+fn a_merge_is_not_finished_by_accident() {
     let repo = Repo::with(&["a", "b"]);
     repo.git(&["switch", "-q", "-c", "other"]);
     repo.write("a", "other\n");
@@ -239,9 +239,87 @@ fn during_a_merge_git_says_why_not() {
     repo.write("a", "both\n");
     repo.git(&["add", "a"]);
     let partial = repo.commit(&["a"], "x");
-    let Err(GitError::Failed { message, .. }) = partial else {
-        panic!("{partial:?}");
-    };
-    assert!(!message.is_empty());
+    assert!(matches!(partial, Err(GitError::Unfinished)), "{partial:?}");
     assert!(repo.path().join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn a_file_that_leaves_the_repository_takes_nothing_with_it() {
+    let repo = Repo::with(&["secret", "a"]);
+    repo.write("secret", "a new password\n");
+    repo.write(".git/info/exclude", "secret\n");
+    repo.git(&["rm", "-q", "--cached", "secret"]);
+    repo.commit(&["secret"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "D\tsecret\n");
+    assert!(repo.path().join("secret").exists());
+    // And one with a new file at its old name.
+    repo.git(&["mv", "a", "b"]);
+    repo.write("a", "not chosen\n");
+    repo.commit(&["b"], "x").expect("a commit");
+    assert_eq!(repo.committed(), "D\ta\nA\tb\n");
+    assert_eq!(repo.state(), "?? a\n");
+}
+
+#[test]
+fn a_file_can_become_a_folder_and_a_folder_a_file() {
+    let repo = Repo::with(&["a", "b/c"]);
+    fs::remove_file(repo.path().join("a")).expect("no file");
+    repo.write("a/new", "new\n");
+    fs::remove_dir_all(repo.path().join("b")).expect("no folder");
+    repo.write("b", "new\n");
+    repo.commit(&["a", "a/new", "b", "b/c"], "x")
+        .expect("a commit");
+    assert_eq!(repo.git(&["ls-files"]), "a/new\nb\n");
+    assert_eq!(repo.state(), "");
+}
+
+#[test]
+fn another_case_of_a_name_can_be_committed() {
+    let repo = Repo::with(&["name"]);
+    repo.git(&["mv", "name", "Name"]);
+    repo.write("Name", "old\nnew\n");
+    repo.commit(&["Name"], "x").expect("a commit");
+    assert_eq!(repo.git(&["ls-files"]), "Name\n");
+    assert_eq!(repo.state(), "");
+}
+
+#[test]
+fn a_hook_sees_what_it_sees_in_a_terminal() {
+    let repo = Repo::with(&["a.rs", "b.rs"]);
+    repo.write("a.rs", "new\n");
+    repo.write("b.rs", "new\n");
+    repo.git(&["add", "b.rs"]);
+    // Patterns work in it, and it sees only the chosen files.
+    repo.hook(
+        "pre-commit",
+        "git diff --cached --name-only -- '*.rs' >.git/seen",
+    );
+    repo.commit(&["a.rs"], "x").expect("a commit");
+    let seen = fs::read_to_string(repo.path().join(".git/seen"));
+    assert_eq!(seen.expect("the names"), "a.rs\n");
+    // What it changes is in the commit too.
+    repo.hook("pre-commit", "echo hook >b.rs\ngit add b.rs");
+    repo.commit(&["b.rs"], "x").expect("a commit");
+    assert_eq!(repo.git(&["show", "HEAD:b.rs"]), "hook\n");
+    assert_eq!(repo.state(), "");
+}
+
+#[test]
+fn a_failure_leaves_what_was_staged() {
+    let repo = Repo::with(&["a", "b"]);
+    repo.hook("pre-commit", "exit 1");
+    repo.git(&["rm", "-q", "--cached", "a"]);
+    repo.write("n", "staged\n");
+    repo.git(&["add", "n"]);
+    repo.write("n", "disk\n");
+    let before = repo.git(&["ls-files", "--stage"]);
+    repo.commit(&["n"], "x").expect_err("a refusal");
+    assert_eq!(repo.git(&["ls-files", "--stage"]), before);
+    // A commit of the same content.
+    repo.write("b", "new\n");
+    let files = repo.files();
+    let b = files.iter().find(|file| file.path == "b").expect("b");
+    repo.write("b", "old\n");
+    let same = repo.open().commit(&[b], "x");
+    assert!(matches!(same, Err(GitError::NoChanges)), "{same:?}");
 }
