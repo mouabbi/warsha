@@ -73,3 +73,5 @@ the maintainer.
 | 2026-12-28 | Default theme | Graphite (dark) in place of Govi's Paper (white) | Asked by the maintainer. Paper stays one of the nine themes |
 | 2026-12-28 | Fonts | Geist 1.10.0 and JetBrains Mono 2.304, seven unchanged files in the program, about 1.5 MB | SPEC 5.1 and 5.7. Ligatures are off, so that each sign keeps its place |
 | 2026-12-28 | Closing a terminal or the window | Always asks while a program runs, also for a shell that only waits | The app cannot see yet whether something runs in the shell (T13.4). Losing the work of an agent is worse than one more click |
+| 2026-12-28 | Theme panel | `Ctrl+,` opens a floating panel with the nine themes, without search or filter | All settings (T26.2) and the iTerm2 themes (T20.3) come later. Then the themes move into the settings inside the terminal area (SPEC 5.2), with search and filter (F08) |
+| 2026-12-28 | Mistakes in `settings.json` while the app runs | The next change in the app saves the settings from before, keeps the changed file as a copy, and tells the user | Falling back to the defaults would lose every other setting |

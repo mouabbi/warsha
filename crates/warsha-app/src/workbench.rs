@@ -398,6 +398,10 @@ impl Render for Workbench {
         if let Some(focused) = focused {
             self.spaces.focus(focused);
         }
+        // Another shortcut or a button gave the focus to a terminal. Keys go there now.
+        if self.has_themes && !self.themes_focus.is_focused(window) {
+            self.has_themes = false;
+        }
         div()
             .key_context(CONTEXT)
             .relative()
@@ -457,7 +461,10 @@ impl Render for Workbench {
                             .map(|space| self.panes(space, colors, cx).flex_1().min_w_0()),
                     ),
             )
-            .when(self.has_themes, |all| all.child(self.themes(colors, cx)))
+            .when(self.has_themes, |all| {
+                all.child(self.themes(window, colors, cx))
+            })
+            .children(Self::notice(colors, cx))
     }
 }
 

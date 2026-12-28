@@ -105,7 +105,20 @@ $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose(); $image.Dispose()
-[System.Windows.Forms.SendKeys]::SendWait('{LEFT}{ESC}')
+# A mistake that a person makes in the file is kept as a copy, and a message tells it.
+$mistake = '{"version":1,}'
+Set-Content $settings $mistake
+[System.Windows.Forms.SendKeys]::SendWait('{LEFT}')
+Start-Sleep -Seconds 2
+$repaired = (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme
+$kept = Get-Content "$settings.damaged-1" -ErrorAction Ignore
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-notice.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+# A shortcut that moves the focus closes the panel, so the keys below reach a terminal.
+[System.Windows.Forms.SendKeys]::SendWait('%{LEFT}')
 Start-Sleep -Seconds 1
 $after = 'after.txt'
 Remove-Item $after -ErrorAction Ignore
@@ -135,6 +148,8 @@ if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent cam
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
 if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
+if ($repaired -cne 'graphite') { throw "After a mistake in the file, the settings have the theme '$repaired'." }
+if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }
 if ((Get-Content $after -ErrorAction Ignore) -cne 'typed') { throw 'The keys did not go back to the terminal after the theme panel.' }
 Write-Output "Window '$title' on a screen of $($area.Width) x $($area.Height), $($colors.Count) colours."
 if (-not $title) { throw 'The program runs, but has no window.' }
