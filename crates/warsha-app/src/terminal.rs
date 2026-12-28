@@ -419,7 +419,7 @@ impl Focusable for Terminal {
 
 impl Render for Terminal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wants_mouse = keys::wants_mouse(Mods::default(), self.engine().mode());
+        let wants_mouse = self.engine().wants_mouse(Mods::default());
         div()
             .size_full()
             .track_focus(&self.focus)

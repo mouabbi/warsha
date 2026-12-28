@@ -15,6 +15,7 @@ $escape = [string][char]27
 try {
     [Console]::Write("$escape[?1000h$escape[?1006h")
     $stream = [Console]::OpenStandardInput()
+    Set-Content "$Out.ready" 'ready'
     $bytes = New-Object byte[] 100
     $text = ''
     # The end of `ESC [ < 0 ; column ; row m`, when the button goes up.

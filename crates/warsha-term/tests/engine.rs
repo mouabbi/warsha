@@ -3,7 +3,7 @@ use std::sync::Arc;
 use proptest::prelude::*;
 use warsha_term::engine::{Engine, Happened, Size};
 use warsha_term::frame::{Block, Cursor, CursorKind, Frame, Palette, Row, Run, Style, Underline};
-use warsha_term::keys::Mode;
+use warsha_term::keys::{Mode, Mods};
 use warsha_term::status::{Progress, SUPPORT_REPLY, StatusEvent};
 
 const FRONT: u32 = 0xeeeeee;
@@ -236,6 +236,15 @@ fn a_program_can_replace_and_ask_for_colors() {
     );
     engine.feed(b"\x1b]104\x07\x1b]111\x07");
     assert_eq!(engine.frame().rows[0].runs[0].style.color, 0x111111);
+}
+
+#[test]
+fn the_history_does_not_belong_to_the_program() {
+    let mut engine = engine(20, 2);
+    engine.feed(b"1\r\n2\r\n3\x1b[?1000h");
+    assert!(engine.wants_mouse(Mods::default()));
+    engine.scroll(1);
+    assert!(!engine.wants_mouse(Mods::default()));
 }
 
 #[test]

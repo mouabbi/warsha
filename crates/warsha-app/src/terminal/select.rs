@@ -7,7 +7,7 @@ use gpui_kit::{
     MouseUpEvent, Pixels, Point, Task, Window,
 };
 use warsha_term::find::Found;
-use warsha_term::keys::{self, Button, Mouse};
+use warsha_term::keys::{self, Button, Mods, Mouse};
 use warsha_term::select::By;
 
 use super::{Terminal, to_mods};
@@ -43,11 +43,15 @@ fn button(button: MouseButton) -> Option<Button> {
 impl Terminal {
     /// The program gets a click when it asked for the mouse. Otherwise the left button selects.
     pub fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let mode = self.engine().mode();
-        if keys::wants_mouse(to_mods(event.modifiers), mode) {
+        // One button at a time.
+        if self.selecting.mouse.is_some() && event.button != MouseButton::Left {
+            return;
+        }
+        if self.engine().wants_mouse(to_mods(event.modifiers)) {
             let pressed = button(event.button);
-            // One button at a time.
-            if let Some(button) = pressed.filter(|_| self.reporting.button.is_none()) {
+            // The same one again: it went up while another workspace was shown.
+            let before = self.reporting.button;
+            if let Some(button) = pressed.filter(|_| before.is_none() || before == pressed) {
                 self.engine().unselect();
                 self.reporting.button = pressed;
                 self.report(Mouse::Down(button), event.position, event.modifiers);
@@ -61,8 +65,8 @@ impl Terminal {
     /// The mouse over this terminal, without a button.
     pub fn hover(&mut self, event: &MouseMoveEvent) {
         if event.pressed_button.is_none() && self.reporting.button.is_none() {
-            let mode = self.engine().mode();
-            if keys::wants_mouse(to_mods(event.modifiers), mode) {
+            let wants_mouse = self.engine().wants_mouse(to_mods(event.modifiers));
+            if wants_mouse {
                 self.report(Mouse::Move(None), event.position, event.modifiers);
             }
         }
@@ -97,7 +101,11 @@ impl Terminal {
         let (x, row) = self.grid.place_at(event.position);
         {
             let mut engine = self.engine();
-            if !(event.modifiers.shift && engine.select_to(x, row)) {
+            // For a program with the mouse, Shift only says that the user selects.
+            let goes_on = event.modifiers.shift
+                && event.click_count == 1
+                && !engine.wants_mouse(Mods::default());
+            if !(goes_on && engine.select_to(x, row)) {
                 engine.select(by, x, row);
             }
         }

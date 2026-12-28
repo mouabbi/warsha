@@ -266,11 +266,13 @@ Start-Sleep -Seconds 1
 $word = [System.Windows.Forms.Clipboard]::GetText()
 # A program that asks for the mouse gets a click in the third row.
 $mouse = 'mouse.txt'
-Remove-Item $mouse -ErrorAction Ignore
+Remove-Item $mouse, "$mouse.ready" -ErrorAction Ignore
 $place = Join-Path (Get-Location) $mouse
 $asks = (Resolve-Path (Join-Path $PSScriptRoot 'mouse.ps1')).Path
-[System.Windows.Forms.SendKeys]::SendWait("powershell -NoProfile -ExecutionPolicy Bypass -File '$asks' '$place'~")
-Start-Sleep -Seconds 6
+[System.Windows.Forms.SendKeys]::SendWait("powershell -NoProfile -ExecutionPolicy Bypass -File '$asks'  '$place'~")
+# Two spaces: on this keyboard, `'` takes the first one.
+foreach ($wait in 1..60) { if (Test-Path "$mouse.ready") { break }; Start-Sleep -Milliseconds 500 }
+Start-Sleep -Seconds 1
 Move-Mouse $x ($first + 40)
 [Warsha.Native]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
 Start-Sleep -Milliseconds 100
