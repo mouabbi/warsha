@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
+    AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
     SharedString, Stateful, Window, div, linear_color_stop, linear_gradient, px,
 };
 use warsha_core::commands::Command;
@@ -119,20 +119,26 @@ impl Workbench {
             .shown()
             .is_some_and(|s| s.number == space.number);
         let active = space.active;
-        row(
-            ("workspace", space.number),
-            format!("Workspace {}", space.number),
-        )
-        .hover(|style| style.bg(colors.text.opacity(0.06)))
-        .on_click(cx.listener(move |this, _, window, cx| this.focus(active, window, cx)))
-        .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
-        .on_drop(Self::drop_on(Some(space.number), cx))
-        .child(icon("folder", 16.0, colors.folder))
-        .child(
-            name(format!("Workspace {}", space.number))
-                .when(is_shown, |name| name.font_weight(FontWeight::SEMIBOLD)),
-        )
-        .into_any_element()
+        let title = space.title();
+        let row = row(("workspace", space.number), title.clone()).child(icon(
+            "folder",
+            16.0,
+            colors.folder,
+        ));
+        if let Some(field) = self.draw_naming(space.number, cx) {
+            return row.child(field).into_any_element();
+        }
+        row.hover(|style| style.bg(colors.text.opacity(0.06)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.focus(active, window, cx);
+                if event.click_count() == 2 {
+                    this.run(Command::RenameWorkspace, window, cx);
+                }
+            }))
+            .drag_over::<DraggedPane>(move |style, _, _, _| style.bg(colors.accent.opacity(0.14)))
+            .on_drop(Self::drop_on(Some(space.number), cx))
+            .child(name(title).when(is_shown, |name| name.font_weight(FontWeight::SEMIBOLD)))
+            .into_any_element()
     }
 
     fn pane_row(

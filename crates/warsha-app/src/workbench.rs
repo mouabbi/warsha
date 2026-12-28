@@ -2,6 +2,7 @@
 
 mod drag;
 mod find;
+mod names;
 mod palette;
 mod sidebar;
 mod text;
@@ -24,6 +25,7 @@ use warsha_session::local::Program;
 
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
+use self::names::Naming;
 use self::palette::Palette;
 use self::themes::Gallery;
 use crate::open;
@@ -57,6 +59,8 @@ gpui_kit::actions!(
         CloseFind,
         FindOlder,
         FindNewer,
+        TakeName,
+        CancelName,
     ]
 );
 
@@ -73,7 +77,11 @@ pub fn init(cx: &mut App) {
     let themes = Some(themes.as_str());
     let find = format!("{} > Input", find::CONTEXT);
     let find = Some(find.as_str());
+    let name = format!("{} > Input", names::CONTEXT);
+    let name = Some(name.as_str());
     cx.bind_keys([
+        KeyBinding::new("escape", CancelName, name),
+        KeyBinding::new("enter", TakeName, name),
         KeyBinding::new("escape", CloseThemes, themes),
         KeyBinding::new("enter", TakeTheme, themes),
         KeyBinding::new("left", PreviousTheme, themes),
@@ -102,8 +110,9 @@ pub struct Workbench {
     gallery: Option<Gallery>,
     palette: Option<Palette>,
     find: Option<Find>,
-    /// "Close terminal" was chosen with Enter, which is still down.
-    closes_on_release: bool,
+    naming: Option<Naming>,
+    /// Chosen with Enter, which is still down and would answer what comes next.
+    on_release: Option<Command>,
     /// Where a terminal that is being dragged would go.
     target: Option<Target>,
     /// The size of the place for the terminals in the last picture.
@@ -155,7 +164,8 @@ impl Workbench {
             gallery: None,
             palette: None,
             find: None,
-            closes_on_release: false,
+            naming: None,
+            on_release: None,
             target: None,
             area: Rect::new(0.0, 0.0),
             is_asking: false,
@@ -164,9 +174,10 @@ impl Workbench {
 
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         // After another action, Enter that goes up belongs to that one.
-        self.closes_on_release = false;
+        self.on_release = None;
         match command {
             Command::NewWorkspace => self.new_workspace(window, cx),
+            Command::RenameWorkspace => self.begin_naming(window, cx),
             Command::SplitRight => self.split_active(Side::Right, window, cx),
             Command::SplitBelow => self.split_active(Side::Bottom, window, cx),
             Command::CloseTerminal => {

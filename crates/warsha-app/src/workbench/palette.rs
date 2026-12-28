@@ -137,11 +137,11 @@ impl Workbench {
             let is_split = panes.len() > 1;
             // Terminals often have the same title.
             let notes = (1..).map(move |place| {
-                let number = space.number;
+                let name = space.title();
                 if is_split {
-                    format!("Workspace {number}, terminal {place}")
+                    format!("{name}, terminal {place}")
                 } else {
-                    format!("Workspace {number}")
+                    name
                 }
             });
             panes.into_iter().zip(notes)
@@ -178,8 +178,11 @@ impl Workbench {
         };
         self.close_palette(window, cx);
         match does {
-            // It asks. Enter that is still down would answer.
-            Does::Command(Command::CloseTerminal) if with_key => self.closes_on_release = true,
+            Does::Command(command @ (Command::CloseTerminal | Command::RenameWorkspace))
+                if with_key =>
+            {
+                self.on_release = Some(command);
+            }
             Does::Command(command) => self.run(command, window, cx),
             // Unknown when it has closed meanwhile.
             Does::Terminal(pane) => self.focus(pane, window, cx),
@@ -189,15 +192,17 @@ impl Workbench {
         self.skip_held_key(cx);
     }
 
-    /// Enter that chose "Close terminal" is up again.
+    /// Enter that chose something in the palette is up again.
     pub(super) fn key_up(
         &mut self,
         event: &KeyUpEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key == "enter" && std::mem::take(&mut self.closes_on_release) {
-            self.run(Command::CloseTerminal, window, cx);
+        if event.keystroke.key == "enter"
+            && let Some(command) = self.on_release.take()
+        {
+            self.run(command, window, cx);
         }
     }
 
