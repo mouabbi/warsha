@@ -89,6 +89,11 @@ impl Workbench {
             .map(|(pane, area)| Target {
                 pane,
                 zone: DropZone::at(x, y, area),
+            })
+            // Nothing is shown where there is no room.
+            .filter(|to| {
+                let mut spaces = self.spaces.clone();
+                spaces.dock(dragged, to.pane, to.zone, self.area)
             });
         if self.target != target {
             self.target = target;

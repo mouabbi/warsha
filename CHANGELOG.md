@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Terminals move with the mouse: drag the header or the row in the sidebar to another terminal or workspace. Programs keep running.
+- Terminals move with the mouse: drag the header, or the row in the sidebar, onto another terminal or onto a workspace in the sidebar. Programs keep running.
 - A command palette (Ctrl+Shift+K) that finds every action, terminal and theme.
 - A panel with the nine themes (Ctrl+,). A choice is seen at once and kept in the settings.
 - The fonts Geist and JetBrains Mono come with the program.

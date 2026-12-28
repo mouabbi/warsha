@@ -2,8 +2,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, DragMoveEvent, Empty, FontWeight, Role, SharedString, Stateful,
-    Window, div, linear_color_stop, linear_gradient, px,
+    AnyElement, App, Context, Div, DragMoveEvent, Empty, FontWeight, MouseButton, Role,
+    SharedString, Stateful, Window, div, linear_color_stop, linear_gradient, px,
 };
 use warsha_core::commands::Command;
 use warsha_core::layout::PaneId;
@@ -98,9 +98,18 @@ impl Workbench {
                     .px(px(8.0))
                     .pb(px(8.0))
                     .overflow_y_scroll()
-                    // Beside the rows, a terminal gets a workspace of its own.
-                    .on_drop(Self::drop_on(None, cx))
-                    .children(rows),
+                    .children(rows)
+                    // Below the rows, a terminal gets a workspace of its own.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(ROW))
+                            .rounded(px(8.0))
+                            .drag_over::<DraggedPane>(move |style, _, _, _| {
+                                style.bg(colors.accent.opacity(0.14))
+                            })
+                            .on_drop(Self::drop_on(None, cx)),
+                    ),
             )
     }
 
@@ -176,6 +185,8 @@ impl Workbench {
             .child(
                 div()
                     .flex_none()
+                    // It does not begin a drag of the row.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .invisible()
                     .group_hover(group, |style| style.visible())
                     .child(close),
