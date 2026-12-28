@@ -86,6 +86,27 @@ Remove-Item $where -ErrorAction Ignore
 # The one on the right was split from it, so it has the same folder.
 Send "Set-Content '$where' {(}Get-Location{)}.Path~" 3
 Save-Picture 'screenshot-folders.png'
+# In focus mode, the terminals get the room of the bars.
+$heights = foreach ($step in 1..3) {
+    Remove-Item $named -ErrorAction Ignore
+    Send "Set-Content '$named' {(}[Console]::WindowHeight{)}~" 3
+    Get-Content $named -ErrorAction Ignore
+    if ($step -eq 2) { Save-Picture 'screenshot-focus.png' }
+    if ($step -lt 3) { Send '{F11}' 2 }
+}
+# The search for terminals knows the workspace. Enter goes to the terminal at the left.
+Send '^+p' 1
+Send 'terminal 1' 1
+Save-Picture 'screenshot-terminals.png'
+Send '~' 1
+Remove-Item $named -ErrorAction Ignore
+Send "Set-Content '$named' `$PID~" 3
+$left = Get-Content $named -ErrorAction Ignore
+Send '%{RIGHT}' 1
+Send "Add-Content '$named' `$PID~" 3
+$both = @(Get-Content $named -ErrorAction Ignore)
+if ([int]$heights[1] -le [int]$heights[0] -or $heights[2] -ne $heights[0]) { throw "The heights were '$heights'." }
+if (-not $left -or $both.Count -ne 2 -or $both[0] -eq $both[1]) { throw "The search for terminals chose '$both'." }
 $folder = Get-Content $where -ErrorAction Ignore
 if ($folder -cne 'C:\Windows') { throw "The terminal came back in '$folder'." }
 Stop-Process -Id $process.Id -Force

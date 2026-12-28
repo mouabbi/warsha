@@ -33,6 +33,8 @@ use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
 
 const TOP_BAR: f32 = 48.0;
+/// In focus mode, the only thing beside the terminals: the way back.
+const FOCUS_BAR: f32 = 24.0;
 /// Around the terminals.
 const MARGIN: f32 = 12.0;
 const HEADER: f32 = 30.0;
@@ -106,6 +108,8 @@ pub struct Workbench {
     /// Each pane of `spaces` has one.
     terminals: HashMap<PaneId, Entity<Terminal>>,
     has_sidebar: bool,
+    /// Only the terminals are shown.
+    is_focus_mode: bool,
     sidebar_width: f32,
     gallery: Option<Gallery>,
     palette: Option<Palette>,
@@ -160,6 +164,7 @@ impl Workbench {
             terminals,
             spaces,
             has_sidebar: true,
+            is_focus_mode: false,
             sidebar_width: sidebar::WIDTH,
             gallery: None,
             palette: None,
@@ -203,7 +208,12 @@ impl Workbench {
                 self.change_terminals(move |terminal| terminal.font_size = usual, cx);
             }
             Command::Settings => self.toggle_themes(window, cx),
-            Command::Palette => self.toggle_palette(window, cx),
+            Command::Palette => self.toggle_palette(false, window, cx),
+            Command::FindTerminal => self.toggle_palette(true, window, cx),
+            Command::FocusMode => {
+                self.is_focus_mode = !self.is_focus_mode;
+                cx.notify();
+            }
         }
     }
 
@@ -227,7 +237,9 @@ impl Workbench {
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.has_sidebar = !self.has_sidebar;
+        // In focus mode it is hidden, so this shows it.
+        self.has_sidebar = self.is_focus_mode || !self.has_sidebar;
+        self.is_focus_mode = false;
         cx.notify();
     }
 
@@ -529,14 +541,20 @@ impl Render for Workbench {
         let size = window.viewport_size();
         let length = |all: gpui_kit::Pixels, less: f32| f64::from((f32::from(all) - less).max(1.0));
         let sidebar_width = sidebar_width(self.sidebar_width, size.width.into());
-        let beside = if self.has_sidebar {
+        let has_sidebar = self.has_sidebar && !self.is_focus_mode;
+        let top_bar = if self.is_focus_mode {
+            FOCUS_BAR
+        } else {
+            TOP_BAR
+        };
+        let beside = if has_sidebar {
             sidebar_width + sidebar::GAP
         } else {
             0.0
         };
         self.area = Rect::new(
             length(size.width, 2.0 * MARGIN + beside),
-            length(size.height, TOP_BAR + MARGIN),
+            length(size.height, top_bar + MARGIN),
         );
         // A click can have moved the focus.
         let panes = self.spaces.shown().map(|space| space.layout.panes());
@@ -591,7 +609,11 @@ impl Render for Workbench {
                     this.run(*command, window, cx);
                 }
             }))
-            .child(self.top_bar(sidebar_width, window, colors, cx))
+            .child(if self.is_focus_mode {
+                focus_bar(colors, cx)
+            } else {
+                self.top_bar(sidebar_width, window, colors, cx)
+            })
             .child(
                 div()
                     .flex()
@@ -600,7 +622,7 @@ impl Render for Workbench {
                     .px(px(MARGIN))
                     .pb(px(MARGIN))
                     .on_drag_move(cx.listener(Self::drag_edge))
-                    .when(self.has_sidebar, |row| {
+                    .when(has_sidebar, |row| {
                         row.child(self.sidebar(sidebar_width, colors, cx))
                             .child(self.sidebar_edge(colors))
                     })
@@ -696,6 +718,44 @@ impl Workbench {
 /// The name of a button, with its shortcut.
 fn label(command: Command) -> String {
     format!("{} ({})", command.title(), command.shown_keys())
+}
+
+/// The window can still be moved, and nobody is left without a way back.
+fn focus_bar(colors: Colors, cx: &mut Context<Workbench>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .h(px(FOCUS_BAR))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .window_control_area(WindowControlArea::Drag),
+        )
+        .child(
+            div()
+                .id("leave focus mode")
+                .role(Role::Button)
+                .aria_label("Leave focus mode")
+                .relative()
+                .flex()
+                .items_center()
+                .h_full()
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .text_size(px(11.0))
+                .text_color(colors.muted)
+                .hover(|style| style.bg(colors.text.opacity(0.06)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.run(Command::FocusMode, window, cx);
+                }))
+                .child(format!(
+                    "{} shows everything again",
+                    Command::FocusMode.shown_keys()
+                )),
+        )
 }
 
 fn place(area: Rect) -> Div {

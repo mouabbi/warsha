@@ -23,6 +23,8 @@ const ROWS: f32 = 11.0;
 const MOST: usize = 100;
 
 pub struct Palette {
+    /// Commands and themes are left out.
+    only_terminals: bool,
     input: Entity<InputState>,
     entries: Vec<Entry>,
     /// The places in `entries` that fit the typed text.
@@ -51,6 +53,14 @@ impl Entry {
             note,
             does,
         }
+    }
+}
+
+fn placeholder(only_terminals: bool) -> &'static str {
+    if only_terminals {
+        "Search terminals by title or workspace"
+    } else {
+        "Search commands, terminals and themes"
     }
 }
 
@@ -89,13 +99,18 @@ impl Palette {
 }
 
 impl Workbench {
-    pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+    pub(super) fn toggle_palette(
+        &mut self,
+        only_terminals: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.palette.as_ref().map(|palette| palette.only_terminals);
+        if shown == Some(only_terminals) {
             return self.close_palette(window, cx);
         }
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search commands, terminals and themes")
-        });
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder(only_terminals)));
         let typed = cx.subscribe_in(
             &input,
             window,
@@ -112,8 +127,12 @@ impl Workbench {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        let entries = self.entries(cx);
+        let mut entries = self.entries(cx);
+        if only_terminals {
+            entries.retain(|entry| matches!(entry.does, Does::Terminal(_)));
+        }
         self.palette = Some(Palette {
+            only_terminals,
             input,
             found: (0..entries.len().min(MOST)).collect(),
             entries,
@@ -178,9 +197,11 @@ impl Workbench {
         };
         self.close_palette(window, cx);
         match does {
-            Does::Command(command @ (Command::CloseTerminal | Command::RenameWorkspace))
-                if with_key =>
-            {
+            Does::Command(
+                command @ (Command::CloseTerminal
+                | Command::RenameWorkspace
+                | Command::FindTerminal),
+            ) if with_key => {
                 self.on_release = Some(command);
             }
             Does::Command(command) => self.run(command, window, cx),
@@ -271,7 +292,7 @@ impl Workbench {
                     .child(icon("search", 15.0, colors.muted))
                     .child(
                         Input::new(&palette.input)
-                            .aria_label("Search commands, terminals and themes")
+                            .aria_label(placeholder(palette.only_terminals))
                             .appearance(false)
                             .flex_1(),
                     ),
