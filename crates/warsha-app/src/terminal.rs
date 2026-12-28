@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, NoAction,
-    ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task,
-    UTF16Selection, Window, div,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, NoAction, ParentElement, Pixels,
+    Point, PromptLevel, Render, ScrollDelta, ScrollEvent, Styled, Task, UTF16Selection, Window,
+    div,
 };
 use warsha_core::settings::CursorShape;
 use warsha_core::theme::Theme;
@@ -28,7 +29,7 @@ use warsha_term::record;
 use crate::config::Config;
 use crate::measure;
 use element::{Grid, TerminalElement};
-use select::Selecting;
+use select::{Reporting, Selecting};
 
 /// Lines kept above the screen.
 const HISTORY: usize = 10_000;
@@ -65,6 +66,7 @@ pub struct Terminal {
     /// Parts of lines that the wheel or a touchpad moved.
     wheel: f32,
     selecting: Selecting,
+    reporting: Reporting,
     /// What an input method shows before it is final.
     composing: String,
     /// An accent that was sent before Windows delivers it.
@@ -110,6 +112,7 @@ impl Terminal {
             grid: Grid::default(),
             wheel: 0.0,
             selecting: Selecting::default(),
+            reporting: Reporting::default(),
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
@@ -416,20 +419,19 @@ impl Focusable for Terminal {
 
 impl Render for Terminal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let wants_mouse = self.engine().wants_mouse(Mods::default());
         div()
             .size_full()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_key_down(cx.listener(Self::key_down))
             .on_scroll(cx.listener(Self::scroll))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event, window, cx| {
-                    window.focus(&this.focus, cx);
-                    this.begin_selecting(event, cx);
-                }),
-            )
-            .cursor_text()
+            .on_any_mouse_down(cx.listener(|this, event, window, cx| {
+                window.focus(&this.focus, cx);
+                this.mouse_down(event, cx);
+            }))
+            .on_mouse_move(cx.listener(|this, event, _, _| this.hover(event)))
+            .when(!wants_mouse, |terminal| terminal.cursor_text())
             .child(TerminalElement::new(cx.entity()))
     }
 }

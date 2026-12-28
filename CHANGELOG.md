@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Programs that use the mouse, such as `vim` or `htop`, get clicks, drags and moves. With Shift, the
+  mouse selects text there.
 - Ctrl+Shift+F finds text in the output of a terminal, also far above. Enter goes further up,
   Shift+Enter down. The place that was found stays selected, ready to copy.
 - Boxes and bars that programs draw have no gaps between their cells. Lines of text have 8% more room, which the

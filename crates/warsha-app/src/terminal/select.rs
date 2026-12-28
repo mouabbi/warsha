@@ -1,15 +1,16 @@
-//! Selecting text with the mouse, finding it, and copying it.
+//! The mouse for programs, and selecting text with it, finding it, and copying it.
 
 use std::time::Duration;
 
 use gpui_kit::{
-    ClipboardItem, Context, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Task, Window,
+    ClipboardItem, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Task, Window,
 };
 use warsha_term::find::Found;
+use warsha_term::keys::{self, Button, Mods, Mouse};
 use warsha_term::select::By;
 
-use super::Terminal;
+use super::{Terminal, to_mods};
 
 /// While the mouse is above or below the text, it scrolls this often.
 const SCROLL_EVERY: Duration = Duration::from_millis(50);
@@ -22,10 +23,75 @@ pub struct Selecting {
     scrolls: Option<Task<()>>,
 }
 
+/// The mouse, while a program gets it.
+#[derive(Default)]
+pub struct Reporting {
+    button: Option<Button>,
+    /// The cell that the program knows.
+    cell: Option<(u16, u16)>,
+}
+
+fn button(button: MouseButton) -> Option<Button> {
+    match button {
+        MouseButton::Left => Some(Button::Left),
+        MouseButton::Middle => Some(Button::Middle),
+        MouseButton::Right => Some(Button::Right),
+        MouseButton::Navigate(_) => None,
+    }
+}
+
 impl Terminal {
+    /// The program gets a click when it asked for the mouse. Otherwise the left button selects.
+    pub fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        // One button at a time.
+        if self.selecting.mouse.is_some() && event.button != MouseButton::Left {
+            return;
+        }
+        if self.engine().wants_mouse(to_mods(event.modifiers)) {
+            let pressed = button(event.button);
+            // The same one again: it went up while another workspace was shown.
+            let before = self.reporting.button;
+            if let Some(button) = pressed.filter(|_| before.is_none() || before == pressed) {
+                self.engine().unselect();
+                self.reporting.button = pressed;
+                self.report(Mouse::Down(button), event.position, event.modifiers);
+                cx.notify();
+            }
+        } else if event.button == MouseButton::Left {
+            self.begin_selecting(event, cx);
+        }
+    }
+
+    /// The mouse over this terminal, without a button.
+    pub fn hover(&mut self, event: &MouseMoveEvent) {
+        if event.pressed_button.is_none() && self.reporting.button.is_none() {
+            let wants_mouse = self.engine().wants_mouse(to_mods(event.modifiers));
+            if wants_mouse {
+                self.report(Mouse::Move(None), event.position, event.modifiers);
+            }
+        }
+    }
+
+    fn report(&mut self, what: Mouse, position: Point<Pixels>, modifiers: Modifiers) {
+        let (mode, size) = {
+            let engine = self.engine();
+            (engine.mode(), engine.size())
+        };
+        // The mouse can be beside the cells while a button is down.
+        let (col, row) = self.grid.cell_at(position);
+        let cell = (col.min(size.cols - 1), row.min(size.rows - 1));
+        let is_same = self.reporting.cell.replace(cell) == Some(cell);
+        if is_same && matches!(what, Mouse::Move(_)) {
+            return;
+        }
+        if let Some(bytes) = keys::mouse(what, cell.0, cell.1, to_mods(modifiers), mode) {
+            self.send(bytes);
+        }
+    }
+
     /// One click selects letters, two words and three lines. Alt selects a block, and Shift goes
     /// on with the selection that is there.
-    pub fn begin_selecting(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn begin_selecting(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let by = match event.click_count.saturating_sub(1) % 3 {
             0 if event.modifiers.alt => By::Block,
             0 => By::Letter,
@@ -35,7 +101,11 @@ impl Terminal {
         let (x, row) = self.grid.place_at(event.position);
         {
             let mut engine = self.engine();
-            if !(event.modifiers.shift && engine.select_to(x, row)) {
+            // For a program with the mouse, Shift only says that the user selects.
+            let goes_on = event.modifiers.shift
+                && event.click_count == 1
+                && !engine.wants_mouse(Mods::default());
+            if !(goes_on && engine.select_to(x, row)) {
                 engine.select(by, x, row);
             }
         }
@@ -56,11 +126,22 @@ impl Terminal {
             }
         });
         let terminal = this.downgrade();
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
             if phase.capture() {
-                let _ = terminal.update(cx, |this, _| this.selecting = Selecting::default());
+                let _ = terminal.update(cx, |this, _| this.mouse_up(event));
             }
         });
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent) {
+        self.selecting = Selecting::default();
+        if let Some(button) = self
+            .reporting
+            .button
+            .take_if(|pressed| button(event.button) == Some(*pressed))
+        {
+            self.report(Mouse::Up(button), event.position, event.modifiers);
+        }
     }
 
     /// Finds a text as it is written.
@@ -80,6 +161,15 @@ impl Terminal {
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pressed) = self.reporting.button {
+            if event.pressed_button.is_some() {
+                self.report(Mouse::Move(Some(pressed)), event.position, event.modifiers);
+            } else {
+                // It went up where the window did not see it.
+                self.reporting.button = None;
+                self.report(Mouse::Up(pressed), event.position, event.modifiers);
+            }
+        }
         if self.selecting.mouse.is_none() {
             return;
         }

@@ -15,6 +15,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
 
 use crate::frame::{CursorKind, Frame, Painter, Palette};
 use crate::guard::{Budget, Guard};
+use crate::keys::{self, Mods};
 use crate::select::BETWEEN_WORDS;
 use crate::status::{SUPPORT_REPLY, StatusEvent, StatusReader};
 
@@ -258,6 +259,13 @@ impl Engine {
     /// The modes that decide how keys, wheel and pasted text are sent.
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
+    }
+
+    /// Whether the mouse belongs to the program. With Shift it selects text instead, and so it does
+    /// in the history, which the program does not know.
+    pub fn wants_mouse(&self, mods: Mods) -> bool {
+        let is_scrolled = self.term.grid().display_offset() > 0;
+        !is_scrolled && keys::wants_mouse(mods, self.mode())
     }
 
     /// The picture now. Rows that did not change since the last one are the same `Arc`.

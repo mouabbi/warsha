@@ -163,10 +163,10 @@ pub fn wheel(lines: i32, col: u16, row: u16, mods: Mods, mode: Mode) -> Wheel {
     // Enough for any wheel, and never a flood of input.
     let lines = lines.clamp(-50, 50);
     let count = lines.unsigned_abs() as usize;
-    if mode.intersects(Mode::MOUSE_MODE) && !mods.shift {
+    if wants_mouse(mods, mode) {
         let button =
             if lines > 0 { 64 } else { 65 } + 8 * u8::from(mods.alt) + 16 * u8::from(mods.ctrl);
-        return Wheel::Send(report(button, col, row, mode).repeat(count));
+        return Wheel::Send(report(button, true, col, row, mode).repeat(count));
     }
     if mode.contains(Mode::ALT_SCREEN) {
         if !mode.contains(Mode::ALTERNATE_SCROLL) || mods.shift {
@@ -178,11 +178,60 @@ pub fn wheel(lines: i32, col: u16, row: u16, mods: Mods, mode: Mode) -> Wheel {
     Wheel::Scroll(lines)
 }
 
-fn report(button: u8, col: u16, row: u16, mode: Mode) -> Vec<u8> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    Down(Button),
+    Up(Button),
+    /// To another cell, with the button that is down.
+    Move(Option<Button>),
+}
+
+/// Whether the mouse belongs to the program. With Shift it selects text instead.
+pub fn wants_mouse(mods: Mods, mode: Mode) -> bool {
+    mode.intersects(Mode::MOUSE_MODE) && !mods.shift
+}
+
+/// What the program gets, if it asked for this. `col` and `row` are counted from 0.
+pub fn mouse(event: Mouse, col: u16, row: u16, mods: Mods, mode: Mode) -> Option<Vec<u8>> {
+    let is_wanted = match event {
+        Mouse::Down(_) | Mouse::Up(_) => mode.intersects(Mode::MOUSE_MODE),
+        Mouse::Move(Some(_)) => mode.intersects(Mode::MOUSE_DRAG | Mode::MOUSE_MOTION),
+        Mouse::Move(None) => mode.contains(Mode::MOUSE_MOTION),
+    };
+    if !is_wanted {
+        return None;
+    }
+    let number = |button| match button {
+        Button::Left => 0,
+        Button::Middle => 1,
+        Button::Right => 2,
+    };
+    let is_down = !matches!(event, Mouse::Up(_));
+    let button = match event {
+        Mouse::Down(button) => number(button),
+        // Only the newer form can say which one.
+        Mouse::Up(button) if mode.contains(Mode::SGR_MOUSE) => number(button),
+        Mouse::Up(_) => 3,
+        Mouse::Move(button) => 32 + button.map_or(3, number),
+    };
+    let button =
+        button + 4 * u8::from(mods.shift) + 8 * u8::from(mods.alt) + 16 * u8::from(mods.ctrl);
+    Some(report(button, is_down, col, row, mode)).filter(|bytes| !bytes.is_empty())
+}
+
+fn report(button: u8, is_down: bool, col: u16, row: u16, mode: Mode) -> Vec<u8> {
     let (col, row) = (u32::from(col) + 1, u32::from(row) + 1);
     if mode.contains(Mode::SGR_MOUSE) {
         let mut text = String::new();
-        let _ = write!(text, "\x1b[<{button};{col};{row}M");
+        let end = if is_down { 'M' } else { 'm' };
+        let _ = write!(text, "\x1b[<{button};{col};{row}{end}");
         return text.into_bytes();
     }
     if mode.contains(Mode::UTF8_MOUSE) {

@@ -1,4 +1,6 @@
-use warsha_term::keys::{Key, Mode, Mods, Wheel, encode, paste, wheel};
+use warsha_term::keys::{
+    Button, Key, Mode, Mods, Mouse, Wheel, encode, mouse, paste, wants_mouse, wheel,
+};
 
 const NONE: Mods = Mods {
     shift: false,
@@ -122,6 +124,41 @@ fn the_wheel_scrolls_or_tells_the_program() {
         panic!("not sent")
     };
     assert_eq!(flood.len(), 150);
+}
+
+#[test]
+fn the_mouse_tells_the_program_what_it_asked_for() {
+    let sent = |event, mods, mode| {
+        let bytes = mouse(event, 4, 9, mods, mode)?;
+        Some(String::from_utf8(bytes).expect("text"))
+    };
+    let (left, right) = (Mouse::Down(Button::Left), Mouse::Up(Button::Right));
+    let (drag, hover) = (Mouse::Move(Some(Button::Middle)), Mouse::Move(None));
+    let sgr = Mode::SGR_MOUSE;
+    let (click, held, all) = (
+        sgr | Mode::MOUSE_REPORT_CLICK,
+        sgr | Mode::MOUSE_DRAG,
+        sgr | Mode::MOUSE_MOTION,
+    );
+    for (event, mods, mode, expected) in [
+        (left, NONE, sgr, None),
+        (left, NONE, click, Some("\x1b[<0;5;10M")),
+        (left, CTRL, click, Some("\x1b[<16;5;10M")),
+        (right, ALT, click, Some("\x1b[<10;5;10m")),
+        (drag, NONE, click, None),
+        (drag, NONE, held, Some("\x1b[<33;5;10M")),
+        (hover, NONE, held, None),
+        (hover, NONE, all, Some("\x1b[<35;5;10M")),
+        // The old form does not say which button went up.
+        (left, NONE, Mode::MOUSE_MOTION, Some("\x1b[M %*")),
+        (right, NONE, Mode::MOUSE_MOTION, Some("\x1b[M#%*")),
+    ] {
+        let expected = expected.map(str::to_owned);
+        assert_eq!(sent(event, mods, mode), expected, "{event:?} {mode:?}");
+    }
+    let far = mouse(left, 300, 1, NONE, Mode::MOUSE_REPORT_CLICK);
+    assert_eq!(far, None, "the old form cannot say it");
+    assert!(wants_mouse(NONE, click) && !wants_mouse(SHIFT, click) && !wants_mouse(NONE, sgr));
 }
 
 #[test]
