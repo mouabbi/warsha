@@ -129,11 +129,11 @@ impl Terminal {
                 Target::File(name) => {
                     let path = written_file(name, folder.as_deref())?;
                     // Without `..`, and without the names of devices.
-                    let path = std::path::absolute(path.trim_end_matches('\\')).ok()?;
-                    let is_on_drive = local_folder(path.to_str()?).is_some();
-                    // Explorer shows it in the folder above.
-                    let is_right = is_on_drive && path.parent().is_some();
-                    is_right.then(|| (path, link.cells.clone()))
+                    let path = std::path::absolute(path).ok()?;
+                    // A whole drive has no folder above, where Explorer could show it. Without
+                    // its last sign it is no folder any more.
+                    let path = local_folder(path.to_str()?.trim_end_matches('\\'))?;
+                    Some((PathBuf::from(path), link.cells.clone()))
                 }
                 Target::Web(_) => None,
             })
