@@ -1,6 +1,7 @@
 //! One terminal on the screen: it connects a program, the engine and the window.
 
 mod element;
+mod links;
 mod select;
 
 use std::fs::File;
@@ -30,8 +31,9 @@ use warsha_term::record;
 use warsha_term::status::StatusEvent;
 
 use crate::config::Config;
-use crate::measure;
+use crate::{measure, ui};
 use element::{Grid, TerminalElement};
+use links::Pointing;
 use select::{Reporting, Selecting};
 
 /// Lines kept above the screen.
@@ -80,6 +82,7 @@ pub struct Terminal {
     wheel: f32,
     selecting: Selecting,
     reporting: Reporting,
+    pointing: Pointing,
     /// What an input method shows before it is final.
     composing: String,
     /// An accent that was sent before Windows delivers it.
@@ -130,6 +133,7 @@ impl Terminal {
             wheel: 0.0,
             selecting: Selecting::default(),
             reporting: Reporting::default(),
+            pointing: Pointing::default(),
             composing: String::new(),
             sent_accent: String::new(),
             held: None,
@@ -503,8 +507,11 @@ impl Focusable for Terminal {
 }
 
 impl Render for Terminal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.look_for_links(window.modifiers(), cx);
+        let label = self.pointing.label(ui::Colors::get(cx));
         let wants_mouse = self.engine().wants_mouse(Mods::default());
+        let is_link = self.pointing.is_link();
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -515,9 +522,16 @@ impl Render for Terminal {
                 window.focus(&this.focus, cx);
                 this.mouse_down(event, cx);
             }))
-            .on_mouse_move(cx.listener(|this, event, _, _| this.hover(event)))
-            .when(!wants_mouse, |terminal| terminal.cursor_text())
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.hover(event, cx)))
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.keys_changed(event, cx)))
+            .map(|terminal| match (is_link, wants_mouse) {
+                (true, _) => terminal.cursor_pointer(),
+                (false, false) => terminal.cursor_text(),
+                (false, true) => terminal,
+            })
+            .relative()
             .child(TerminalElement::new(cx.entity()))
+            .children(label)
     }
 }
 

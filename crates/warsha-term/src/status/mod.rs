@@ -4,6 +4,7 @@
 //! bytes, so the engine always receives them unchanged.
 
 mod osc;
+pub(crate) use osc::folder_url;
 mod program;
 mod reader;
 

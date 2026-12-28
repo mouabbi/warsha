@@ -42,7 +42,11 @@ fn button(button: MouseButton) -> Option<Button> {
 
 impl Terminal {
     /// The program gets a click when it asked for the mouse. Otherwise the left button selects.
+    /// A link that is shown as one comes before both.
     pub fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.open_link(event, cx) {
+            return;
+        }
         // One button at a time.
         if self.selecting.mouse.is_some() && event.button != MouseButton::Left {
             return;
@@ -63,7 +67,9 @@ impl Terminal {
     }
 
     /// The mouse over this terminal, without a button.
-    pub fn hover(&mut self, event: &MouseMoveEvent) {
+    pub fn hover(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let place = event.pressed_button.is_none().then_some(event.position);
+        self.point_at(place, event.modifiers, cx);
         if event.pressed_button.is_none() && self.reporting.button.is_none() {
             let wants_mouse = self.engine().wants_mouse(to_mods(event.modifiers));
             if wants_mouse {
@@ -161,6 +167,9 @@ impl Terminal {
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.grid.bounds().contains(&event.position) {
+            self.point_at(None, event.modifiers, cx);
+        }
         if let Some(pressed) = self.reporting.button {
             if event.pressed_button.is_some() {
                 self.report(Mouse::Move(Some(pressed)), event.position, event.modifiers);

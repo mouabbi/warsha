@@ -279,3 +279,27 @@ fn a_reported_folder_needs_a_drive() {
         assert_eq!(folder(text), None, "{text}");
     }
 }
+
+#[test]
+fn files_in_the_output_are_only_looked_for_on_drives() {
+    use warsha_core::paths::written_file;
+    let file = |name| written_file(name, Some(r"C:\work\"));
+    assert_eq!(file("src/main.rs").as_deref(), Some(r"C:\work\src\main.rs"));
+    assert_eq!(file(r"..\a b.txt").as_deref(), Some(r"C:\work\..\a b.txt"));
+    assert_eq!(file("/temp/x").as_deref(), Some(r"C:\temp\x"));
+    assert_eq!(file("D:/x.txt").as_deref(), Some(r"D:\x.txt"));
+    for name in [
+        r"\\server\share\x",
+        "//server/share",
+        r"\\?\C:\x",
+        r"/\server\x",
+        "C:x",
+        r"C:\x:stream",
+        "x:stream",
+        "a\nb",
+    ] {
+        assert_eq!(file(name), None, "{name}");
+    }
+    assert_eq!(written_file("main.rs", None), None);
+    assert_eq!(written_file("main.rs", Some(r"\\server\share")), None);
+}

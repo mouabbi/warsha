@@ -57,6 +57,8 @@ pub struct Grid {
     scale: f32,
     cell: gpui_kit::Size<Pixels>,
     origin: Point<Pixels>,
+    /// With the border around the cells.
+    bounds: Bounds<Pixels>,
     cursor: Bounds<Pixels>,
     rows: Vec<(Arc<Row>, Vec<Text>)>,
 }
@@ -75,6 +77,10 @@ enum Drawn {
 impl Grid {
     pub fn cell_height(&self) -> Pixels {
         self.cell.height.max(px(1.0))
+    }
+
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds
     }
 
     /// Where the cursor is, for the window of an input method.
@@ -338,6 +344,7 @@ impl Element for TerminalElement {
             terminal.grid.measure(Look::get(cx), window);
             let padding = terminal.grid.look.padding;
             terminal.grid.origin = terminal.grid.whole(bounds.origin + point(padding, padding));
+            terminal.grid.bounds = bounds;
             terminal.fit(cells(bounds, &terminal.grid));
             let frame = terminal.engine().frame();
             terminal.show_held_later(cx);
@@ -430,6 +437,13 @@ fn picture(
     for (cells, part) in found.chain(selected) {
         let area = terminal.grid.area(cells.col, cells.row, cells.cells);
         picture.blocks.push(fill(area, accent.opacity(part)));
+    }
+    for cells in terminal.pointing.cells() {
+        let area = terminal.grid.area(cells.col, cells.row, cells.cells);
+        let thin = px(1.0);
+        let place = point(area.origin.x, area.origin.y + area.size.height - thin);
+        let line = Bounds::new(place, size(area.size.width, thin));
+        picture.shapes.push(fill(line, accent));
     }
     let Some(cursor) = frame.cursor else {
         return picture;
