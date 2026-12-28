@@ -133,7 +133,7 @@ fn stepper(less: Stateful<Div>, value: u8, more: Stateful<Div>) -> Div {
 }
 
 /// Holds the choices of one setting, of which one is chosen.
-fn choices(colors: Colors) -> Div {
+pub(super) fn choices(colors: Colors) -> Div {
     div()
         .flex()
         .p(px(2.0))
@@ -142,7 +142,12 @@ fn choices(colors: Colors) -> Div {
         .bg(colors.text.opacity(0.07))
 }
 
-fn choice(name: &'static str, label: String, is_chosen: bool, colors: Colors) -> Stateful<Div> {
+pub(super) fn choice(
+    name: &'static str,
+    label: String,
+    is_chosen: bool,
+    colors: Colors,
+) -> Stateful<Div> {
     div()
         .id(name)
         .role(Role::RadioButton)

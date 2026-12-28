@@ -74,7 +74,7 @@ pub fn folder() -> Option<PathBuf> {
 
 impl Config {
     pub fn theme(cx: &App) -> &'static Theme {
-        theme::preset(&cx.global::<Self>().settings.appearance.theme)
+        theme::theme(&cx.global::<Self>().settings.appearance.theme)
     }
 
     pub fn problem(cx: &App) -> Option<String> {

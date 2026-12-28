@@ -11,9 +11,9 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, SharedString,
-    Window, WindowControlArea, black, div, px, rgb,
+    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Empty, Entity, Focusable,
+    FontWeight, Hsla, KeyBinding, MouseButton, PromptLevel, Render, Role, SharedString, Window,
+    WindowControlArea, black, div, px, rgb,
 };
 use warsha_core::APP_NAME;
 use warsha_core::commands::Command;
@@ -25,6 +25,7 @@ use warsha_session::local::Program;
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::palette::Palette;
+use self::themes::Gallery;
 use crate::open;
 use crate::terminal::Terminal;
 use crate::ui::{Colors, button_group, icon, icon_button};
@@ -47,6 +48,8 @@ gpui_kit::actions!(
         CloseThemes,
         PreviousTheme,
         NextTheme,
+        ThemeAbove,
+        ThemeBelow,
         ClosePalette,
         PaletteUp,
         PaletteDown,
@@ -62,10 +65,11 @@ pub fn init(cx: &mut App) {
         let keys = command.more_keys().iter().copied().chain([command.keys()]);
         keys.map(move |keys| KeyBinding::new(keys, Run(command), on))
     }));
-    let themes = Some(themes::CONTEXT);
     // As deep as the keys of the text field itself, which come earlier and so do not count.
     let field = format!("{} > Input", palette::CONTEXT);
     let field = Some(field.as_str());
+    let themes = format!("{} > Input", themes::CONTEXT);
+    let themes = Some(themes.as_str());
     let find = format!("{} > Input", find::CONTEXT);
     let find = Some(find.as_str());
     cx.bind_keys([
@@ -73,6 +77,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", CloseThemes, themes),
         KeyBinding::new("left", PreviousTheme, themes),
         KeyBinding::new("right", NextTheme, themes),
+        KeyBinding::new("up", ThemeAbove, themes),
+        KeyBinding::new("down", ThemeBelow, themes),
         KeyBinding::new("escape", ClosePalette, field),
         KeyBinding::new("up", PaletteUp, field),
         KeyBinding::new("down", PaletteDown, field),
@@ -92,8 +98,7 @@ pub struct Workbench {
     terminals: HashMap<PaneId, Entity<Terminal>>,
     has_sidebar: bool,
     sidebar_width: f32,
-    has_themes: bool,
-    themes_focus: FocusHandle,
+    gallery: Option<Gallery>,
     palette: Option<Palette>,
     find: Option<Find>,
     /// "Close terminal" was chosen with Enter, which is still down.
@@ -137,8 +142,7 @@ impl Workbench {
             spaces,
             has_sidebar: true,
             sidebar_width: sidebar::WIDTH,
-            has_themes: false,
-            themes_focus: cx.focus_handle(),
+            gallery: None,
             palette: None,
             find: None,
             closes_on_release: false,
@@ -513,8 +517,9 @@ impl Render for Workbench {
             self.spaces.focus(focused);
         }
         // Another shortcut or a button gave the focus to a terminal. Keys go there now.
-        if self.has_themes && !self.themes_focus.is_focused(window) {
-            self.has_themes = false;
+        let gallery = self.gallery.as_ref();
+        if gallery.is_some_and(|gallery| !gallery.is_focused(window, cx)) {
+            self.gallery = None;
         }
         if self
             .palette
@@ -561,9 +566,9 @@ impl Render for Workbench {
                             .map(|space| self.panes(space, colors, cx).flex_1().min_w_0()),
                     ),
             )
-            .when(self.has_themes, |all| {
-                all.child(self.themes(window, colors, cx))
-            })
+            .children(
+                (self.gallery.as_ref()).map(|gallery| self.themes(gallery, window, colors, cx)),
+            )
             // It must not lie over the place where a terminal is dropped.
             .when(!cx.has_active_drag(), |all| {
                 all.children(Self::notice(colors, cx))

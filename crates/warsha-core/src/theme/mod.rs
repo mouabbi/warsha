@@ -3,9 +3,11 @@
 //! Ported from Govi's `GoviAppearance.swift`, MIT License; see NOTICE.
 
 mod chrome;
+mod collection;
 mod presets;
 
 pub use chrome::{ChromeMode, ChromePalette, contrast, readable};
+pub use collection::{Kind, all, find};
 pub use presets::PRESETS;
 
 /// An opaque colour.
@@ -35,10 +37,11 @@ impl Rgb {
 /// The theme of a new user. Govi starts with Paper, which is white.
 pub const DEFAULT_THEME: &str = "graphite";
 
-/// The preset with this id, or the default one.
-pub fn preset(id: &str) -> &'static Theme {
+/// The theme with this id, or the default one. The collection is only read when no preset has it.
+pub fn theme(id: &str) -> &'static Theme {
     let find = |id| PRESETS.iter().find(|theme| theme.id == id);
     find(id)
+        .or_else(|| all().iter().find(|theme| theme.id == id))
         .or_else(|| find(DEFAULT_THEME))
         .unwrap_or(&PRESETS[0])
 }

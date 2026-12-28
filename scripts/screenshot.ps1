@@ -118,6 +118,17 @@ $graphics = [System.Drawing.Graphics]::FromImage($image)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $image.Save((Join-Path (Get-Location) 'screenshot-themes.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose(); $image.Dispose()
+# The search in the panel, by name and by kind, and the first result with an arrow. Then all again.
+[System.Windows.Forms.SendKeys]::SendWait('gruvbox dark{RIGHT}')
+Start-Sleep -Seconds 2
+$searched = (Get-Content $settings -Raw | ConvertFrom-Json).appearance.theme
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$graphics = [System.Drawing.Graphics]::FromImage($image)
+$graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save((Join-Path (Get-Location) 'screenshot-search.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$graphics.Dispose(); $image.Dispose()
+[System.Windows.Forms.SendKeys]::SendWait('^a{BACKSPACE}midnight{RIGHT}^a{BACKSPACE}')
+Start-Sleep -Seconds 1
 # The size of the text, while the panel is open. The keys are plus and zero of the main block.
 foreach ($key in 0xBB, 0xBB, 0x30, 0xBB) {
     Send-Key 0x11 $false; Send-Key $key $false; Send-Key $key $true; Send-Key 0x11 $true
@@ -301,6 +312,7 @@ if ((Get-Content $next -ErrorAction Ignore) -cne 'once') { throw 'The accent cam
 if ((Get-Content $split -ErrorAction Ignore) -cne 'beside') { throw 'The second terminal did not run its command.' }
 if ((Get-Content $back -ErrorAction Ignore) -cne 'again') { throw 'The focus did not come back after a workspace closed.' }
 if ($chosen -cne 'midnight') { throw "The settings have the theme '$chosen'." }
+if ($searched -cne 'Gruvbox Dark') { throw "The search in the panel chose '$searched'." }
 if ($size -ne 15) { throw "The settings have the text size '$size'." }
 if ($repaired -cne 'graphite') { throw "After a mistake in the file, the settings have the theme '$repaired'." }
 if ($kept -cne $mistake) { throw 'The file with the mistake was not kept.' }

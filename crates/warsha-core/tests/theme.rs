@@ -1,8 +1,10 @@
 //! Interface colours against the results of Govi's own code, and against the contrast rule.
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use warsha_core::theme::{
-    ChromeMode, ChromePalette, DEFAULT_THEME, PRESETS, Rgb, contrast, preset, readable,
+    self, ChromeMode, ChromePalette, DEFAULT_THEME, Kind, PRESETS, Rgb, contrast, readable, theme,
 };
 
 const MODES: [ChromeMode; 3] = [ChromeMode::Follow, ChromeMode::Light, ChromeMode::Dark];
@@ -81,10 +83,10 @@ fn presets_are_the_nine_of_govi_and_readable() {
 
 #[test]
 fn a_new_user_gets_a_dark_theme() {
-    assert!(preset(DEFAULT_THEME).dark);
-    assert_eq!(preset(DEFAULT_THEME).id, "graphite");
-    assert_eq!(preset("paper").id, "paper");
-    assert_eq!(preset("not a theme").id, DEFAULT_THEME);
+    assert!(theme(DEFAULT_THEME).dark);
+    assert_eq!(theme(DEFAULT_THEME).id, "graphite");
+    assert_eq!(theme("paper").id, "paper");
+    assert_eq!(theme("not a theme").id, DEFAULT_THEME);
 }
 
 #[test]
@@ -164,4 +166,39 @@ proptest! {
     fn any_theme_gets_readable_text(background in 0..=0xffffffu32, text in 0..=0xffffffu32) {
         check_contrast(Rgb::new(background), Rgb::new(text));
     }
+}
+
+#[test]
+fn every_theme_of_the_collection_can_be_read() {
+    let all = theme::all();
+    let lines = include_str!("../src/theme/collection.txt").lines().count();
+    assert_eq!(all.len(), PRESETS.len() + lines);
+    assert!(lines > 1000);
+    let ids: BTreeSet<_> = all.iter().map(|theme| theme.id).collect();
+    let names: BTreeSet<_> = all.iter().map(|theme| theme.name).collect();
+    assert_eq!((ids.len(), names.len()), (all.len(), all.len()));
+    let dracula = theme("Dracula");
+    assert!(dracula.dark);
+    assert_eq!(dracula.background, Rgb::new(0x282a36));
+    assert_eq!(dracula.palette[1], Rgb::new(0xff5555));
+    for theme in all {
+        check_contrast(theme.background, theme.foreground);
+    }
+}
+
+#[test]
+fn themes_are_found_by_name_and_kind() {
+    let names = |typed, kind| -> Vec<&str> {
+        let found = theme::find(typed, kind);
+        found.iter().map(|theme| theme.name).collect()
+    };
+    assert_eq!(names("", Kind::All).len(), theme::all().len());
+    assert_eq!(names("", Kind::All)[..2], ["Paper", "Graphite"]);
+    let (light, dark) = (names("", Kind::Light), names("", Kind::Dark));
+    assert_eq!(light.len() + dark.len(), theme::all().len());
+    assert_eq!(light[..2], ["Paper", "Snow"]);
+    assert_eq!(names("NORD", Kind::All)[0], "Nord");
+    let gruvbox = names("gruv light", Kind::Light);
+    assert!(gruvbox.contains(&"Gruvbox Light"), "{gruvbox:?}");
+    assert!(names("gruvbox light", Kind::Dark).is_empty());
 }

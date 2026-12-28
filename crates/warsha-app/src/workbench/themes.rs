@@ -1,40 +1,154 @@
 //! The settings: the theme, and how text looks. Each choice is seen at once.
 
+use std::ops::Range;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Role, SharedString, Stateful, Window,
-    black, div, px, rgb, white,
+    Context, Div, Entity, Focusable, FontWeight, Hsla, MouseButton, Role, ScrollStrategy,
+    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, black, div, px, rgb,
+    uniform_list, white,
 };
-use warsha_core::theme::{PRESETS, Rgb, Theme};
+use warsha_core::theme::{self, Kind, Rgb, Theme};
 
-use super::{CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, Workbench};
+use super::text::{choice, choices};
+use super::{
+    CloseThemes, MARGIN, NextTheme, PreviousTheme, TOP_BAR, ThemeAbove, ThemeBelow, Workbench,
+};
 use crate::config::Config;
-use crate::ui::{self, Colors, TERMINAL_FONT, floating, icon_button};
+use crate::ui::{self, Colors, TERMINAL_FONT, floating, icon, icon_button};
 
 pub const CONTEXT: &str = "Themes";
+/// Cards beside each other.
+const COLUMNS: usize = 3;
+/// Of the list of themes.
+const HEIGHT: f32 = 318.0;
+const KINDS: [(Kind, &str); 3] = [
+    (Kind::All, "All"),
+    (Kind::Light, "Light"),
+    (Kind::Dark, "Dark"),
+];
+
+/// The open panel.
+pub struct Gallery {
+    input: Entity<InputState>,
+    kind: Kind,
+    /// The themes that fit the typed text and the kind.
+    found: Vec<&'static Theme>,
+    scroll: UniformListScrollHandle,
+    _typed: Subscription,
+}
+
+impl Gallery {
+    pub fn is_focused(&self, window: &Window, cx: &Context<Workbench>) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    fn place(&self, theme: &Theme) -> Option<usize> {
+        self.found.iter().position(|found| found.id == theme.id)
+    }
+
+    fn search(&mut self, cx: &Context<Workbench>) {
+        self.found = theme::find(&self.input.read(cx).value(), self.kind);
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+}
 
 impl Workbench {
     pub(super) fn toggle_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_themes {
+        if self.gallery.is_some() {
             return self.close_themes(&CloseThemes, window, cx);
         }
-        self.has_themes = true;
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search themes"));
+        let typed = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(gallery) = &mut this.gallery
+            {
+                gallery.search(cx);
+                cx.notify();
+            }
+        });
         // Keys choose a theme now, and do not go to the program.
-        window.focus(&self.themes_focus, cx);
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let gallery = Gallery {
+            input,
+            kind: Kind::All,
+            found: theme::find("", Kind::All),
+            scroll: UniformListScrollHandle::new(),
+            _typed: typed,
+        };
+        if let Some(place) = gallery.place(Config::theme(cx)) {
+            let row = place / COLUMNS;
+            gallery.scroll.scroll_to_item(row, ScrollStrategy::Center);
+        }
+        self.gallery = Some(gallery);
         cx.notify();
     }
 
     fn close_themes(&mut self, _: &CloseThemes, window: &mut Window, cx: &mut Context<Self>) {
-        self.has_themes = false;
+        self.gallery = None;
         self.back_to_terminal(window, cx);
     }
 
     fn step_theme(&mut self, by: isize, cx: &mut Context<Self>) {
-        let now = Config::theme(cx).id;
-        let at = PRESETS.iter().position(|theme| theme.id == now);
-        let count = PRESETS.len() as isize;
-        let next = (at.unwrap_or(0) as isize + by).rem_euclid(count);
-        self.choose_theme(&PRESETS[next as usize], cx);
+        let Some(gallery) = &self.gallery else {
+            return;
+        };
+        let count = gallery.found.len() as isize;
+        // After a search, the theme of now may not be there.
+        let next = match gallery.place(Config::theme(cx)) {
+            Some(place) if by.abs() == 1 => (place as isize + by).rem_euclid(count),
+            Some(place) => {
+                let next = place as isize + by;
+                if next < 0 || next >= count {
+                    return;
+                }
+                next
+            }
+            None => 0,
+        };
+        let Some(theme) = gallery.found.get(next as usize).copied() else {
+            return;
+        };
+        let row = next as usize / COLUMNS;
+        gallery.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        self.choose_theme(theme, cx);
+    }
+
+    fn show_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        if let Some(gallery) = &mut self.gallery {
+            gallery.kind = kind;
+            gallery.search(cx);
+            cx.notify();
+        }
+    }
+
+    /// Only the rows that can be seen.
+    fn theme_rows(&self, rows: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(gallery) = &self.gallery else {
+            return Vec::new();
+        };
+        let colors = Colors::get(cx);
+        let chosen = Config::theme(cx).id;
+        let mut drawn = Vec::new();
+        for row in rows {
+            let themes = gallery.found.iter().skip(row * COLUMNS).take(COLUMNS);
+            let cards = themes.copied().map(|theme| {
+                card(theme, theme.id == chosen, colors)
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_theme(theme, cx)))
+            });
+            let cards: Vec<_> = cards.collect();
+            drawn.push(
+                div()
+                    .grid()
+                    .grid_cols(COLUMNS as u16)
+                    .gap(px(10.0))
+                    .pb(px(10.0))
+                    .children(cards),
+            );
+        }
+        drawn
     }
 
     pub(super) fn choose_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
@@ -47,23 +161,53 @@ impl Workbench {
     }
 
     /// Lies over everything below the top bar, so that a click beside the panel closes it.
-    pub(super) fn themes(&self, window: &Window, colors: Colors, cx: &mut Context<Self>) -> Div {
-        let chosen = Config::theme(cx).id;
-        let cards = PRESETS.iter().map(|theme| {
-            card(theme, theme.id == chosen, colors)
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_theme(theme, cx)))
-                .into_any_element()
+    pub(super) fn themes(
+        &self,
+        gallery: &Gallery,
+        window: &Window,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let kinds = KINDS.map(|(kind, name)| {
+            let label = format!("Themes: {name}");
+            choice(name, label, kind == gallery.kind, colors)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_kind(kind, cx)))
         });
-        let cards: Vec<AnyElement> = cards.collect();
+        let count = match gallery.found.len() {
+            0 => "Nothing found".to_owned(),
+            1 => "1 theme".to_owned(),
+            count => format!("{count} themes"),
+        };
+        let name = Config::theme(cx).name;
+        let rows = gallery.found.len().div_ceil(COLUMNS);
+        let list = uniform_list(
+            "themes",
+            rows,
+            cx.processor(|this, rows: Range<usize>, _, cx| this.theme_rows(rows, cx)),
+        )
+        .track_scroll(&gallery.scroll)
+        .size_full();
+        let list = div()
+            .id("theme list")
+            .role(Role::ListBox)
+            .aria_label("Themes")
+            .flex_none()
+            .h(px(HEIGHT))
+            .child(list);
         let room = window.viewport_size().height - px(TOP_BAR + MARGIN);
         let panel = floating("theme panel", colors)
             .key_context(CONTEXT)
-            .track_focus(&self.themes_focus)
             .role(Role::Dialog)
-            .aria_label(format!("Settings, theme: {}", Config::theme(cx).name))
+            .aria_label(format!("Settings, theme: {name}"))
             .on_action(cx.listener(Self::close_themes))
             .on_action(cx.listener(|this, _: &NextTheme, _, cx| this.step_theme(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTheme, _, cx| this.step_theme(-1, cx)))
+            .on_action(
+                cx.listener(|this, _: &ThemeAbove, _, cx| this.step_theme(-(COLUMNS as isize), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ThemeBelow, _, cx| this.step_theme(COLUMNS as isize, cx)),
+            )
             .top_0()
             .right(px(MARGIN))
             .max_h(room)
@@ -90,11 +234,46 @@ impl Workbench {
             )
             .child(
                 div()
+                    .flex()
                     .flex_none()
-                    .grid()
-                    .grid_cols(3)
-                    .gap(px(10.0))
-                    .children(cards),
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .pl(px(10.0))
+                            .rounded(px(9.0))
+                            .bg(colors.text.opacity(0.07))
+                            .child(icon("search", 14.0, colors.muted))
+                            .child(
+                                Input::new(&gallery.input)
+                                    .aria_label("Search themes")
+                                    .appearance(false)
+                                    .flex_1(),
+                            ),
+                    )
+                    .child(choices(colors).children(kinds)),
+            )
+            .child(list)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_between()
+                    .text_size(px(12.0))
+                    .text_color(colors.muted)
+                    .child(count.clone())
+                    .child(name),
+            )
+            // The focus stays in the text field, so a screen reader would not tell the theme.
+            .child(
+                LiveRegion::new("theme choice", format!("{name}, {count}"))
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden(),
             )
             .child(Self::text_settings(colors, cx));
         // The top bar stays free, to move and close the window.
@@ -175,6 +354,7 @@ fn card(theme: &'static Theme, is_chosen: bool, colors: Colors) -> Stateful<Div>
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(theme.name))
         .aria_selected(is_chosen)
+        .min_w_0()
         .p(px(4.0))
         .rounded(px(12.0))
         .border_1()
@@ -193,6 +373,7 @@ fn card(theme: &'static Theme, is_chosen: bool, colors: Colors) -> Stateful<Div>
                 .pb(px(1.0))
                 .px(px(5.0))
                 .text_size(px(11.5))
+                .truncate()
                 .when(is_chosen, |name| name.font_weight(FontWeight::SEMIBOLD))
                 .child(theme.name),
         )
