@@ -145,9 +145,9 @@ impl Workbench {
             return row.child(field).into_any_element();
         }
         let (arrow, arrow_label) = if is_collapsed {
-            ("chevron-right", "Show the terminals")
+            ("chevron-right", format!("Show the terminals of {title}"))
         } else {
-            ("chevron-down", "Hide the terminals")
+            ("chevron-down", format!("Hide the terminals of {title}"))
         };
         let arrow = icon_button(("collapse", number), arrow, 20.0, arrow_label, colors).on_click(
             cx.listener(move |this, _, _, cx| {
