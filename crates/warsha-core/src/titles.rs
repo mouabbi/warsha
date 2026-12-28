@@ -7,10 +7,13 @@ const LONGEST: usize = 120;
 /// the path of the program as its first title, which becomes a name here.
 pub fn title(reported: Option<&str>, program: &str) -> String {
     let reported = clean(reported.unwrap_or_default());
-    // Windows writes this in front for an elevated program, in the language of the system.
-    let shown = reported
-        .strip_prefix("Administrator: ")
-        .unwrap_or(&reported);
+    // Windows writes "Administrator: " in front for an elevated program, in its own language.
+    let shown = match reported.split_once(": ") {
+        Some((_, path)) if is_program(path) => path,
+        _ => reported
+            .strip_prefix("Administrator: ")
+            .unwrap_or(&reported),
+    };
     if shown.is_empty() {
         name(&clean(program))
     } else if is_program(shown) {
@@ -24,7 +27,7 @@ pub fn title(reported: Option<&str>, program: &str) -> String {
 fn clean(text: &str) -> String {
     let is_shown = |c: &char| {
         !c.is_control()
-            && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            && !matches!(c, '\u{61c}' | '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     let text: String = text.chars().filter(is_shown).take(LONGEST).collect();
     text.trim().to_owned()

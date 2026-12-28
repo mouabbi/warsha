@@ -82,7 +82,7 @@ impl Rect {
         self.bottom - self.top
     }
 
-    fn length(&self, axis: Axis) -> f64 {
+    pub(crate) fn length(&self, axis: Axis) -> f64 {
         match axis {
             Axis::Horizontal => self.width(),
             Axis::Vertical => self.height(),

@@ -2,16 +2,16 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, DragMoveEvent, Empty, FontWeight, Pixels, Role, SharedString,
-    Stateful, Window, div, linear_color_stop, linear_gradient, px,
+    AnyElement, Context, Div, DragMoveEvent, Empty, FontWeight, Role, SharedString, Stateful,
+    Window, div, linear_color_stop, linear_gradient, px,
 };
 use warsha_core::layout::PaneId;
+use warsha_core::spaces::{Space, sidebar_width};
 
 use super::{MARGIN, NewWorkspace, Workbench};
 use crate::ui::{Colors, icon, icon_button};
 
 pub const WIDTH: f32 = 228.0;
-const SMALLEST: f32 = 170.0;
 /// Between the sidebar and the terminals. The pointer can take it to change the width.
 pub const GAP: f32 = 10.0;
 const ROW: f32 = 28.0;
@@ -20,16 +20,11 @@ const INDENT: f32 = 16.0;
 /// Being dragged: the edge of the sidebar.
 pub struct Edge;
 
-/// At most 28% of the window, but never too narrow to read.
-pub fn width(wanted: f32, window: Pixels) -> f32 {
-    wanted.clamp(SMALLEST, (f32::from(window) * 0.28).max(SMALLEST))
-}
-
 impl Workbench {
     pub(super) fn sidebar(&self, width: f32, colors: Colors, cx: &mut Context<Self>) -> Div {
         let mut rows = Vec::new();
-        for (at, space) in self.spaces.iter().enumerate() {
-            rows.push(self.space_row(at, colors, cx));
+        for space in self.spaces.list() {
+            rows.push(self.space_row(space, colors, cx));
             for pane in space.layout.panes() {
                 rows.push(self.pane_row(pane, colors, cx));
             }
@@ -105,9 +100,11 @@ impl Workbench {
             )
     }
 
-    fn space_row(&self, at: usize, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let space = &self.spaces[at];
-        let is_current = at == self.current;
+    fn space_row(&self, space: &Space, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let is_shown = self
+            .spaces
+            .shown()
+            .is_some_and(|s| s.number == space.number);
         let active = space.active;
         row(
             ("workspace", space.number),
@@ -118,7 +115,7 @@ impl Workbench {
         .child(icon("folder", 16.0, colors.folder))
         .child(
             name(format!("Workspace {}", space.number))
-                .when(is_current, |name| name.font_weight(FontWeight::SEMIBOLD)),
+                .when(is_shown, |name| name.font_weight(FontWeight::SEMIBOLD)),
         )
         .into_any_element()
     }
@@ -128,7 +125,7 @@ impl Workbench {
             return Empty.into_any_element();
         };
         let title = SharedString::from(terminal.read(cx).title());
-        let is_active = pane == self.space().active;
+        let is_active = self.spaces.active() == Some(pane);
         let group = format!("row {}", pane.0);
         let close = icon_button(("end", pane.0), "x", 20.0, "Close (Ctrl+Shift+W)", colors)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -185,7 +182,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let wanted = f32::from(event.event.position.x) - MARGIN;
-        self.sidebar_width = width(wanted, window.viewport_size().width);
+        self.sidebar_width = sidebar_width(wanted, window.viewport_size().width.into());
         cx.notify();
     }
 }
