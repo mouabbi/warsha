@@ -27,7 +27,11 @@ impl Repository {
         let remotes = text(&self.read(&["remote"], &cancel)?.output);
         let remotes: Vec<_> = remotes.lines().collect();
         // A local branch as the upstream has `.` here.
-        let is_default = ["", ".", "origin"].contains(&remote);
+        let is_local = remote == ".";
+        // Git says `origin` when nothing is set.
+        let is_default = is_local
+            || (["", "origin"].contains(&remote)
+                && self.setting(&format!("branch.{branch}.remote"))?.is_none());
         let remote = match remotes[..] {
             _ if remotes.contains(&remote) => remote,
             _ if is_default && remotes.contains(&"origin") => "origin",
@@ -39,13 +43,20 @@ impl Repository {
         // Git names no place here for a branch that has another name than its upstream, whatever
         // the user's settings say about it.
         let is_to_upstream = place.is_empty()
+            && !is_local
             && !upstream.is_empty()
             && !has_push_remote
             && matches!(
                 self.setting("push.default")?.as_deref(),
                 Some("upstream" | "tracking")
             );
+        let has_rules = || self.setting(&format!("remote.{remote}.push"));
+        if place.is_empty() && has_rules()?.is_some() {
+            return Err(GitError::OwnPushRules);
+        }
         let place = match place {
+            // The branch over here that this one follows says nothing about over there.
+            _ if is_local => &own,
             _ if is_to_upstream => upstream,
             "" => &own,
             place => place,
@@ -63,6 +74,10 @@ impl Repository {
         let mut arguments = vec!["push", "--quiet"];
         if is_new {
             arguments.push("--set-upstream");
+        }
+        if self.setting("push.recurseSubmodules")?.as_deref() == Some("only") {
+            // The branch itself would stay here.
+            arguments.push("--recurse-submodules=on-demand");
         }
         arguments.extend(["--", remote, &refs]);
         let mut push = plain_git(&self.root);

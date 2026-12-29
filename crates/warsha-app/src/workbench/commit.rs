@@ -43,8 +43,8 @@ pub struct Draft {
     /// The paths of its files, as places change when the files are read again. `None` before
     /// they were read.
     chosen: Option<BTreeSet<String>>,
-    /// Enter that is held must not try again and again.
-    is_enter_down: bool,
+    /// Enter and P that are held must not try again and again.
+    is_key_down: bool,
     _typed: Subscription,
 }
 
@@ -100,7 +100,7 @@ impl Workbench {
         Draft {
             input,
             chosen: None,
-            is_enter_down: false,
+            is_key_down: false,
             _typed: typed,
         }
     }
@@ -268,9 +268,15 @@ impl Workbench {
         .detach();
     }
 
-    pub(super) fn enter_is_up(&mut self) {
+    /// Whether the key of this action was up before.
+    pub(super) fn is_new_press(&mut self) -> bool {
+        let draft = self.changes.as_mut().map(|changes| &mut changes.draft);
+        draft.is_some_and(|draft| !std::mem::replace(&mut draft.is_key_down, true))
+    }
+
+    pub(super) fn key_is_up(&mut self) {
         if let Some(changes) = &mut self.changes {
-            changes.draft.is_enter_down = false;
+            changes.draft.is_key_down = false;
         }
     }
 
@@ -391,9 +397,7 @@ impl Workbench {
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &CommitFiles, window, cx| {
-                let draft = this.changes.as_mut().map(|changes| &mut changes.draft);
-                let was_down = draft.map(|draft| std::mem::replace(&mut draft.is_enter_down, true));
-                if was_down == Some(false) {
+                if this.is_new_press() {
                     this.commit_files(window, cx);
                 }
             }))

@@ -62,13 +62,15 @@ pub enum GitError {
     NoBranch,
     /// There is no other repository, or it is not clear which one.
     NoRemote,
+    /// The settings have rules for pushes that name no single place for this branch.
+    OwnPushRules,
     /// A folder with a repository of its own, which this one does not know.
     OtherRepository,
     /// The output is not what Git documents.
     Unreadable {
         command: String,
     },
-    /// Git ended, but what it left running, such as a program of a hook, holds its output open.
+    /// Git ended well, but what it left running, such as a program of a hook, holds its output open.
     /// A command that changes something did so.
     Incomplete {
         command: String,
@@ -111,6 +113,9 @@ impl fmt::Display for GitError {
                 "The commit was made, but files that a hook added still look changed. {message}"
             ),
             Self::NoBranch => f.write_str("There is no branch with commits to push."),
+            Self::OwnPushRules => {
+                f.write_str("This repository has its own rules for pushes. Push in a terminal.")
+            }
             Self::NoRemote => f.write_str(
                 "It is not clear where to push to. Push once in a terminal with “git push -u”.",
             ),
@@ -197,6 +202,14 @@ fn execute_with(
             limit: limits.time,
         },
         RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
+        RunError::Incomplete(finished)
+            if finished.code.is_none_or(|code| !codes.contains(&code)) =>
+        {
+            GitError::Failed {
+                code: finished.code,
+                message: String::from_utf8_lossy(&finished.errors).trim().to_owned(),
+            }
+        }
         RunError::Incomplete(_) => GitError::Incomplete { command: command() },
     })?;
     let message = String::from_utf8_lossy(&finished.errors).trim().to_owned();

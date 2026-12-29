@@ -61,6 +61,17 @@ impl Repo {
         repository.push(&status)
     }
 
+    fn hook(&self, script: &str) {
+        let hook = self.folder.path().join("here/.git/hooks/pre-push");
+        fs::create_dir_all(hook.parent().expect("a parent")).expect("a folder");
+        fs::write(&hook, format!("#!/bin/sh\n{script}\n")).expect("a file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("rights");
+        }
+    }
+
     /// The last commit of each branch over there.
     fn there(&self) -> String {
         let arguments = ["for-each-ref", "--format=%(refname:short) %(subject)"];
@@ -154,16 +165,62 @@ fn without_a_place_there_is_a_reason() {
 }
 
 #[test]
+fn a_local_upstream_says_nothing_about_over_there() {
+    for setting in ["upstream", "simple"] {
+        let repo = Repo::connected();
+        repo.push().expect("a push");
+        repo.git(&["config", "push.default", setting]);
+        repo.git(&["switch", "-q", "--track", "-c", "work", "main"]);
+        repo.commit("work");
+        assert_eq!(repo.push().expect("a push"), "origin/work", "{setting}");
+        assert_eq!(repo.there(), "main first\nwork work\n", "{setting}");
+    }
+}
+
+#[test]
+fn rules_for_pushes_are_not_passed_by() {
+    for rule in [
+        "HEAD:refs/for/main",
+        "main:refs/for/main",
+        "^refs/heads/main",
+    ] {
+        let repo = Repo::connected();
+        repo.git(&["config", "--add", "remote.origin.push", rule]);
+        let refused = repo.push();
+        assert!(
+            matches!(refused, Err(GitError::OwnPushRules)),
+            "{refused:?}"
+        );
+        assert_eq!(repo.there(), "", "{rule}");
+    }
+    let repo = Repo::connected();
+    let rule = "refs/heads/*:refs/heads/me/*";
+    repo.git(&["config", "remote.origin.push", rule]);
+    assert_eq!(repo.push().expect("a push"), "origin/me/main");
+    assert_eq!(repo.there(), "me/main first\n");
+}
+
+#[test]
+fn a_refused_push_is_no_success_when_a_program_stays() {
+    let repo = Repo::connected();
+    repo.push().expect("a push");
+    repo.commit("theirs");
+    repo.push().expect("a push");
+    repo.git(&["reset", "-q", "--hard", "HEAD~"]);
+    repo.commit("ours");
+    repo.hook("sleep 3 &");
+    let refused = repo.push();
+    assert!(
+        matches!(refused, Err(GitError::Failed { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(repo.there(), "main theirs\n");
+}
+
+#[test]
 fn a_hook_can_refuse() {
     let repo = Repo::connected();
-    let hook = repo.folder.path().join("here/.git/hooks/pre-push");
-    fs::create_dir_all(hook.parent().expect("a parent")).expect("a folder");
-    fs::write(&hook, "#!/bin/sh\necho 'Not today.' >&2\nexit 1\n").expect("a file");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("rights");
-    }
+    repo.hook("echo 'Not today.' >&2\nexit 1");
     let refused = repo.push().expect_err("a refusal").to_string();
     assert!(refused.starts_with("Not today."), "{refused}");
     assert_eq!(repo.there(), "");

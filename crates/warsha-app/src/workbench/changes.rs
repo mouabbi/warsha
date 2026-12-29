@@ -527,8 +527,8 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ChangesBeside, _, cx| this.toggle_beside(cx)))
             .on_action(cx.listener(|this, _: &ChangesLarge, _, cx| this.toggle_large(cx)))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
-                if event.keystroke.key == "enter" {
-                    this.enter_is_up();
+                if matches!(event.keystroke.key.as_str(), "enter" | "p") {
+                    this.key_is_up();
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleFile, _, cx| {
@@ -538,7 +538,9 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &ToggleAllFiles, _, cx| this.toggle_all_files(cx)))
             .on_action(cx.listener(|this, _: &PushCommits, window, cx| {
-                this.push_commits(window, cx);
+                if this.is_new_press() {
+                    this.push_commits(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &WriteMessage, window, cx| {
                 this.write_message(window, cx);
