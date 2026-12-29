@@ -5,7 +5,7 @@
 - Ctrl+Shift+G shows what changed since the last commit in the Git repository of the terminal: the files,
   and the changed lines of each one. S puts old and new lines side by side, and F makes
   the panel as large as the window. Files with a check mark and a message make a commit, and P
-  pushes it.
+  pushes it. The panel follows new changes by itself.
 - Two arrows at the top, Ctrl+Shift+O and Ctrl+Shift+I, or the side buttons of the mouse over a
   terminal go back and forward through the terminals where you were.
 - The + menu opens the other shells of the PC: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash

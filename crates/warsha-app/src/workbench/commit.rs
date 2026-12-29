@@ -76,6 +76,10 @@ fn paths_for_commit(files: &[File]) -> BTreeSet<String> {
 }
 
 impl Workbench {
+    pub(super) fn is_committing(&self) -> bool {
+        self.commits.running.is_some()
+    }
+
     pub(super) fn new_draft(
         &self,
         folder: &Path,
