@@ -2,6 +2,7 @@
 
 mod agents;
 mod changes;
+mod commit;
 mod drag;
 mod find;
 mod menus;
@@ -34,6 +35,7 @@ use warsha_session::program::Program;
 use warsha_session::shells::Shell;
 
 use self::changes::{Changes, Look};
+use self::commit::Commits;
 use self::drag::{Chip, DraggedPane, Target};
 use self::find::Find;
 use self::names::Naming;
@@ -82,6 +84,11 @@ gpui_kit::actions!(
         LinesUp,
         LinesDown,
         ReadAgain,
+        ToggleFile,
+        ToggleAllFiles,
+        WriteMessage,
+        LeaveMessage,
+        CommitFiles,
     ]
 );
 
@@ -139,6 +146,7 @@ pub struct Workbench {
     gallery: Option<Gallery>,
     changes: Option<Changes>,
     changes_look: Look,
+    commits: Commits,
     palette: Option<Palette>,
     /// The agents on this PC, with their files.
     agents: Vec<(&'static Agent, PathBuf)>,
@@ -213,6 +221,7 @@ impl Workbench {
             gallery: None,
             changes: None,
             changes_look: Look::default(),
+            commits: Commits::default(),
             palette: None,
             agents: Vec::new(),
             shells: Vec::new(),
@@ -717,7 +726,7 @@ impl Render for Workbench {
         if gallery.is_some_and(|gallery| !gallery.is_focused(window, cx)) {
             self.gallery = None;
         }
-        if (self.changes.as_ref()).is_some_and(|changes| !changes.is_focused(window)) {
+        if (self.changes.as_ref()).is_some_and(|changes| !changes.is_focused(window, cx)) {
             self.changes = None;
         }
         if self

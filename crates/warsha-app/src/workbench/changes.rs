@@ -1,5 +1,4 @@
-//! What changed since the last commit, in the repository of the active terminal (F50). It only
-//! reads.
+//! What changed since the last commit, in the repository of the active terminal (F50).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -8,9 +7,9 @@ use std::sync::Arc;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, ListHorizontalSizingBehavior,
-    MouseButton, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window,
-    div, px, uniform_list,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyUpEvent,
+    ListHorizontalSizingBehavior, MouseButton, Role, ScrollStrategy, SharedString, Stateful,
+    UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use warsha_core::changes::{name_and_folder, shown_line};
 use warsha_services::git::{
@@ -18,9 +17,11 @@ use warsha_services::git::{
 };
 use warsha_services::process::Cancel;
 
+use super::commit::Draft;
 use super::{
-    ChangesBeside, ChangesLarge, CloseChanges, LinesDown, LinesUp, MARGIN, NextFile, PreviousFile,
-    ReadAgain, Workbench,
+    ChangesBeside, ChangesLarge, CloseChanges, CommitFiles, LeaveMessage, LinesDown, LinesUp,
+    MARGIN, NextFile, PreviousFile, ReadAgain, ToggleAllFiles, ToggleFile, Workbench, WriteMessage,
+    commit,
 };
 use crate::ui::{Colors, TERMINAL_FONT, floating, icon_button};
 
@@ -58,8 +59,9 @@ enum Column {
 
 /// The open panel.
 pub struct Changes {
-    focus: FocusHandle,
-    folder: PathBuf,
+    pub focus: FocusHandle,
+    pub folder: PathBuf,
+    pub draft: Draft,
     found: Found,
     /// The place of the file whose lines are shown.
     chosen: usize,
@@ -79,9 +81,9 @@ enum Found {
     Files(Arc<Files>),
 }
 
-struct Files {
-    repository: Repository,
-    status: Status,
+pub struct Files {
+    pub repository: Repository,
+    pub status: Status,
 }
 
 impl Files {
@@ -119,11 +121,18 @@ impl Drop for Changes {
 }
 
 impl Changes {
-    pub fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
+    pub fn is_focused(&self, window: &Window, cx: &Context<Workbench>) -> bool {
+        self.focus.is_focused(window) || self.draft.is_focused(window, cx)
     }
 
-    fn files(&self) -> &[File] {
+    pub fn found_files(&self) -> Option<&Arc<Files>> {
+        match &self.found {
+            Found::Files(files) => Some(files),
+            Found::Nothing(_) => None,
+        }
+    }
+
+    pub fn files(&self) -> &[File] {
         match &self.found {
             Found::Files(files) => &files.status.files,
             Found::Nothing(_) => &[],
@@ -141,6 +150,8 @@ impl Workbench {
         // Keys choose a file now, and do not go to the program.
         window.focus(&focus, cx);
         let nothing = "This terminal does not tell its folder.";
+        let place = PathBuf::from(folder.clone().unwrap_or_default());
+        let draft = self.new_draft(&place, window, cx);
         self.changes = Some(Changes {
             focus,
             found: Found::Nothing(
@@ -151,7 +162,8 @@ impl Workbench {
                 }
                 .into(),
             ),
-            folder: folder.clone().unwrap_or_default().into(),
+            folder: place,
+            draft,
             chosen: 0,
             lines: Shown::Nothing("".into()),
             lines_of: String::new(),
@@ -171,7 +183,7 @@ impl Workbench {
         self.back_to_terminal(window, cx);
     }
 
-    fn look_for_changes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn look_for_changes(&mut self, cx: &mut Context<Self>) {
         let Some(changes) = &mut self.changes else {
             return;
         };
@@ -208,6 +220,9 @@ impl Workbench {
             Ok(None) => Found::Nothing("This folder is in no Git repository.".into()),
             Err(error) => Found::Nothing(shown_text(&error.to_string()).into()),
         };
+        if let Some(files) = changes.found_files().cloned() {
+            changes.draft.read_again(&files.status.files);
+        }
         let same = changes
             .files()
             .iter()
@@ -350,7 +365,8 @@ impl Workbench {
         let files = changes.files().iter().enumerate();
         let files = files.skip(rows.start).take(rows.len());
         let drawn = files.map(|(place, file)| {
-            draw_file(file, place, place == changes.chosen, colors)
+            let check = self.check_box(changes, place, file, colors, cx);
+            draw_file(file, place, place == changes.chosen, check, colors)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_file(place, cx)))
         });
         drawn.collect()
@@ -496,10 +512,9 @@ impl Workbench {
                 .child(div().flex_1().min_w_0().h_full().pl(px(8.0)).child(lines))
                 .into_any_element(),
         };
-        let chosen = changes.files().get(changes.chosen).map(describe);
+        let chosen = changes.files().get(changes.chosen);
+        let chosen = chosen.map(|file| describe(file) + Self::tell_box(changes, file));
         let panel = floating("changes panel", colors)
-            .key_context(CONTEXT)
-            .track_focus(&changes.focus)
             .role(Role::Dialog)
             .aria_label("Changes")
             .on_action(cx.listener(|this, _: &CloseChanges, window, cx| {
@@ -511,13 +526,36 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &LinesUp, _, cx| this.page_lines(-1.0, cx)))
             .on_action(cx.listener(|this, _: &ChangesBeside, _, cx| this.toggle_beside(cx)))
             .on_action(cx.listener(|this, _: &ChangesLarge, _, cx| this.toggle_large(cx)))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    this.enter_is_up();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFile, _, cx| {
+                if let Some(place) = this.changes.as_ref().map(|changes| changes.chosen) {
+                    this.toggle_file(place, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAllFiles, _, cx| this.toggle_all_files(cx)))
+            .on_action(cx.listener(|this, _: &WriteMessage, window, cx| {
+                this.write_message(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ReadAgain, _, cx| this.look_for_changes(cx)))
             .top_0()
             .left((room.width - width) / 2.0)
             .w(width)
             .h(height)
             .child(header(changes, look, colors, cx))
-            .child(div().flex_1().min_h_0().child(content))
+            // The keys count only here, as the message has letters too.
+            .child(
+                div()
+                    .key_context(CONTEXT)
+                    .track_focus(&changes.focus)
+                    .flex_1()
+                    .min_h_0()
+                    .child(content),
+            )
+            .child(self.draw_commit(changes, window, colors, cx))
             // The focus stays in the panel, so a screen reader would not tell the file.
             .child(
                 LiveRegion::new("changed file", chosen.unwrap_or_default())
@@ -554,7 +592,7 @@ impl Line {
 }
 
 /// What Git says can have the name of a file in it.
-fn shown_text(text: &str) -> String {
+pub fn shown_text(text: &str) -> String {
     let lines: Vec<_> = text.lines().map(shown_line).collect();
     lines.join("\n")
 }
@@ -733,7 +771,13 @@ fn describe(file: &File) -> String {
     format!("{}, {}{lines}", shown_line(&file.path), kind(file).1)
 }
 
-fn draw_file(file: &File, place: usize, is_chosen: bool, colors: Colors) -> Stateful<Div> {
+fn draw_file(
+    file: &File,
+    place: usize,
+    is_chosen: bool,
+    check: Stateful<Div>,
+    colors: Colors,
+) -> Stateful<Div> {
     let (letter, _) = kind(file);
     let color = match letter {
         "U" | "A" => colors.done,
@@ -758,6 +802,7 @@ fn draw_file(file: &File, place: usize, is_chosen: bool, colors: Colors) -> Stat
         .when(!is_chosen, |row| {
             row.hover(|style| style.bg(colors.text.opacity(0.07)))
         })
+        .child(check)
         .child(
             div()
                 .flex_none()
@@ -863,14 +908,21 @@ fn draw_half(line: Option<&Line>, column: Column, colors: Colors) -> Div {
 pub fn bind(cx: &mut App) {
     use gpui_kit::KeyBinding;
     let on = Some(CONTEXT);
+    let message = format!("{} > Input", commit::CONTEXT);
+    let message = Some(message.as_str());
     cx.bind_keys([
+        KeyBinding::new("escape", LeaveMessage, message),
+        KeyBinding::new("enter", CommitFiles, message),
+        KeyBinding::new("tab", LeaveMessage, message),
+        KeyBinding::new("shift-tab", LeaveMessage, message),
         KeyBinding::new("escape", CloseChanges, on),
         KeyBinding::new("up", PreviousFile, on),
         KeyBinding::new("down", NextFile, on),
         KeyBinding::new("pageup", LinesUp, on),
         KeyBinding::new("pagedown", LinesDown, on),
-        KeyBinding::new("space", LinesDown, on),
-        KeyBinding::new("shift-space", LinesUp, on),
+        KeyBinding::new("space", ToggleFile, on),
+        KeyBinding::new("a", ToggleAllFiles, on),
+        KeyBinding::new("c", WriteMessage, on),
         KeyBinding::new("f5", ReadAgain, on),
         KeyBinding::new("s", ChangesBeside, on),
         KeyBinding::new("f", ChangesLarge, on),

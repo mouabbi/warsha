@@ -1,0 +1,421 @@
+//! The lower part of the changes panel: which files are in the commit, and its message.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Context, Div, ElementId, Entity, Focusable, FontWeight, Role, SharedString, Stateful,
+    Subscription, Toggled, Window, div, px,
+};
+use warsha_core::changes::shown_line;
+use warsha_services::git::{File, GitError};
+
+use super::changes::{Changes, shown_text};
+use super::{CommitFiles, LeaveMessage, Workbench};
+use crate::ui::{Colors, icon};
+
+pub const CONTEXT: &str = "CommitMessage";
+
+/// What stays when the panel is closed.
+#[derive(Default)]
+pub struct Commits {
+    /// By the folder of the panel.
+    messages: HashMap<PathBuf, String>,
+    is_running: bool,
+    last: Option<Outcome>,
+}
+
+struct Outcome {
+    folder: PathBuf,
+    is_error: bool,
+    text: SharedString,
+}
+
+/// The next commit, as the open panel has it.
+pub struct Draft {
+    input: Entity<InputState>,
+    /// The paths of its files, as places change when the files are read again. `None` before
+    /// they were read.
+    chosen: Option<BTreeSet<String>>,
+    /// Enter that is held must not try again and again.
+    is_enter_down: bool,
+    _typed: Subscription,
+}
+
+impl Draft {
+    pub fn is_focused(&self, window: &Window, cx: &Context<Workbench>) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    fn has(&self, file: &File) -> bool {
+        let chosen = self.chosen.as_ref();
+        file.not_for_commit().is_none() && chosen.is_some_and(|all| all.contains(&file.path))
+    }
+
+    /// At first all files are in. One that comes later, such as a report of a hook or a file with
+    /// a password, stays out until the user takes it in.
+    pub fn read_again(&mut self, files: &[File]) {
+        if let Some(chosen) = &mut self.chosen {
+            let there: HashSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+            chosen.retain(|path| there.contains(path.as_str()));
+        } else {
+            self.chosen = Some(paths_for_commit(files));
+        }
+    }
+}
+
+fn paths_for_commit(files: &[File]) -> BTreeSet<String> {
+    let files = files.iter().filter(|file| file.not_for_commit().is_none());
+    files.map(|file| file.path.clone()).collect()
+}
+
+impl Workbench {
+    pub(super) fn new_draft(
+        &self,
+        folder: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Draft {
+        let message = self.commits.messages.get(folder).cloned();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Message of the commit (C)")
+                .default_value(message.unwrap_or_default())
+        });
+        let typed = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(changes) = &this.changes
+            {
+                let text = input.read(cx).value().to_string();
+                this.commits.messages.insert(changes.folder.clone(), text);
+                cx.notify();
+            }
+        });
+        Draft {
+            input,
+            chosen: None,
+            is_enter_down: false,
+            _typed: typed,
+        }
+    }
+
+    pub(super) fn write_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(changes) = &self.changes
+            && !changes.files().is_empty()
+        {
+            let input = changes.draft.input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+        }
+    }
+
+    fn leave_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(changes) = &self.changes {
+            window.focus(&changes.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Takes a file into the commit, or leaves it out.
+    pub(super) fn toggle_file(&mut self, place: usize, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        let file = changes.files().get(place);
+        let Some(file) = file.filter(|file| file.not_for_commit().is_none()) else {
+            return;
+        };
+        let path = file.path.clone();
+        let chosen = changes.draft.chosen.get_or_insert_default();
+        if !chosen.remove(&path) {
+            chosen.insert(path);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_all_files(&mut self, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else {
+            return;
+        };
+        let all = paths_for_commit(changes.files());
+        let has_all = changes.draft.chosen.as_ref() == Some(&all);
+        changes.draft.chosen = Some(if has_all { BTreeSet::new() } else { all });
+        cx.notify();
+    }
+
+    fn commit_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let Some(files) = changes.found_files().cloned() else {
+            return;
+        };
+        let message = changes.draft.input.read(cx).value().trim().to_owned();
+        let all = files.status.files.iter().enumerate();
+        let places: Vec<_> = all
+            .filter(|(_, file)| changes.draft.has(file))
+            .map(|(place, _)| place)
+            .collect();
+        if self.commits.is_running || message.is_empty() || places.is_empty() {
+            return;
+        }
+        let folder = changes.folder.clone();
+        let count = places.len();
+        self.commits.is_running = true;
+        self.commits.last = None;
+        cx.notify();
+        // It goes on when the panel is closed.
+        let commit = cx.background_executor().spawn(async move {
+            let chosen = places
+                .iter()
+                .filter_map(|place| files.status.files.get(*place));
+            let chosen: Vec<_> = chosen.collect();
+            let result = files.repository.commit(&chosen, &message);
+            (message, result)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (message, result) = commit.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.after_commit(folder, &message, count, result, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn after_commit(
+        &mut self,
+        folder: PathBuf,
+        message: &str,
+        count: usize,
+        result: Result<(), GitError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commits.is_running = false;
+        let is_there = matches!(result, Ok(()) | Err(GitError::IndexIsOld { .. }));
+        let text = match &result {
+            Ok(()) if count == 1 => "Committed 1 file.".to_owned(),
+            Ok(()) => format!("Committed {count} files."),
+            Err(error) => shown_text(&error.to_string()),
+        };
+        // The user can have typed the next message meanwhile.
+        let is_old = |text: &str| is_there && text.trim() == message;
+        if (self.commits.messages.get(&folder)).is_some_and(|text| is_old(text)) {
+            self.commits.messages.remove(&folder);
+        }
+        if let Some(changes) = &self.changes
+            && changes.folder == folder
+        {
+            if is_old(&changes.draft.input.read(cx).value()) {
+                let was_typing = changes.draft.is_focused(window, cx);
+                let (input, focus) = (changes.draft.input.clone(), changes.focus.clone());
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                if was_typing {
+                    window.focus(&focus, cx);
+                }
+            }
+            self.look_for_changes(cx);
+        }
+        self.commits.last = Some(Outcome {
+            folder,
+            is_error: result.is_err(),
+            text: text.into(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn enter_is_up(&mut self) {
+        if let Some(changes) = &mut self.changes {
+            changes.draft.is_enter_down = false;
+        }
+    }
+
+    /// For a screen reader.
+    pub(super) fn tell_box(changes: &Changes, file: &File) -> &'static str {
+        if file.not_for_commit().is_some() {
+            ", cannot be in the commit"
+        } else if changes.draft.has(file) {
+            ", in the commit"
+        } else {
+            ", not in the commit"
+        }
+    }
+
+    /// The box before the name of a file, or its free place.
+    pub(super) fn check_box(
+        &self,
+        changes: &Changes,
+        place: usize,
+        file: &File,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = ("in the commit", place);
+        if file.not_for_commit().is_some() {
+            return div().id(id).flex_none().size(px(16.0));
+        }
+        let name = format!("{} in the commit", shown_line(&file.path));
+        draw_box(id, name, Some(changes.draft.has(file)), colors).on_click(cx.listener(
+            move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_file(place, cx);
+            },
+        ))
+    }
+
+    pub(super) fn draw_commit(
+        &self,
+        changes: &Changes,
+        window: &Window,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let last = self.commits.last.as_ref();
+        let last = last.filter(|last| last.folder == changes.folder);
+        let files = changes.files();
+        let count = files.iter().filter(|file| changes.draft.has(file)).count();
+        let most = files
+            .iter()
+            .filter(|file| file.not_for_commit().is_none())
+            .count();
+        let is_running = self.commits.is_running;
+        let has_message = !changes.draft.input.read(cx).value().trim().is_empty();
+        let is_ready = !is_running && has_message && count > 0;
+        let text = if is_running {
+            "Committing…".to_owned()
+        } else if count == most {
+            "Commit all".to_owned()
+        } else {
+            format!("Commit {count}")
+        };
+        let all = match count {
+            0 => Some(false),
+            count if count == most => Some(true),
+            _ => None,
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div().pl(px(8.0)).child(
+                    draw_box(
+                        "all files",
+                        "All files in the commit (A)".into(),
+                        all,
+                        colors,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(32.0))
+                    .items_center()
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(colors.text.opacity(0.16))
+                    .bg(colors.canvas)
+                    .child(
+                        Input::new(&changes.draft.input)
+                            .aria_label("Message of the commit")
+                            .appearance(false),
+                    ),
+            )
+            .child(
+                div()
+                    .id("commit")
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(text.clone()))
+                    .flex()
+                    .flex_none()
+                    .h(px(32.0))
+                    .items_center()
+                    .px(px(14.0))
+                    .rounded_full()
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(colors.accent.opacity(if is_ready { 0.35 } else { 0.12 }))
+                    .when(!is_ready, |button| button.text_color(colors.muted))
+                    .when(is_ready, |button| {
+                        button.hover(|style| style.bg(colors.accent.opacity(0.45)))
+                    })
+                    .child(text)
+                    .on_click(cx.listener(|this, _, window, cx| this.commit_files(window, cx))),
+            );
+        div()
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &CommitFiles, window, cx| {
+                let draft = this.changes.as_mut().map(|changes| &mut changes.draft);
+                let was_down = draft.map(|draft| std::mem::replace(&mut draft.is_enter_down, true));
+                if was_down == Some(false) {
+                    this.commit_files(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &LeaveMessage, window, cx| {
+                this.leave_message(window, cx);
+            }))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(8.0))
+            .children(last.map(|last| {
+                div()
+                    .id("last commit")
+                    .role(Role::Status)
+                    .aria_label(last.text.clone())
+                    .max_h(px(76.0))
+                    .overflow_y_scroll()
+                    .text_size(px(12.0))
+                    .text_color(if last.is_error {
+                        colors.error
+                    } else {
+                        colors.done
+                    })
+                    .child(last.text.clone())
+            }))
+            // While it has the focus it must stay, or the keys would go nowhere.
+            .when(
+                !files.is_empty() || changes.draft.is_focused(window, cx),
+                |all| all.child(row),
+            )
+    }
+}
+
+/// `None` stands for some of several.
+fn draw_box(
+    id: impl Into<ElementId>,
+    label: String,
+    is_on: Option<bool>,
+    colors: Colors,
+) -> Stateful<Div> {
+    let sign = match is_on {
+        Some(true) => Some("check"),
+        Some(false) => None,
+        None => Some("minus"),
+    };
+    div()
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label(SharedString::from(label))
+        .aria_toggled(is_on.map_or(Toggled::Mixed, Into::into))
+        .flex()
+        .flex_none()
+        .size(px(16.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(colors.text.opacity(0.35))
+        .when(sign.is_some(), |square| {
+            square
+                .bg(colors.accent.opacity(0.45))
+                .border_color(colors.accent)
+        })
+        .hover(|style| style.border_color(colors.accent))
+        .children(sign.map(|sign| icon(sign, 11.0, colors.text)))
+}
