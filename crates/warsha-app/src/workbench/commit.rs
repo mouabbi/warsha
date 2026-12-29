@@ -36,8 +36,11 @@ struct Outcome {
 /// The next commit, as the open panel has it.
 pub struct Draft {
     input: Entity<InputState>,
-    /// The paths of files that are not in it. Places change when the files are read again.
-    left_out: BTreeSet<String>,
+    /// The paths of its files, as places change when the files are read again. `None` before there
+    /// were files.
+    chosen: Option<BTreeSet<String>>,
+    /// Enter that is held must not try again and again.
+    is_enter_down: bool,
     _typed: Subscription,
 }
 
@@ -47,8 +50,26 @@ impl Draft {
     }
 
     fn has(&self, file: &File) -> bool {
-        file.not_for_commit().is_none() && !self.left_out.contains(&file.path)
+        let chosen = self.chosen.as_ref();
+        file.not_for_commit().is_none() && chosen.is_some_and(|all| all.contains(&file.path))
     }
+
+    /// At first all files are in. One that comes later, such as a report of a hook or a file with
+    /// a password, stays out until the user takes it in.
+    pub fn read_again(&mut self, files: &[File]) {
+        if files.is_empty() {
+            self.chosen = None;
+        } else if let Some(chosen) = &mut self.chosen {
+            chosen.retain(|path| files.iter().any(|file| file.path == *path));
+        } else {
+            self.chosen = Some(paths_for_commit(files));
+        }
+    }
+}
+
+fn paths_for_commit(files: &[File]) -> BTreeSet<String> {
+    let files = files.iter().filter(|file| file.not_for_commit().is_none());
+    files.map(|file| file.path.clone()).collect()
 }
 
 impl Workbench {
@@ -75,7 +96,8 @@ impl Workbench {
         });
         Draft {
             input,
-            left_out: BTreeSet::new(),
+            chosen: None,
+            is_enter_down: false,
             _typed: typed,
         }
     }
@@ -102,12 +124,14 @@ impl Workbench {
         let Some(changes) = &mut self.changes else {
             return;
         };
-        let Some(file) = changes.files().get(place) else {
+        let file = changes.files().get(place);
+        let Some(file) = file.filter(|file| file.not_for_commit().is_none()) else {
             return;
         };
         let path = file.path.clone();
-        if !changes.draft.left_out.remove(&path) {
-            changes.draft.left_out.insert(path);
+        let chosen = changes.draft.chosen.get_or_insert_default();
+        if !chosen.remove(&path) {
+            chosen.insert(path);
         }
         cx.notify();
     }
@@ -116,12 +140,9 @@ impl Workbench {
         let Some(changes) = &mut self.changes else {
             return;
         };
-        if changes.draft.left_out.is_empty() {
-            let paths = changes.files().iter().map(|file| file.path.clone());
-            changes.draft.left_out = paths.collect();
-        } else {
-            changes.draft.left_out.clear();
-        }
+        let all = paths_for_commit(changes.files());
+        let has_all = changes.draft.chosen.as_ref() == Some(&all);
+        changes.draft.chosen = Some(if has_all { BTreeSet::new() } else { all });
         cx.notify();
     }
 
@@ -152,12 +173,13 @@ impl Workbench {
                 .iter()
                 .filter_map(|place| files.status.files.get(*place));
             let chosen: Vec<_> = chosen.collect();
-            files.repository.commit(&chosen, &message)
+            let result = files.repository.commit(&chosen, &message);
+            (message, result)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result = commit.await;
+            let (message, result) = commit.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.after_commit(folder, count, result, window, cx);
+                this.after_commit(folder, &message, count, result, window, cx);
             });
         })
         .detach();
@@ -166,6 +188,7 @@ impl Workbench {
     fn after_commit(
         &mut self,
         folder: PathBuf,
+        message: &str,
         count: usize,
         result: Result<(), GitError>,
         window: &mut Window,
@@ -178,13 +201,15 @@ impl Workbench {
             Ok(()) => format!("Committed {count} files."),
             Err(error) => shown_text(&error.to_string()),
         };
-        if is_there {
+        // The user can have typed the next message meanwhile.
+        let is_old = |text: &str| is_there && text.trim() == message;
+        if (self.commits.messages.get(&folder)).is_some_and(|text| is_old(text)) {
             self.commits.messages.remove(&folder);
         }
         if let Some(changes) = &self.changes
             && changes.folder == folder
         {
-            if is_there {
+            if is_old(&changes.draft.input.read(cx).value()) {
                 let was_typing = changes.draft.is_focused(window, cx);
                 let (input, focus) = (changes.draft.input.clone(), changes.focus.clone());
                 input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -200,6 +225,23 @@ impl Workbench {
             text: text.into(),
         });
         cx.notify();
+    }
+
+    pub(super) fn enter_is_up(&mut self) {
+        if let Some(changes) = &mut self.changes {
+            changes.draft.is_enter_down = false;
+        }
+    }
+
+    /// For a screen reader.
+    pub(super) fn tell_box(changes: &Changes, file: &File) -> &'static str {
+        if file.not_for_commit().is_some() {
+            ", cannot be in the commit"
+        } else if changes.draft.has(file) {
+            ", in the commit"
+        } else {
+            ", not in the commit"
+        }
     }
 
     /// The box before the name of a file, or its free place.
@@ -227,6 +269,7 @@ impl Workbench {
     pub(super) fn draw_commit(
         &self,
         changes: &Changes,
+        window: &Window,
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -234,19 +277,23 @@ impl Workbench {
         let last = last.filter(|last| last.folder == changes.folder);
         let files = changes.files();
         let count = files.iter().filter(|file| changes.draft.has(file)).count();
+        let most = files
+            .iter()
+            .filter(|file| file.not_for_commit().is_none())
+            .count();
         let is_running = self.commits.is_running;
         let has_message = !changes.draft.input.read(cx).value().trim().is_empty();
         let is_ready = !is_running && has_message && count > 0;
         let text = if is_running {
             "Committing…".to_owned()
-        } else if count == files.len() {
+        } else if count == most {
             "Commit all".to_owned()
         } else {
             format!("Commit {count}")
         };
         let all = match count {
             0 => Some(false),
-            count if count == files.len() => Some(true),
+            count if count == most => Some(true),
             _ => None,
         };
         let row = div()
@@ -304,7 +351,11 @@ impl Workbench {
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &CommitFiles, window, cx| {
-                this.commit_files(window, cx);
+                let draft = this.changes.as_mut().map(|changes| &mut changes.draft);
+                let was_down = draft.map(|draft| std::mem::replace(&mut draft.is_enter_down, true));
+                if was_down == Some(false) {
+                    this.commit_files(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &LeaveMessage, window, cx| {
                 this.leave_message(window, cx);
@@ -328,7 +379,11 @@ impl Workbench {
                     })
                     .child(last.text.clone())
             }))
-            .when(!files.is_empty(), |all| all.child(row))
+            // While it has the focus it must stay, or the keys would go nowhere.
+            .when(
+                !files.is_empty() || changes.draft.is_focused(window, cx),
+                |all| all.child(row),
+            )
     }
 }
 

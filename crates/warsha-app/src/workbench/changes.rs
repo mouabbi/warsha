@@ -7,9 +7,9 @@ use std::sync::Arc;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, ListHorizontalSizingBehavior,
-    MouseButton, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window,
-    div, px, uniform_list,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyUpEvent,
+    ListHorizontalSizingBehavior, MouseButton, Role, ScrollStrategy, SharedString, Stateful,
+    UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use warsha_core::changes::{name_and_folder, shown_line};
 use warsha_services::git::{
@@ -220,6 +220,9 @@ impl Workbench {
             Ok(None) => Found::Nothing("This folder is in no Git repository.".into()),
             Err(error) => Found::Nothing(shown_text(&error.to_string()).into()),
         };
+        if let Some(files) = changes.found_files().cloned() {
+            changes.draft.read_again(&files.status.files);
+        }
         let same = changes
             .files()
             .iter()
@@ -509,7 +512,8 @@ impl Workbench {
                 .child(div().flex_1().min_w_0().h_full().pl(px(8.0)).child(lines))
                 .into_any_element(),
         };
-        let chosen = changes.files().get(changes.chosen).map(describe);
+        let chosen = changes.files().get(changes.chosen);
+        let chosen = chosen.map(|file| describe(file) + Self::tell_box(changes, file));
         let panel = floating("changes panel", colors)
             .role(Role::Dialog)
             .aria_label("Changes")
@@ -522,6 +526,11 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &LinesUp, _, cx| this.page_lines(-1.0, cx)))
             .on_action(cx.listener(|this, _: &ChangesBeside, _, cx| this.toggle_beside(cx)))
             .on_action(cx.listener(|this, _: &ChangesLarge, _, cx| this.toggle_large(cx)))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    this.enter_is_up();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleFile, _, cx| {
                 if let Some(place) = this.changes.as_ref().map(|changes| changes.chosen) {
                     this.toggle_file(place, cx);
@@ -546,7 +555,7 @@ impl Workbench {
                     .min_h_0()
                     .child(content),
             )
-            .child(self.draw_commit(changes, colors, cx))
+            .child(self.draw_commit(changes, window, colors, cx))
             // The focus stays in the panel, so a screen reader would not tell the file.
             .child(
                 LiveRegion::new("changed file", chosen.unwrap_or_default())
@@ -904,6 +913,8 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", LeaveMessage, message),
         KeyBinding::new("enter", CommitFiles, message),
+        KeyBinding::new("tab", LeaveMessage, message),
+        KeyBinding::new("shift-tab", LeaveMessage, message),
         KeyBinding::new("escape", CloseChanges, on),
         KeyBinding::new("up", PreviousFile, on),
         KeyBinding::new("down", NextFile, on),

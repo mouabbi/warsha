@@ -103,6 +103,11 @@ Send '{DOWN}' 1
 Send ' ' 1
 Send 'c' 1
 Send 'fix the sad facts' 2
+# A file that comes later is not in the commit. Tab goes back to the files, and F5 reads them again.
+[IO.File]::WriteAllText("$folder\late.txt", "x`n")
+Send '{TAB}' 1
+Send '{F5}' 4
+Send 'c' 1
 $null = Get-Colors 'screenshot-commit.png'
 Send '~' 6
 $null = Get-Colors 'screenshot-committed.png'
@@ -127,6 +132,6 @@ Write-Output "Large: $($large[0]) green, $($large[1]) red. Old: $($points[0]) gr
 if ($side -ne $inside) { throw "The panel is not large: $side at the side, $inside in it." }
 if ($large[0] -le 50 -or $large[1] -le 50) { throw 'The large panel does not show the changed lines.' }
 if ($points[0] -or $points[1] -lt 200 -or $points[2] -lt 200 -or $points[3]) { throw 'The lines are not side by side.' }
-if ($subject -cne 'fix the sad facts' -or $left -cne '?? notes.md') { throw "The last commit is '$subject', and left is '$left'." }
+if ($subject -cne 'fix the sad facts' -or $left -cne '?? late.txt; ?? notes.md') { throw "The last commit is '$subject', and left is '$left'." }
 if ($back -cne 'back') { throw 'The keys did not go back to the terminal.' }
 Write-Output 'The panel showed a new, a deleted and a changed file, and made a commit of two.'
