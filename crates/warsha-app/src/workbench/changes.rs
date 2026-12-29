@@ -20,8 +20,8 @@ use warsha_services::process::Cancel;
 use super::commit::Draft;
 use super::{
     ChangesBeside, ChangesLarge, CloseChanges, CommitFiles, LeaveMessage, LinesDown, LinesUp,
-    MARGIN, NextFile, PreviousFile, ReadAgain, ToggleAllFiles, ToggleFile, Workbench, WriteMessage,
-    commit,
+    MARGIN, NextFile, PreviousFile, PushCommits, ReadAgain, ToggleAllFiles, ToggleFile, Workbench,
+    WriteMessage, commit,
 };
 use crate::ui::{Colors, TERMINAL_FONT, floating, icon_button};
 
@@ -527,8 +527,8 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ChangesBeside, _, cx| this.toggle_beside(cx)))
             .on_action(cx.listener(|this, _: &ChangesLarge, _, cx| this.toggle_large(cx)))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
-                if event.keystroke.key == "enter" {
-                    this.enter_is_up();
+                if matches!(event.keystroke.key.as_str(), "enter" | "p") {
+                    this.key_is_up();
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleFile, _, cx| {
@@ -537,6 +537,11 @@ impl Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleAllFiles, _, cx| this.toggle_all_files(cx)))
+            .on_action(cx.listener(|this, _: &PushCommits, window, cx| {
+                if this.is_new_press() {
+                    this.push_commits(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &WriteMessage, window, cx| {
                 this.write_message(window, cx);
             }))
@@ -923,6 +928,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("space", ToggleFile, on),
         KeyBinding::new("a", ToggleAllFiles, on),
         KeyBinding::new("c", WriteMessage, on),
+        KeyBinding::new("p", PushCommits, on),
         KeyBinding::new("f5", ReadAgain, on),
         KeyBinding::new("s", ChangesBeside, on),
         KeyBinding::new("f", ChangesLarge, on),

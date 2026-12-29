@@ -2,6 +2,7 @@
 
 mod commit;
 mod diff;
+mod push;
 mod refs;
 mod status;
 
@@ -57,13 +58,19 @@ pub enum GitError {
     IndexIsOld {
         message: String,
     },
+    /// No branch is checked out, or it has no commit.
+    NoBranch,
+    /// There is no other repository, or it is not clear which one.
+    NoRemote,
+    /// The settings have rules for pushes that name no single place for this branch.
+    OwnPushRules,
     /// A folder with a repository of its own, which this one does not know.
     OtherRepository,
     /// The output is not what Git documents.
     Unreadable {
         command: String,
     },
-    /// Git ended, but what it left running, such as a program of a hook, holds its output open.
+    /// Git ended well, but what it left running, such as a program of a hook, holds its output open.
     /// A command that changes something did so.
     Incomplete {
         command: String,
@@ -104,6 +111,13 @@ impl fmt::Display for GitError {
             Self::IndexIsOld { message } => write!(
                 f,
                 "The commit was made, but files that a hook added still look changed. {message}"
+            ),
+            Self::NoBranch => f.write_str("There is no branch with commits to push."),
+            Self::OwnPushRules => {
+                f.write_str("This repository has its own rules for pushes. Push in a terminal.")
+            }
+            Self::NoRemote => f.write_str(
+                "It is not clear where to push to. Push once in a terminal with “git push -u”.",
             ),
             Self::OtherRepository => f.write_str("This folder is a repository of its own."),
             Self::Unreadable { command } => {
@@ -188,6 +202,14 @@ fn execute_with(
             limit: limits.time,
         },
         RunError::TooMuch(_) => GitError::TooMuchOutput { command: command() },
+        RunError::Incomplete(finished)
+            if finished.code.is_none_or(|code| !codes.contains(&code)) =>
+        {
+            GitError::Failed {
+                code: finished.code,
+                message: String::from_utf8_lossy(&finished.errors).trim().to_owned(),
+            }
+        }
         RunError::Incomplete(_) => GitError::Incomplete { command: command() },
     })?;
     let message = String::from_utf8_lossy(&finished.errors).trim().to_owned();
@@ -205,7 +227,8 @@ fn execute_with(
     })
 }
 
-/// A repository with files. Its functions read only, except [`Repository::commit`]. They run no program that the repository names
+/// A repository with files. Its functions read only, except [`Repository::commit`] and
+/// [`Repository::push`]. They run no program that the repository names
 /// in its own settings, as it can come from anywhere, and no filter at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {

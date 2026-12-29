@@ -4,26 +4,30 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Div, ElementId, Entity, Focusable, FontWeight, Role, SharedString, Stateful,
     Subscription, Toggled, Window, div, px,
 };
 use warsha_core::changes::shown_line;
-use warsha_services::git::{File, GitError};
+use warsha_services::git::{File, GitError, Status};
 
 use super::changes::{Changes, shown_text};
 use super::{CommitFiles, LeaveMessage, Workbench};
 use crate::ui::{Colors, icon};
 
 pub const CONTEXT: &str = "CommitMessage";
+const COMMITTING: &str = "Committing…";
+const PUSHING: &str = "Pushing…";
 
 /// What stays when the panel is closed.
 #[derive(Default)]
 pub struct Commits {
     /// By the folder of the panel.
     messages: HashMap<PathBuf, String>,
-    is_running: bool,
+    /// What is done now.
+    running: Option<&'static str>,
     last: Option<Outcome>,
 }
 
@@ -39,8 +43,8 @@ pub struct Draft {
     /// The paths of its files, as places change when the files are read again. `None` before
     /// they were read.
     chosen: Option<BTreeSet<String>>,
-    /// Enter that is held must not try again and again.
-    is_enter_down: bool,
+    /// Enter and P that are held must not try again and again.
+    is_key_down: bool,
     _typed: Subscription,
 }
 
@@ -96,7 +100,7 @@ impl Workbench {
         Draft {
             input,
             chosen: None,
-            is_enter_down: false,
+            is_key_down: false,
             _typed: typed,
         }
     }
@@ -158,12 +162,12 @@ impl Workbench {
             .filter(|(_, file)| changes.draft.has(file))
             .map(|(place, _)| place)
             .collect();
-        if self.commits.is_running || message.is_empty() || places.is_empty() {
+        if self.commits.running.is_some() || message.is_empty() || places.is_empty() {
             return;
         }
         let folder = changes.folder.clone();
         let count = places.len();
-        self.commits.is_running = true;
+        self.commits.running = Some(COMMITTING);
         self.commits.last = None;
         cx.notify();
         // It goes on when the panel is closed.
@@ -193,7 +197,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commits.is_running = false;
+        self.commits.running = None;
         let is_there = matches!(result, Ok(()) | Err(GitError::IndexIsOld { .. }));
         let text = match &result {
             Ok(()) if count == 1 => "Committed 1 file.".to_owned(),
@@ -226,9 +230,53 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(super) fn enter_is_up(&mut self) {
+    pub(super) fn push_commits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let Some(files) = changes.found_files().cloned() else {
+            return;
+        };
+        if self.commits.running.is_some() || to_push(&files.status).is_none() {
+            return;
+        }
+        let folder = changes.folder.clone();
+        self.commits.running = Some(PUSHING);
+        self.commits.last = None;
+        cx.notify();
+        let push = cx
+            .background_executor()
+            .spawn(async move { files.repository.push(&files.status) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = push.await;
+            let _ = this.update(cx, |this, cx| {
+                this.commits.running = None;
+                if (this.changes.as_ref()).is_some_and(|changes| changes.folder == folder) {
+                    this.look_for_changes(cx);
+                }
+                this.commits.last = Some(Outcome {
+                    folder,
+                    is_error: result.is_err(),
+                    text: match result {
+                        Ok(place) => format!("Pushed to {}.", shown_line(&place)).into(),
+                        Err(error) => shown_text(&error.to_string()).into(),
+                    },
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the key of this action was up before.
+    pub(super) fn is_new_press(&mut self) -> bool {
+        let draft = self.changes.as_mut().map(|changes| &mut changes.draft);
+        draft.is_some_and(|draft| !std::mem::replace(&mut draft.is_key_down, true))
+    }
+
+    pub(super) fn key_is_up(&mut self) {
         if let Some(changes) = &mut self.changes {
-            changes.draft.is_enter_down = false;
+            changes.draft.is_key_down = false;
         }
     }
 
@@ -280,11 +328,11 @@ impl Workbench {
             .iter()
             .filter(|file| file.not_for_commit().is_none())
             .count();
-        let is_running = self.commits.is_running;
+        let running = self.commits.running;
         let has_message = !changes.draft.input.read(cx).value().trim().is_empty();
-        let is_ready = !is_running && has_message && count > 0;
-        let text = if is_running {
-            "Committing…".to_owned()
+        let is_ready = running.is_none() && has_message && count > 0;
+        let text = if running == Some(COMMITTING) {
+            COMMITTING.to_owned()
         } else if count == most {
             "Commit all".to_owned()
         } else {
@@ -295,8 +343,10 @@ impl Workbench {
             count if count == most => Some(true),
             _ => None,
         };
-        let row = div()
+        let message = div()
             .flex()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(10.0))
             .child(
@@ -328,31 +378,26 @@ impl Workbench {
                     ),
             )
             .child(
-                div()
-                    .id("commit")
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(text.clone()))
-                    .flex()
-                    .flex_none()
-                    .h(px(32.0))
-                    .items_center()
-                    .px(px(14.0))
-                    .rounded_full()
-                    .font_weight(FontWeight::MEDIUM)
-                    .bg(colors.accent.opacity(if is_ready { 0.35 } else { 0.12 }))
-                    .when(!is_ready, |button| button.text_color(colors.muted))
-                    .when(is_ready, |button| {
-                        button.hover(|style| style.bg(colors.accent.opacity(0.45)))
-                    })
-                    .child(text)
+                pill("commit", text, is_ready, colors)
                     .on_click(cx.listener(|this, _, window, cx| this.commit_files(window, cx))),
             );
+        let push = changes
+            .found_files()
+            .and_then(|files| to_push(&files.status));
+        let push = push.map(|count| {
+            let text = match (running, count) {
+                (Some(PUSHING), _) => PUSHING.to_owned(),
+                (_, Some(count)) => format!("Push {count}"),
+                (_, None) => "Push".to_owned(),
+            };
+            pill("push", text, running.is_none(), colors)
+                .tooltip(|window, cx| Tooltip::new("Send the commits (P)").build(window, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.push_commits(window, cx)))
+        });
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &CommitFiles, window, cx| {
-                let draft = this.changes.as_mut().map(|changes| &mut changes.draft);
-                let was_down = draft.map(|draft| std::mem::replace(&mut draft.is_enter_down, true));
-                if was_down == Some(false) {
+                if this.is_new_press() {
                     this.commit_files(window, cx);
                 }
             }))
@@ -379,11 +424,52 @@ impl Workbench {
                     .child(last.text.clone())
             }))
             // While it has the focus it must stay, or the keys would go nowhere.
-            .when(
-                !files.is_empty() || changes.draft.is_focused(window, cx),
-                |all| all.child(row),
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .when(
+                        !files.is_empty() || changes.draft.is_focused(window, cx),
+                        |row| row.child(message),
+                    )
+                    .children(push),
             )
     }
+}
+
+/// Whether there are commits to push, and how many, if that is known.
+fn to_push(status: &Status) -> Option<Option<u32>> {
+    if status.branch.is_none() || status.commit.is_none() {
+        return None;
+    }
+    let upstream = status.upstream.as_ref();
+    match upstream.and_then(|upstream| upstream.ahead_behind) {
+        Some((0, _)) => None,
+        Some((ahead, _)) => Some(Some(ahead)),
+        // The branch is not over there, or not any more.
+        None => Some(None),
+    }
+}
+
+fn pill(id: &'static str, text: String, is_ready: bool, colors: Colors) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(SharedString::from(text.clone()))
+        .flex()
+        .flex_none()
+        .h(px(32.0))
+        .items_center()
+        .px(px(14.0))
+        .rounded_full()
+        .font_weight(FontWeight::MEDIUM)
+        .bg(colors.accent.opacity(if is_ready { 0.35 } else { 0.12 }))
+        .when(!is_ready, |button| button.text_color(colors.muted))
+        .when(is_ready, |button| {
+            button.hover(|style| style.bg(colors.accent.opacity(0.45)))
+        })
+        .child(text)
 }
 
 /// `None` stands for some of several.

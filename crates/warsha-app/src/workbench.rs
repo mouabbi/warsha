@@ -89,6 +89,7 @@ gpui_kit::actions!(
         WriteMessage,
         LeaveMessage,
         CommitFiles,
+        PushCommits,
     ]
 );
 
