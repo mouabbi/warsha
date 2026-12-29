@@ -1,6 +1,6 @@
 //! The lower part of the changes panel: which files are in the commit, and its message.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -36,8 +36,8 @@ struct Outcome {
 /// The next commit, as the open panel has it.
 pub struct Draft {
     input: Entity<InputState>,
-    /// The paths of its files, as places change when the files are read again. `None` before there
-    /// were files.
+    /// The paths of its files, as places change when the files are read again. `None` before
+    /// they were read.
     chosen: Option<BTreeSet<String>>,
     /// Enter that is held must not try again and again.
     is_enter_down: bool,
@@ -57,10 +57,9 @@ impl Draft {
     /// At first all files are in. One that comes later, such as a report of a hook or a file with
     /// a password, stays out until the user takes it in.
     pub fn read_again(&mut self, files: &[File]) {
-        if files.is_empty() {
-            self.chosen = None;
-        } else if let Some(chosen) = &mut self.chosen {
-            chosen.retain(|path| files.iter().any(|file| file.path == *path));
+        if let Some(chosen) = &mut self.chosen {
+            let there: HashSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+            chosen.retain(|path| there.contains(path.as_str()));
         } else {
             self.chosen = Some(paths_for_commit(files));
         }
