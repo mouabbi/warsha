@@ -58,6 +58,16 @@ pub enum RunError {
 
 /// Runs the program to its end, or stops it.
 pub fn run(command: &mut Command, limits: Limits, cancel: &Cancel) -> Result<Finished, RunError> {
+    run_with(command, Stdio::null(), limits, cancel)
+}
+
+/// Like [`run`], for a program that reads something, such as a file.
+pub fn run_with(
+    command: &mut Command,
+    input: Stdio,
+    limits: Limits,
+    cancel: &Cancel,
+) -> Result<Finished, RunError> {
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
@@ -70,7 +80,7 @@ pub fn run(command: &mut Command, limits: Limits, cancel: &Cancel) -> Result<Fin
     }
     let deadline = Instant::now() + limits.time;
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

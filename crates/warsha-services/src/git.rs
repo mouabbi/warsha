@@ -1,5 +1,6 @@
 //! The user's own Git, run as a program. Reading needs Git 2.36 or newer (April 2022).
 
+mod commit;
 mod diff;
 mod refs;
 mod status;
@@ -12,7 +13,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::process::{self, Cancel, Limits, RunError};
@@ -42,6 +43,22 @@ pub enum GitError {
     },
     /// The name of the file is not Unicode, so Git cannot be asked about it.
     UnreadableName,
+    NoFiles,
+    /// None of the chosen files differs from the last commit.
+    NoChanges,
+    /// Nobody decided yet what a file is after a merge.
+    Conflict,
+    /// A merge, a cherry-pick or a revert must be finished first, with all files.
+    Unfinished,
+    /// Another program made a commit or changed a file at the same time.
+    Moved,
+    /// The commit is there, but Git could not write down that files, which a hook added to it, are
+    /// no longer changed.
+    IndexIsOld {
+        message: String,
+    },
+    /// A folder with a repository of its own, which this one does not know.
+    OtherRepository,
     /// The output is not what Git documents.
     Unreadable {
         command: String,
@@ -77,6 +94,18 @@ impl fmt::Display for GitError {
             Self::UnreadableName => {
                 f.write_str("The name of this file has bytes that are not text.")
             }
+            Self::NoFiles => f.write_str("No file is chosen."),
+            Self::Conflict => f.write_str("A file still has a conflict."),
+            Self::NoChanges => f.write_str("These files are as they were in the last commit."),
+            Self::Unfinished => f.write_str(
+                "A merge, cherry-pick or revert is not finished. Finish it in a terminal.",
+            ),
+            Self::Moved => f.write_str("Something changed just now. Look again."),
+            Self::IndexIsOld { message } => write!(
+                f,
+                "The commit was made, but files that a hook added still look changed. {message}"
+            ),
+            Self::OtherRepository => f.write_str("This folder is a repository of its own."),
             Self::Unreadable { command } => {
                 write!(f, "The answer of “git {command}” could not be read.")
             }
@@ -138,8 +167,19 @@ fn execute(
     limits: Limits,
     cancel: &Cancel,
 ) -> Result<Answer, GitError> {
+    execute_with(git, Stdio::null(), codes, arguments, limits, cancel)
+}
+
+fn execute_with(
+    git: &mut Command,
+    input: Stdio,
+    codes: &[i32],
+    arguments: &[&str],
+    limits: Limits,
+    cancel: &Cancel,
+) -> Result<Answer, GitError> {
     let command = || arguments.first().copied().unwrap_or_default().to_owned();
-    let finished = process::run(git, limits, cancel).map_err(|error| match error {
+    let finished = process::run_with(git, input, limits, cancel).map_err(|error| match error {
         RunError::Start(error) if error.kind() == io::ErrorKind::NotFound => GitError::NotInstalled,
         RunError::Start(error) => GitError::Start(error),
         RunError::Cancelled => GitError::Cancelled,
@@ -165,7 +205,7 @@ fn execute(
     })
 }
 
-/// A repository with files. Its functions read only. They run no program that the repository names
+/// A repository with files. Its functions read only, except [`Repository::commit`]. They run no program that the repository names
 /// in its own settings, as it can come from anywhere, and no filter at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
@@ -305,21 +345,28 @@ fn unreadable(command: &str) -> GitError {
 }
 
 fn git(folder: &Path) -> Command {
-    let mut git = Command::new("git");
-    git.arg("-C").arg(folder).arg("--literal-pathspecs");
+    let mut git = plain_git(folder);
+    git.arg("--literal-pathspecs");
     for setting in [
         "core.quotePath=false",
-        // Windows stops at 260 characters otherwise.
-        "core.longPaths=true",
         // A repository can name any program here, and we read it without a click.
         "core.fsmonitor=false",
     ] {
         git.args(["-c", setting]);
     }
-    // Nobody could answer a question in a terminal, and reading must not disturb Git commands
-    // that the user or an agent runs at the same time.
-    git.env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0");
+    // Reading must not disturb Git commands that the user or an agent runs at the same time.
+    git.env("GIT_OPTIONAL_LOCKS", "0");
+    git
+}
+
+/// With nothing that would change what the hooks of a repository do.
+fn plain_git(folder: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder);
+    // Windows stops at 260 characters otherwise.
+    git.args(["-c", "core.longPaths=true"]);
+    // Nobody could answer a question in a terminal.
+    git.env("GIT_TERMINAL_PROMPT", "0");
     // Set when a hook or another Git program started the app: `git rev-parse --local-env-vars`,
     // and what would change the meaning of our arguments.
     for name in [
@@ -336,6 +383,7 @@ fn git(folder: &Path) -> Command {
         "GIT_ICASE_PATHSPECS",
         "GIT_IMPLICIT_WORK_TREE",
         "GIT_INDEX_FILE",
+        "GIT_LITERAL_PATHSPECS",
         "GIT_NAMESPACE",
         "GIT_NOGLOB_PATHSPECS",
         "GIT_NO_REPLACE_OBJECTS",
