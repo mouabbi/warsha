@@ -1,6 +1,6 @@
 //! The lower part of the changes panel: which files are in the commit, and its message.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -43,6 +43,8 @@ pub struct Draft {
     /// The paths of its files, as places change when the files are read again. `None` before
     /// they were read.
     chosen: Option<BTreeSet<String>>,
+    /// The last commit when they were read.
+    commit: Option<String>,
     /// Enter and P that are held must not try again and again.
     is_key_down: bool,
     _typed: Subscription,
@@ -60,10 +62,17 @@ impl Draft {
 
     /// At first all files are in. One that comes later, such as a report of a hook or a file with
     /// a password, stays out until the user takes it in.
-    pub fn read_again(&mut self, files: &[File]) {
+    pub fn read_again(&mut self, status: &Status) {
+        let files = &status.files;
+        // One that is gone keeps its mark, as an agent can put its work aside for a moment.
+        // With another commit, its files are done.
+        let is_done = self.commit != status.commit;
+        self.commit.clone_from(&status.commit);
         if let Some(chosen) = &mut self.chosen {
-            let there: HashSet<_> = files.iter().map(|file| file.path.as_str()).collect();
-            chosen.retain(|path| there.contains(path.as_str()));
+            if is_done {
+                let there: BTreeSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+                chosen.retain(|path| there.contains(path.as_str()));
+            }
         } else {
             self.chosen = Some(paths_for_commit(files));
         }
@@ -76,6 +85,10 @@ fn paths_for_commit(files: &[File]) -> BTreeSet<String> {
 }
 
 impl Workbench {
+    pub(super) fn is_committing(&self) -> bool {
+        self.commits.running.is_some()
+    }
+
     pub(super) fn new_draft(
         &self,
         folder: &Path,
@@ -100,6 +113,7 @@ impl Workbench {
         Draft {
             input,
             chosen: None,
+            commit: None,
             is_key_down: false,
             _typed: typed,
         }
@@ -144,7 +158,8 @@ impl Workbench {
             return;
         };
         let all = paths_for_commit(changes.files());
-        let has_all = changes.draft.chosen.as_ref() == Some(&all);
+        let chosen = changes.draft.chosen.as_ref();
+        let has_all = !all.is_empty() && chosen.is_some_and(|chosen| all.is_subset(chosen));
         changes.draft.chosen = Some(if has_all { BTreeSet::new() } else { all });
         cx.notify();
     }
@@ -166,7 +181,10 @@ impl Workbench {
             return;
         }
         let folder = changes.folder.clone();
-        let count = places.len();
+        let paths = places
+            .iter()
+            .filter_map(|place| files.status.files.get(*place));
+        let paths: BTreeSet<_> = paths.map(|file| file.path.clone()).collect();
         self.commits.running = Some(COMMITTING);
         self.commits.last = None;
         cx.notify();
@@ -182,7 +200,7 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let (message, result) = commit.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.after_commit(folder, &message, count, result, window, cx);
+                this.after_commit(folder, &message, &paths, result, window, cx);
             });
         })
         .detach();
@@ -192,7 +210,7 @@ impl Workbench {
         &mut self,
         folder: PathBuf,
         message: &str,
-        count: usize,
+        paths: &BTreeSet<String>,
         result: Result<(), GitError>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -200,8 +218,8 @@ impl Workbench {
         self.commits.running = None;
         let is_there = matches!(result, Ok(()) | Err(GitError::IndexIsOld { .. }));
         let text = match &result {
-            Ok(()) if count == 1 => "Committed 1 file.".to_owned(),
-            Ok(()) => format!("Committed {count} files."),
+            Ok(()) if paths.len() == 1 => "Committed 1 file.".to_owned(),
+            Ok(()) => format!("Committed {} files.", paths.len()),
             Err(error) => shown_text(&error.to_string()),
         };
         // The user can have typed the next message meanwhile.
@@ -209,9 +227,13 @@ impl Workbench {
         if (self.commits.messages.get(&folder)).is_some_and(|text| is_old(text)) {
             self.commits.messages.remove(&folder);
         }
-        if let Some(changes) = &self.changes
+        if let Some(changes) = &mut self.changes
             && changes.folder == folder
         {
+            // Their next changes are new ones.
+            if is_there && let Some(chosen) = &mut changes.draft.chosen {
+                chosen.retain(|path| !paths.contains(path));
+            }
             if is_old(&changes.draft.input.read(cx).value()) {
                 let was_typing = changes.draft.is_focused(window, cx);
                 let (input, focus) = (changes.draft.input.clone(), changes.focus.clone());
@@ -300,7 +322,7 @@ impl Workbench {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = ("in the commit", place);
+        let id = SharedString::from(format!("box {place} {}", file.path));
         if file.not_for_commit().is_some() {
             return div().id(id).flex_none().size(px(16.0));
         }

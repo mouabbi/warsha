@@ -3,12 +3,13 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyUpEvent,
-    ListHorizontalSizingBehavior, MouseButton, Role, ScrollStrategy, SharedString, Stateful,
+    ListHorizontalSizingBehavior, MouseButton, Role, ScrollStrategy, SharedString, Stateful, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use warsha_core::changes::{name_and_folder, shown_line};
@@ -42,6 +43,12 @@ const LETTER: f32 = 7.25;
 const NUMBER: f32 = 52.0;
 const SIGN: f32 = 16.0;
 
+/// Between two looks at the repository while the panel is open, and more when a look takes long.
+const REST: Duration = Duration::from_secs(3);
+const RESTS_PER_LOOK: u32 = 10;
+/// More lines than this are read again only when the list of files changed.
+const MOST_WATCHED: usize = 2000;
+
 /// How the panel looks. It stays so when the panel is opened again.
 #[derive(Clone, Copy, Default)]
 pub struct Look {
@@ -73,6 +80,13 @@ pub struct Changes {
     /// Stop the Git commands that nobody waits for any more.
     looks: Cancel,
     reads: Cancel,
+    /// Whether one of them still works.
+    is_looking: bool,
+    is_reading: bool,
+    /// Quiet looks in a row that failed.
+    failures: u32,
+    /// Looks again from time to time, until the panel is closed.
+    _watch: Option<Task<()>>,
 }
 
 enum Found {
@@ -96,6 +110,7 @@ impl Files {
     }
 }
 
+#[derive(PartialEq)]
 enum Shown {
     Nothing(SharedString),
     Lines {
@@ -106,6 +121,7 @@ enum Shown {
     },
 }
 
+#[derive(PartialEq)]
 struct Line {
     kind: LineKind,
     old: SharedString,
@@ -171,11 +187,40 @@ impl Workbench {
             lines_scroll: UniformListScrollHandle::new(),
             looks: Cancel::default(),
             reads: Cancel::default(),
+            is_looking: false,
+            is_reading: false,
+            failures: 0,
+            _watch: folder.is_some().then(|| Self::watch(window, cx)),
         });
         if folder.is_some() {
             self.look_for_changes(cx);
         }
         cx.notify();
+    }
+
+    fn watch(window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut rest = REST;
+            loop {
+                cx.background_executor().timer(rest).await;
+                let look = this.update_in(cx, |this, window, cx| {
+                    // Nobody sees it, or the answer would be old at once.
+                    if !window.is_window_active() || this.is_committing() {
+                        return None;
+                    }
+                    this.start_look(true, cx)
+                });
+                match look {
+                    Ok(Some(look)) => {
+                        let start = Instant::now();
+                        look.await;
+                        rest = REST.max(start.elapsed() * RESTS_PER_LOOK);
+                    }
+                    Ok(None) => {}
+                    Err(_) => return,
+                }
+            }
+        })
     }
 
     fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,13 +229,19 @@ impl Workbench {
     }
 
     pub(super) fn look_for_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(changes) = &mut self.changes else {
-            return;
-        };
-        if changes.folder.as_os_str().is_empty() {
-            return;
+        if let Some(look) = self.start_look(false, cx) {
+            look.detach();
+        }
+    }
+
+    /// A quiet look is one that the user did not ask for.
+    fn start_look(&mut self, is_quiet: bool, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let changes = self.changes.as_mut()?;
+        if changes.folder.as_os_str().is_empty() || (is_quiet && changes.is_looking) {
+            return None;
         }
         changes.looks.cancel();
+        changes.is_looking = true;
         let cancel = Cancel::default();
         changes.looks = cancel.clone();
         let folder = changes.folder.clone();
@@ -198,21 +249,48 @@ impl Workbench {
             let cancel = cancel.clone();
             async move { Files::find(&folder, &cancel) }
         });
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |this, cx| {
             let found = looks.await;
             let _ = this.update(cx, |this, cx| {
                 if !cancel.is_cancelled() {
-                    this.take_changes(found, cx);
+                    this.take_changes(found, is_quiet, cx);
                 }
             });
-        })
-        .detach();
+        }))
     }
 
-    fn take_changes(&mut self, found: Result<Option<Files>, GitError>, cx: &mut Context<Self>) {
+    fn take_changes(
+        &mut self,
+        found: Result<Option<Files>, GitError>,
+        is_quiet: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(changes) = &mut self.changes else {
             return;
         };
+        changes.is_looking = false;
+        changes.failures = if found.is_err() {
+            changes.failures + 1
+        } else {
+            0
+        };
+        if is_quiet {
+            let is_same = match (&found, changes.found_files()) {
+                (Ok(Some(new)), Some(old)) => new.status == old.status,
+                // Git can fail for a moment, while another command works.
+                (Err(_), Some(_)) if changes.failures < 3 => return,
+                _ => false,
+            };
+            if is_same {
+                // A line can change without another count.
+                let is_long = matches!(&changes.lines, Shown::Lines { lines, .. } if lines.len() > MOST_WATCHED);
+                if !is_long && !changes.is_reading {
+                    let chosen = changes.chosen;
+                    self.read_file(chosen, true, cx);
+                }
+                return;
+            }
+        }
         let before = changes.files().get(changes.chosen);
         let before = before.map(|file| file.path.clone());
         changes.found = match found {
@@ -221,21 +299,36 @@ impl Workbench {
             Err(error) => Found::Nothing(shown_text(&error.to_string()).into()),
         };
         if let Some(files) = changes.found_files().cloned() {
-            changes.draft.read_again(&files.status.files);
+            changes.draft.read_again(&files.status);
         }
         let same = changes
             .files()
             .iter()
             .position(|file| Some(&file.path) == before.as_ref());
-        self.choose_file(same.unwrap_or(0), cx);
+        let last = changes.files().len().saturating_sub(1);
+        let place = same.unwrap_or(changes.chosen.min(last));
+        // The list stays where the user moved it.
+        self.read_file(place, false, cx);
     }
 
     fn choose_file(&mut self, place: usize, cx: &mut Context<Self>) {
+        if let Some(changes) = &self.changes {
+            let scroll = &changes.files_scroll;
+            scroll.scroll_to_item(place, ScrollStrategy::Nearest);
+        }
+        self.read_file(place, false, cx);
+    }
+
+    /// Quietly, nothing is drawn when the lines are the same.
+    fn read_file(&mut self, place: usize, is_quiet: bool, cx: &mut Context<Self>) {
         let Some(changes) = &mut self.changes else {
             return;
         };
-        cx.notify();
+        if !is_quiet {
+            cx.notify();
+        }
         changes.reads.cancel();
+        changes.is_reading = false;
         let cancel = Cancel::default();
         changes.reads = cancel.clone();
         changes.chosen = place;
@@ -244,24 +337,25 @@ impl Workbench {
             return;
         };
         let Some(file) = files.status.files.get(place) else {
+            changes.lines_of.clear();
             changes.lines = Shown::Nothing("Nothing changed since the last commit.".into());
             return;
         };
         // After reading again, the old lines of the same file stay until the new ones are here.
-        if changes.lines_of != file.path || !matches!(changes.lines, Shown::Lines { .. }) {
+        if changes.lines_of != file.path {
             changes.lines_of.clone_from(&file.path);
             changes.lines = Shown::Nothing("Reading…".into());
             changes.lines_scroll = UniformListScrollHandle::new();
         }
-        changes
-            .files_scroll
-            .scroll_to_item(place, ScrollStrategy::Nearest);
+        changes.is_reading = true;
         let files = Arc::clone(files);
         let reads = cx.background_executor().spawn({
             let cancel = cancel.clone();
             async move {
                 let file = &files.status.files[place];
-                match files.repository.diff(&files.status, file, &cancel) {
+                let lines = files.repository.diff(&files.status, file, &cancel);
+                let is_error = lines.is_err();
+                let lines = match lines {
                     Ok(lines) if lines.is_empty() => Shown::Nothing(empty(file).into()),
                     Ok(lines) => {
                         let beside = side_by_side(&lines);
@@ -276,17 +370,24 @@ impl Workbench {
                         }
                     }
                     Err(error) => Shown::Nothing(shown_text(&error.to_string()).into()),
-                }
+                };
+                (lines, is_error)
             }
         });
         cx.spawn(async move |this, cx| {
-            let lines = reads.await;
+            let (lines, is_error) = reads.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(changes) = &mut this.changes
                     && !cancel.is_cancelled()
                 {
-                    changes.lines = lines;
-                    cx.notify();
+                    changes.is_reading = false;
+                    let had_lines = matches!(changes.lines, Shown::Lines { .. });
+                    // Such as while a program writes the file.
+                    let is_worse = is_error && had_lines;
+                    if !is_quiet || (changes.lines != lines && !is_worse) {
+                        changes.lines = lines;
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -513,7 +614,11 @@ impl Workbench {
                 .into_any_element(),
         };
         let chosen = changes.files().get(changes.chosen);
-        let chosen = chosen.map(|file| describe(file) + Self::tell_box(changes, file));
+        let chosen = chosen.map(|file| {
+            // Without the counts, which change all the time while an agent works.
+            let (name, kind) = (shown_line(&file.path), kind(file).1);
+            format!("{name}, {kind}{}", Self::tell_box(changes, file))
+        });
         let panel = floating("changes panel", colors)
             .role(Role::Dialog)
             .aria_label("Changes")
@@ -792,7 +897,8 @@ fn draw_file(
     };
     let (name, folder) = name_and_folder(&file.path);
     div()
-        .id(("changed file", place))
+        // With its path: when the list moves under the mouse, a click must not count for another file.
+        .id(SharedString::from(format!("file {place} {}", file.path)))
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(describe(file)))
         .aria_selected(is_chosen)
