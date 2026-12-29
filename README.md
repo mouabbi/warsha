@@ -13,12 +13,16 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 > **Status:** early development. You can open several terminals side by side,
 > move them with the mouse, group them in named workspaces, find and copy text,
 > open links, start a coding agent or another shell such as Git Bash, see which
-> program works or waits for you, and choose one of more than 1300 themes. The
-> workspaces, their folders and shells come back at the next start. All this runs on GitHub's Windows machines, but nobody
-> has tested it on a real PC or with a real agent yet, so there is no release.
+> program works or waits for you, look at the changes in a Git repository,
+> commit and push them, and choose one of more than 1300 themes. The
+> workspaces, their folders and shells come back at the next start. All this
+> runs on GitHub's Windows machines, but nobody has tested it on a real PC or
+> with a real agent yet, so there is no release.
 > The features below are the plan, and [TASKS.md](TASKS.md) shows what is done.
 
 ![Warsha: a sidebar with one workspace, a PowerShell terminal, and two of Git Bash beside it](docs/images/window.png)
+
+![The changes of a Git repository: three files with check marks, old and new lines side by side, and a field for the message of the commit](docs/images/changes.png)
 
 ![The settings beside a terminal: a gallery of themes with a search, light and dark, and the size of the text](docs/images/themes.png)
 
@@ -33,7 +37,8 @@ remote sessions. "Warsha" means "workshop" in Arabic.
 - List the sessions running on your servers and reopen them with their history
 - Bring back your layout and last screens after a PC restart
 - Paste an image or any file into a terminal, on this PC or over SSH
-- Agents in Git worktrees, a changes panel, and GitHub and Linear tasks
+- A panel to check, commit and push what an agent changed
+- Agents in Git worktrees, and GitHub and Linear tasks
 
 ## Speed and size
 
