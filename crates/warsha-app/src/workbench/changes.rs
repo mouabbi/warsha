@@ -299,7 +299,7 @@ impl Workbench {
             Err(error) => Found::Nothing(shown_text(&error.to_string()).into()),
         };
         if let Some(files) = changes.found_files().cloned() {
-            changes.draft.read_again(&files.status.files);
+            changes.draft.read_again(&files.status);
         }
         let same = changes
             .files()

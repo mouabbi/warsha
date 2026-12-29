@@ -43,6 +43,8 @@ pub struct Draft {
     /// The paths of its files, as places change when the files are read again. `None` before
     /// they were read.
     chosen: Option<BTreeSet<String>>,
+    /// The last commit when they were read.
+    commit: Option<String>,
     /// Enter and P that are held must not try again and again.
     is_key_down: bool,
     _typed: Subscription,
@@ -60,9 +62,18 @@ impl Draft {
 
     /// At first all files are in. One that comes later, such as a report of a hook or a file with
     /// a password, stays out until the user takes it in.
-    pub fn read_again(&mut self, files: &[File]) {
+    pub fn read_again(&mut self, status: &Status) {
+        let files = &status.files;
         // One that is gone keeps its mark, as an agent can put its work aside for a moment.
-        if self.chosen.is_none() {
+        // With another commit, its files are done.
+        let is_done = self.commit != status.commit;
+        self.commit.clone_from(&status.commit);
+        if let Some(chosen) = &mut self.chosen {
+            if is_done {
+                let there: BTreeSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+                chosen.retain(|path| there.contains(path.as_str()));
+            }
+        } else {
             self.chosen = Some(paths_for_commit(files));
         }
     }
@@ -102,6 +113,7 @@ impl Workbench {
         Draft {
             input,
             chosen: None,
+            commit: None,
             is_key_down: false,
             _typed: typed,
         }
