@@ -20,8 +20,8 @@ use warsha_services::process::Cancel;
 use super::commit::Draft;
 use super::{
     ChangesBeside, ChangesLarge, CloseChanges, CommitFiles, LeaveMessage, LinesDown, LinesUp,
-    MARGIN, NextFile, PreviousFile, ReadAgain, ToggleAllFiles, ToggleFile, Workbench, WriteMessage,
-    commit,
+    MARGIN, NextFile, PreviousFile, PushCommits, ReadAgain, ToggleAllFiles, ToggleFile, Workbench,
+    WriteMessage, commit,
 };
 use crate::ui::{Colors, TERMINAL_FONT, floating, icon_button};
 
@@ -537,6 +537,9 @@ impl Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleAllFiles, _, cx| this.toggle_all_files(cx)))
+            .on_action(cx.listener(|this, _: &PushCommits, window, cx| {
+                this.push_commits(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &WriteMessage, window, cx| {
                 this.write_message(window, cx);
             }))
@@ -923,6 +926,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("space", ToggleFile, on),
         KeyBinding::new("a", ToggleAllFiles, on),
         KeyBinding::new("c", WriteMessage, on),
+        KeyBinding::new("p", PushCommits, on),
         KeyBinding::new("f5", ReadAgain, on),
         KeyBinding::new("s", ChangesBeside, on),
         KeyBinding::new("f", ChangesLarge, on),

@@ -13,6 +13,8 @@ Add-Type -Namespace Changes -Name Native -MemberDefinition @'
 '@
 $here = (Get-Location).Path
 $folder = 'C:\project'
+$there = 'C:\project-there'
+Remove-Item $there -Recurse -Force -ErrorAction Ignore
 Remove-Item $folder -Recurse -Force -ErrorAction Ignore
 $null = New-Item -ItemType Directory "$folder\src"
 $git = { git -C $folder -c user.name=test -c user.email=test@example.com -c core.autocrlf=false @args; if ($LASTEXITCODE) { throw "git $args" } }
@@ -113,6 +115,12 @@ Send '~' 6
 $null = Get-Colors 'screenshot-committed.png'
 $subject = & $git log -1 '--format=%s'
 $left = @(& $git status --porcelain) -join '; '
+# To another repository on this disk. The branch is not there yet.
+git init --quiet --bare $there
+& $git remote add origin $there
+Send 'p' 6
+$null = Get-Colors 'screenshot-pushed.png'
+$pushed = git -C $there log -1 '--format=%s' main
 Send '{ESC}' 1
 $after = Join-Path $here 'after.txt'
 Remove-Item $after -ErrorAction Ignore
@@ -122,7 +130,7 @@ if ($process.HasExited) { throw 'The program ended.' }
 Stop-Process -Id $process.Id -Force
 $back = Get-Content $after -ErrorAction Ignore
 Remove-Item $after -ErrorAction Ignore
-Remove-Item $folder -Recurse -Force
+Remove-Item $folder, $there -Recurse -Force
 $shown = ($seen | ForEach-Object { "$($_[0]) green, $($_[1]) red" }) -join '; '
 Write-Output "Before: $($before[0]) green, $($before[1]) red. Then: $shown."
 $has = { param($Color, $Than) @($seen | Where-Object { $_[$Color] -gt $before[$Color] + 50 -and $_[$Than] -le $before[$Than] + 50 }).Count }
@@ -133,5 +141,6 @@ if ($side -ne $inside) { throw "The panel is not large: $side at the side, $insi
 if ($large[0] -le 50 -or $large[1] -le 50) { throw 'The large panel does not show the changed lines.' }
 if ($points[0] -or $points[1] -lt 200 -or $points[2] -lt 200 -or $points[3]) { throw 'The lines are not side by side.' }
 if ($subject -cne 'fix the sad facts' -or $left -cne '?? late.txt; ?? notes.md') { throw "The last commit is '$subject', and left is '$left'." }
+if ($pushed -cne 'fix the sad facts') { throw "The last commit in the other repository is '$pushed'." }
 if ($back -cne 'back') { throw 'The keys did not go back to the terminal.' }
-Write-Output 'The panel showed a new, a deleted and a changed file, and made a commit of two.'
+Write-Output 'The panel showed a new, a deleted and a changed file, made a commit of two, and pushed it.'
